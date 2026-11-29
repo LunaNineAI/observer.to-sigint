@@ -127,7 +127,15 @@ if (releaseBuild) {
 }
 
 const builderArgs = ['electron-builder', '--mac', 'dir', '--config', configPath]
-if (!releaseBuild) builderArgs.push('-c.mac.identity=-')
+if (!releaseBuild) {
+  // Ad-hoc signatures have no Team ID. Hardened runtime otherwise rejects
+  // Electron Framework because each nested binary is a different identity.
+  builderArgs.push(
+    '-c.mac.identity=-',
+    '-c.mac.entitlements=electron/entitlements.mac.adhoc.plist',
+    '-c.mac.entitlementsInherit=electron/entitlements.mac.adhoc.plist',
+  )
+}
 run('npx', builderArgs)
 
 const macDir = readdirSync(releaseDir).find((name) => name.startsWith('mac'))

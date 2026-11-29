@@ -220,7 +220,7 @@ To build an ad-hoc signed disk image from this checkout:
 npm run mac:dmg
 ```
 
-That command sets `VITE_DEVICE_API_URL=https://observer.to`, so the packaged app syncs to production. An unpackaged app uses `https://127.0.0.1:9453` unless `OBSERVER_API_ORIGIN` is an `https://` origin. The ad-hoc image is signed with identity `-` and is not notarized. It opens on the Mac that built it. On another Mac, Control-click the app and choose Open so Gatekeeper allows it.
+That command sets `VITE_DEVICE_API_URL=https://observer.to`, so the packaged app syncs to production. An unpackaged app uses `https://127.0.0.1:9453` unless `OBSERVER_API_ORIGIN` is an `https://` origin. The ad-hoc image is signed with identity `-` and is not notarized. It uses [electron/entitlements.mac.adhoc.plist](electron/entitlements.mac.adhoc.plist), which turns off library validation so macOS can load Electron Framework without a Team ID. It opens on the Mac that built it. On another Mac, Control-click the app and choose Open so Gatekeeper allows it.
 
 To build the disk image that Gatekeeper opens on another Mac, use a Developer ID Application certificate and notarization credentials:
 
