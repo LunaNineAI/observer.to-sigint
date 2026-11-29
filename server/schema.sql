@@ -322,3 +322,33 @@ CREATE TABLE IF NOT EXISTS questions (
 );
 
 CREATE INDEX IF NOT EXISTS questions_recent ON questions (user_id, asked_at DESC);
+
+CREATE TABLE IF NOT EXISTS observer_scores (
+  user_id uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  points integer NOT NULL DEFAULT 0,
+  walk_m double precision NOT NULL DEFAULT 0,
+  drive_m double precision NOT NULL DEFAULT 0,
+  fly_m double precision NOT NULL DEFAULT 0,
+  new_access_points integer NOT NULL DEFAULT 0,
+  new_cells integer NOT NULL DEFAULT 0,
+  last_observed_at timestamptz,
+  last_lat double precision,
+  last_lon double precision,
+  last_altitude_m double precision,
+  last_vertical_accuracy_m double precision,
+  last_relative_m double precision,
+  last_speed_mps double precision,
+  ground_m double precision,
+  motion_day date,
+  motion_points_today integer NOT NULL DEFAULT 0,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS score_events (
+  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  event_id text NOT NULL,
+  kind text NOT NULL,
+  points integer NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, event_id)
+);

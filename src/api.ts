@@ -3,6 +3,8 @@ import type { Disposition, DispositionKind, DispositionStatus } from '../shared/
 import type { OwnedChange } from '../shared/ownedDiff'
 import type { WeeklyReview } from '../shared/review'
 import type { SiteDraft, SiteRecord } from '../shared/sites'
+import type { AccountScore } from '../shared/score'
+import type { TrackFix } from '../shared/replay'
 import type { EnrichmentQueueStatus, MapState, NetworkRecord, OpenRow, PlaceInfo, RangeSnapshot } from './types'
 
 export interface Account {
@@ -172,6 +174,11 @@ export const api = {
     request('/api/review', { method: 'POST' }).then((response) => response.json()),
   reviewFile: (id: string, kind: 'md' | 'csv'): Promise<Blob> =>
     request(`/api/review.${kind}?id=${encodeURIComponent(id)}`).then((response) => response.blob()),
+  score: async (): Promise<AccountScore> => request('/api/score').then((response) => response.json()),
+  track: async (): Promise<TrackFix[]> => {
+    const body = await request('/api/track').then((response) => response.json() as Promise<{ fixes: TrackFix[] }>)
+    return body.fixes
+  },
   replay: async (from: string, to: string) => {
     const params = new URLSearchParams({ from, to })
     const body = await request(`/api/replay?${params}`).then((response) => response.json() as Promise<{ scans: import('../shared/replay').CompactScan[] }>)

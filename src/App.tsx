@@ -16,6 +16,7 @@ import { onDevice, onMacApp, promptLocation, Wardrive } from './native/drive'
 import { clearOwnedPrefs } from './ownedPrefs'
 import type { EnrichmentQueueStatus, MapState, OpenRow, RangeSnapshot } from './types'
 import { DriveMap } from './views/DriveMap'
+import { FieldView } from './views/FieldView'
 import { LogView } from './views/LogView'
 import { OwnedNetwork } from './views/OwnedNetwork'
 import { SecureLinks } from './views/SecureLinks'
@@ -32,6 +33,7 @@ type Tab = SearchTab
 const TABS: { id: Tab; label: string }[] = [
   { id: 'range', label: 'In range' },
   { id: 'map', label: 'Map' },
+  { id: 'field', label: 'Field' },
   { id: 'open', label: 'Open' },
   { id: 'log', label: 'Log' },
   { id: 'sites', label: 'Sites' },
@@ -45,6 +47,7 @@ const MAC_SEARCH_TABS: Tab[] = [...WEB_SEARCH_TABS, 'mac', 'processes', 'connect
 const ASK_CONTEXT: Record<Tab, { dataset: AskDataset; scope: string; source: string }> = {
   range: { dataset: 'account', scope: 'this account', source: 'In range' },
   map: { dataset: 'account', scope: 'this account', source: 'Map' },
+  field: { dataset: 'account', scope: 'this account', source: 'Field' },
   open: { dataset: 'account', scope: 'this account', source: 'Open' },
   log: { dataset: 'account', scope: 'this account', source: 'Catalog' },
   sites: { dataset: 'account', scope: 'this account', source: 'Sites' },
@@ -536,6 +539,13 @@ export function App() {
           nameForGroup={nameForGroup}
           draftFor={draftFor}
           rename={rename}
+        />
+      )}
+      {tab === 'field' && (
+        <FieldView
+          map={map}
+          history={range?.history}
+          nameForGroup={nameForGroup}
         />
       )}
       {tab === 'open' && (

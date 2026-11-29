@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type pg from 'pg'
 import { bssidHmac, decryptJson, encryptJson } from './crypto.js'
-import { compactScan, withoutTombstones, type CompactScan } from '../../shared/replay.js'
+import { compactScan, thinTrack, trackFixFrom, TRACK_FETCH_LIMIT, TRACK_POINT_LIMIT, withoutTombstones, type CompactScan, type TrackFix } from '../../shared/replay.js'
 import { observationWindow, type ObservationWindow } from '../../shared/retention.js'
 import type { ScanAp, ScanDevice } from './types.js'
 
@@ -45,6 +45,10 @@ export async function saveCompactScan(db: Db, userId: string, scan: {
   observedAt: string
   lat: number | null
   lon: number | null
+  altitudeM?: number | null
+  verticalAccuracyM?: number | null
+  relativeM?: number | null
+  speedMps?: number | null
   networks: ScanAp[]
   devices?: ScanDevice[]
 }): Promise<void> {
@@ -56,6 +60,10 @@ export async function saveCompactScan(db: Db, userId: string, scan: {
     observedAt: scan.observedAt,
     lat: scan.lat,
     lon: scan.lon,
+    altitudeM: scan.altitudeM,
+    verticalAccuracyM: scan.verticalAccuracyM,
+    relativeM: scan.relativeM,
+    speedMps: scan.speedMps,
     networks: scan.networks,
     devices: scan.devices,
   })
@@ -86,6 +94,26 @@ export async function replayScans(db: Db, userId: string, from: string, to: stri
       return []
     }
   })
+}
+
+export async function trackFixes(db: Db, userId: string, from: string, to: string): Promise<TrackFix[]> {
+  const result = await db.query<{ payload: Buffer; nonce: Buffer }>(
+    `SELECT payload, nonce FROM scans
+     WHERE user_id = $1 AND observed_at >= $2 AND observed_at <= $3
+     ORDER BY observed_at ASC
+     LIMIT $4`,
+    [userId, from, to, TRACK_FETCH_LIMIT],
+  )
+  const fixes: TrackFix[] = []
+  for (const row of result.rows) {
+    try {
+      const fix = trackFixFrom(decryptJson<CompactScan>(row.payload, row.nonce))
+      if (fix) fixes.push(fix)
+    } catch {
+      continue
+    }
+  }
+  return thinTrack(fixes, TRACK_POINT_LIMIT)
 }
 
 export async function deleteDrive(db: Db, userId: string, driveId: string): Promise<number> {

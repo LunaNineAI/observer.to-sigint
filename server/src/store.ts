@@ -29,12 +29,14 @@ import {
   replayScans,
   retentionFor,
   saveCompactScan,
+  trackFixes,
   saveLabels,
   saveQuestion,
   saveRetention,
   tombstoneSet,
 } from './archive.js'
 import { lookupPlaceParts, type PlaceParts } from './geocode.js'
+import { awardObservation, readScore } from './scores.js'
 import {
   acceptLegal,
   consentFor,
@@ -306,6 +308,8 @@ export class Store {
       await saveCompactScan(client, userId, scan)
       const heard: NetworkRecord[] = []
       const observedDevices: DeviceRecord[] = []
+      const newBssids: string[] = []
+      const newCellKeys: string[] = []
       for (const ap of collapsed) {
         if (isHidden(hidden, 'ap', ap.bssid)) continue
         const hmac = bssidHmac(ap.bssid)
@@ -316,6 +320,7 @@ export class Store {
         const existing = existingRow.rowCount ? asRecord(existingRow.rows[0]) : null
         const mergedRecord = mergeRecord(existing, ap, fix, seenAt)
         const merged = { ...mergedRecord, postalCodes: await codesFor(existing?.postalCodes, mergedRecord.bestLat, mergedRecord.bestLon) }
+        if (!existing) newBssids.push(merged.bssid)
         const sealed = encryptJson(merged)
         await client.query(
           `INSERT INTO networks (user_id, bssid_hmac, payload, nonce, updated_at)
@@ -367,6 +372,7 @@ export class Store {
           [userId, hmac],
         )
         const existing = existingRow.rowCount ? asCell(existingRow.rows[0]) : null
+        if (!existing) newCellKeys.push(cellKeyOf(cell))
         const merged = mergeCell(existing, cell, fix, seenAt)
         const sealed = encryptJson(merged)
         await client.query(
@@ -377,6 +383,18 @@ export class Store {
           [userId, hmac, sealed.payload, sealed.nonce],
         )
       }
+      await awardObservation(client, userId, {
+        scanId: scan.scanId,
+        observedAt: seenAt,
+        lat: scan.lat,
+        lon: scan.lon,
+        altitudeM: scan.altitudeM,
+        verticalAccuracyM: scan.verticalAccuracyM,
+        relativeM: scan.relativeM,
+        speedMps: scan.speedMps,
+        newBssids,
+        newCellKeys,
+      })
       const snapshot = {
         ...snapshotFrom(heard, fix, scan.speedMps, addPostalCode(previous.postalCodes, postalCode)),
         heardDevices: observedDevices,
@@ -1223,6 +1241,14 @@ export class Store {
 
   async replay(userId: string, from: string, to: string) {
     return replayScans(this.db, userId, from, to)
+  }
+
+  async track(userId: string, from: string, to: string) {
+    return trackFixes(this.db, userId, from, to)
+  }
+
+  async score(userId: string) {
+    return readScore(this.db, userId)
   }
 
   async removeDrive(userId: string, driveId: string) {

@@ -25,6 +25,9 @@ export function pingFrom(scan: {
   lat?: number | null
   lon?: number | null
   speedMps?: number | null
+  altitudeM?: number | null
+  verticalAccuracyM?: number | null
+  relativeM?: number | null
   wifiOn?: boolean
   bluetoothOn?: boolean
   cellOn?: boolean
@@ -37,6 +40,9 @@ export function pingFrom(scan: {
     lat: scan.lat ?? null,
     lon: scan.lon ?? null,
     speedMps: scan.speedMps ?? null,
+    altitudeM: scan.altitudeM ?? null,
+    verticalAccuracyM: scan.verticalAccuracyM ?? null,
+    relativeM: scan.relativeM ?? null,
     wifiOn: Boolean(scan.wifiOn),
     bluetoothOn: Boolean(scan.bluetoothOn),
     cellOn: Boolean(scan.cellOn),

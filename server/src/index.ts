@@ -2,6 +2,7 @@ import { readFileSync, existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { PRIVACY_VERSION, TOS_VERSION, isAdult, routeNeedsConsent } from '../../shared/legal.js'
+import { TRACK_WINDOW_MS } from '../../shared/replay.js'
 import { createServer as createHttpServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { createServer as createHttpsServer } from 'node:https'
 import { reviewCsv, reviewMarkdown } from '../../shared/reviewExport.js'
@@ -518,6 +519,15 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
       reviewId: review.id,
       digest: review.digest,
     }), 'text/markdown; charset=utf-8')
+    return
+  }
+  if (req.method === 'GET' && url.pathname === '/api/score') {
+    send(res, 200, await store.score(user.id))
+    return
+  }
+  if (req.method === 'GET' && url.pathname === '/api/track') {
+    const to = Date.now()
+    send(res, 200, { fixes: await store.track(user.id, new Date(to - TRACK_WINDOW_MS).toISOString(), new Date(to).toISOString()) })
     return
   }
   if (req.method === 'GET' && url.pathname === '/api/replay') {

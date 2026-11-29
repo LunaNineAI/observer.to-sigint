@@ -375,6 +375,9 @@ export interface ScenePing {
   lat: number | null
   lon: number | null
   speedMps: number | null
+  altitudeM?: number | null
+  verticalAccuracyM?: number | null
+  relativeM?: number | null
   wifiOn: boolean
   bluetoothOn: boolean
   cellOn: boolean

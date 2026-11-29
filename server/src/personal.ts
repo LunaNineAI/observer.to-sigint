@@ -369,6 +369,8 @@ export async function wipePersonal(db: Db, userId: string): Promise<void> {
     'site_walks',
     'labels',
     'questions',
+    'score_events',
+    'observer_scores',
   ]) {
     await db.query(`DELETE FROM ${table} WHERE user_id = $1`, [userId])
   }

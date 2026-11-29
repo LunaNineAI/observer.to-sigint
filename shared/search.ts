@@ -1,6 +1,7 @@
 export const SEARCH_TABS = [
   'range',
   'map',
+  'field',
   'open',
   'log',
   'sites',
@@ -16,6 +17,7 @@ export type SearchTab = (typeof SEARCH_TABS)[number]
 export const SEARCH_TAB_LABEL: Record<SearchTab, string> = {
   range: 'In range',
   map: 'Map',
+  field: 'Field',
   open: 'Open',
   log: 'Log',
   sites: 'Sites',

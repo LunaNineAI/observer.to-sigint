@@ -20,6 +20,20 @@ export interface CompactBle {
   rssi: number
 }
 
+export const TRACK_WINDOW_MS = 6 * 60 * 60 * 1000
+export const TRACK_FETCH_LIMIT = 8000
+export const TRACK_POINT_LIMIT = 2000
+
+export interface TrackFix {
+  observedAt: string
+  lat: number
+  lon: number
+  altitudeM: number | null
+  verticalAccuracyM: number | null
+  relativeM: number | null
+  speedMps: number | null
+}
+
 export interface CompactScan {
   scanId: string
   driveId: string | null
@@ -28,6 +42,10 @@ export interface CompactScan {
   observedAt: string
   lat: number | null
   lon: number | null
+  altitudeM?: number | null
+  verticalAccuracyM?: number | null
+  relativeM?: number | null
+  speedMps?: number | null
   wifi: CompactWifi[]
   bluetooth: CompactBle[]
 }
@@ -40,6 +58,10 @@ export function compactScan(input: {
   observedAt: string
   lat?: number | null
   lon?: number | null
+  altitudeM?: number | null
+  verticalAccuracyM?: number | null
+  relativeM?: number | null
+  speedMps?: number | null
   networks?: ScanAp[]
   devices?: ScanDevice[]
 }): CompactScan {
@@ -51,6 +73,10 @@ export function compactScan(input: {
     observedAt: input.observedAt,
     lat: input.lat ?? null,
     lon: input.lon ?? null,
+    altitudeM: finite(input.altitudeM),
+    verticalAccuracyM: finite(input.verticalAccuracyM),
+    relativeM: finite(input.relativeM),
+    speedMps: finite(input.speedMps),
     wifi: (input.networks ?? []).slice(0, 200).map((network) => ({
       bssid: network.bssid.trim().toLowerCase(),
       ssid: network.ssid,
@@ -85,4 +111,29 @@ export function withoutTombstones(
 
 function finite(value: number | null | undefined): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+export function trackFixFrom(scan: CompactScan): TrackFix | null {
+  if (scan.lat == null || scan.lon == null || !Number.isFinite(scan.lat) || !Number.isFinite(scan.lon)) return null
+  return {
+    observedAt: scan.observedAt,
+    lat: scan.lat,
+    lon: scan.lon,
+    altitudeM: finite(scan.altitudeM),
+    verticalAccuracyM: finite(scan.verticalAccuracyM),
+    relativeM: finite(scan.relativeM),
+    speedMps: finite(scan.speedMps),
+  }
+}
+
+export function thinTrack<T>(items: T[], limit: number): T[] {
+  if (limit < 1 || items.length <= limit) return items.slice()
+  if (limit === 1) return [items[items.length - 1]]
+  const last = items.length - 1
+  const picked: T[] = []
+  for (let index = 0; index < limit; index += 1) {
+    const item = items[Math.round((index * last) / (limit - 1))]
+    if (picked[picked.length - 1] !== item) picked.push(item)
+  }
+  return picked
 }
