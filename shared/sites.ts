@@ -311,7 +311,66 @@ export function radioAreas(sites: SiteRecord[]): { label: string; area: RadioAre
   }))
 }
 
-export function observeSite(site: SiteRecord, sighting: SiteSighting): SiteRecord {
+export type SsidWalk = { heard?: readonly { ssid?: string }[] | null }
+
+export function familiarSsid(walks: readonly SsidWalk[], ssid: string): boolean {
+  const key = ssidKey(ssid)
+  if (!key || walks.length === 0) return false
+  let seen = 0
+  for (const walk of walks) {
+    if ((walk.heard ?? []).some((beacon) => ssidKey(beacon.ssid ?? '') === key)) seen += 1
+  }
+  return seen / walks.length > 0.5
+}
+
+export function walksBeforeSighting<T extends { startedAt: string }>(site: SiteRecord, at: string, walks: readonly T[]): T[] {
+  const previous = site.lastWalk
+  const seen = Date.parse(at)
+  const gap = !previous || !Number.isFinite(seen) || seen - Date.parse(previous.walkedAt) > SITE_WALK_GAP_MS
+  if (gap || !previous) return [...walks]
+  return walks.filter((walk) => walk.startedAt !== previous.startedAt)
+}
+
+export interface ArrivalNotice {
+  kind: 'evil_twin' | 'new'
+  ssid: string
+  site: string
+}
+
+export function arrivalNotice(input: {
+  ssids: readonly string[]
+  bssids: readonly string[]
+  sites: readonly SiteRecord[]
+  walksBySite: ReadonlyMap<string, readonly SsidWalk[]>
+  lat: number | null
+  lon: number | null
+}): ArrivalNotice | null {
+  if (input.lat == null || input.lon == null) return null
+  const names = input.ssids.map((ssid) => ssid.trim()).filter((ssid) => ssid.length > 0)
+  if (names.length === 0) return null
+  const inside = input.sites.filter((site) => pointInSite(input.lat as number, input.lon as number, site.boundary))
+  if (inside.length === 0) return null
+  const bssids = input.bssids.map((bssid) => bssid.trim().toLowerCase())
+  for (const site of inside) {
+    for (const ssid of names) {
+      for (const bssid of bssids) {
+        if (isEvilTwinRadio(site.claims, bssid, ssid)) return { kind: 'evil_twin', ssid, site: site.name }
+      }
+    }
+  }
+  for (const site of inside) {
+    for (const ssid of names) {
+      if (!familiarSsid(input.walksBySite.get(site.id) ?? [], ssid)) return { kind: 'new', ssid, site: site.name }
+    }
+  }
+  return null
+}
+
+export function observeSite(
+  site: SiteRecord,
+  sighting: SiteSighting,
+  priorWalks: readonly SsidWalk[] = [],
+): SiteRecord {
   if (sighting.lat == null || sighting.lon == null) return site
   if (!pointInSite(sighting.lat, sighting.lon, site.boundary)) return site
   const at = new Date(sighting.at)
@@ -327,7 +386,7 @@ export function observeSite(site: SiteRecord, sighting: SiteSighting): SiteRecor
     events = closed.events
   }
   for (const beacon of sighting.heard) {
-    const applied = applyBeacon(radios, events, site.claims, beacon, atIso, sighting.lat, sighting.lon)
+    const applied = applyBeacon(radios, events, site.claims, beacon, atIso, sighting.lat, sighting.lon, priorWalks)
     radios = applied.radios
     events = applied.events
   }
@@ -403,6 +462,7 @@ function applyBeacon(
   at: string,
   lat: number | null,
   lon: number | null,
+  priorWalks: readonly SsidWalk[],
 ): { radios: SiteRadio[]; events: SiteEvent[] } {
   const bssid = beacon.bssid.trim().toLowerCase()
   if (!BSSID.test(bssid)) return { radios, events }
@@ -436,7 +496,7 @@ function applyBeacon(
       episode: at,
     })
     const ssidClaimed = Boolean(ssid) && claims.some((claim) => ssidKey(claim.ssid) === ssidKey(ssid))
-    if (ssid && !ssidClaimed && !claimed) {
+    if (ssid && !ssidClaimed && !claimed && !familiarSsid(priorWalks, ssid)) {
       nextEvents = pushEvent(nextEvents, {
         kind: 'unclaimed',
         severity: 'critical',
@@ -481,7 +541,7 @@ function applyBeacon(
       baselineChannel: existing.baselineChannel ?? channel ?? existing.channel,
     }
   }
-  const synced = syncCritical(radio, nextEvents, claims, beacon, channel, at)
+  const synced = syncCritical(radio, nextEvents, claims, beacon, channel, at, priorWalks)
   const sampled = rememberSample(synced.radio, claims, at, lat, lon, beacon.rssi)
   return { radios: writeRadio(radios, sampled), events: synced.events }
 }
@@ -500,6 +560,11 @@ function rememberSample(
   return { ...radio, samples, area: estimateArea(samples) }
 }
 
+function isEvilTwinRadio(claims: SiteClaim[], bssid: string, ssid: string): boolean {
+  const owned = claimedBssids(claims, ssid)
+  return owned != null && !owned.includes(bssid)
+}
+
 function syncCritical(
   radio: SiteRadio,
   events: SiteEvent[],
@@ -507,6 +572,7 @@ function syncCritical(
   beacon: HeardBeacon,
   channel: number | null,
   at: string,
+  priorWalks: readonly SsidWalk[],
 ): { radio: SiteRadio; events: SiteEvent[] } {
   const owned = claimedBssids(claims, beacon.ssid)
   let next = syncAlert(radio, events, 'evil_twin', owned != null && !owned.includes(radio.bssid), at, channel, `${radio.ssid || 'Network'} heard on a radio that is not claimed`)
@@ -524,8 +590,9 @@ function syncCritical(
   const weaker = baseline != null && securityRank(beacon.security) < securityRank(baseline)
   next = syncAlert(next.radio, next.events, 'open', weaker && beacon.security === 'open', at, channel, `${radio.ssid || 'Hidden network'} heard as open, baseline ${baseline}`)
   next = syncAlert(next.radio, next.events, 'wep', weaker && beacon.security === 'wep', at, channel, `${radio.ssid || 'Hidden network'} heard as WEP, baseline ${baseline}`)
-  const openAppeared = !claimed && baseline == null && (beacon.security === 'open' || beacon.security === 'owe')
-  const openName = radio.ssid || 'Hidden network'
+  const rawName = (radio.ssid || beacon.ssid).trim()
+  const openName = rawName || 'Hidden network'
+  const openAppeared = !claimed && baseline == null && (beacon.security === 'open' || beacon.security === 'owe') && !familiarSsid(priorWalks, rawName)
   next = syncAlert(next.radio, next.events, 'open_network', openAppeared, at, channel, `${openName} appeared as an open network inside this site`)
   return next
 }

@@ -2,7 +2,7 @@ import { accessPointByBssid, groupAccessPoints, groupAdvertisers } from '../../s
 import { closedRadioIds, dispositionOpen, shownReasons, siteEventId, type Disposition } from '../../shared/disposition.js'
 import { ownedChangeText, type OwnedChange } from '../../shared/ownedDiff.js'
 import type { WeeklyReview } from '../../shared/review.js'
-import { reviewSiteEvents, siteFindings, walkDue, type SiteEvent, type SiteRecord } from '../../shared/sites.js'
+import { familiarSsid, pointInSite, reviewSiteEvents, siteFindings, walkDue, type SiteEvent, type SiteFinding, type SiteRecord, type SiteWalk, type SsidWalk } from '../../shared/sites.js'
 import { bssidHmac } from './crypto.js'
 import { appOrigin } from './auth.js'
 import { postDestination } from './destinations.js'
@@ -75,6 +75,7 @@ export function digestFromCatalog(input: {
   sites?: SiteRecord[]
   dispositions?: Disposition[]
   ownedChanges?: OwnedChange[]
+  walksBySite?: ReadonlyMap<string, readonly SsidWalk[]>
 }): AlertDigest {
   const openNetworks = input.openRows.slice(0, 15).map((row) => ({
     name: row.label,
@@ -106,7 +107,9 @@ export function digestFromCatalog(input: {
       id: group?.id ?? device.address,
     }
   })
-  const newAccessPoints = accessPoints.filter((ap) => ap.networks.every((network) => isNew(network.firstSeen, input.since)))
+  const newAccessPoints = accessPoints
+    .filter((ap) => ap.networks.every((network) => isNew(network.firstSeen, input.since)))
+    .filter((ap) => !familiarAccessPoint(ap, input.sites ?? [], input.walksBySite))
   const newAdvertisers = advertisers.filter((group) => group.devices.every((device) => isNew(device.firstSeen, input.since)))
   const newCells = input.cells.filter((cell) => isNew(cell.firstSeen, input.since))
   const newRadios = [
@@ -144,10 +147,11 @@ export function digestFromCatalog(input: {
     newRadios: newRadios.slice(0, 50),
     newRadioRemainder: Math.max(0, newRadios.length - 50),
     observationCount: input.networks.length + input.devices.length + input.cells.length,
-    siteFindings: (input.sites ?? []).flatMap((site) => siteFindings(site))
-      .filter((finding) => !finding.detail.toLowerCase().match(/[0-9a-f]{2}(?::[0-9a-f]{2}){5}/g)?.some((mac) => hidden.has(mac)))
+    siteFindings: (input.sites ?? []).flatMap((site) => siteFindings(site)
+      .filter((finding) => includeFinding(site, finding, input.walksBySite?.get(site.id) ?? []))
+      .filter((finding) => !finding.detail.toLowerCase().match(/[0-9a-f]{2}(?::[0-9a-f]{2}){5}/g)?.some((mac) => hidden.has(mac))))
       .slice(0, 15),
-    siteEvents: siteEventsFor(input.sites ?? [], input.since, dispositions, hidden),
+    siteEvents: siteEventsFor(input.sites ?? [], input.since, dispositions, hidden, input.walksBySite),
     ownedChanges: (input.ownedChanges ?? []).slice(0, 15).map((change) => ({ text: ownedChangeText(change) })),
     overdueWalks: (input.sites ?? []).flatMap((site) => {
       const due = walkDue(site)
@@ -160,17 +164,42 @@ function earliest(values: string[]): string {
   return values.filter(Boolean).sort()[0] ?? ''
 }
 
+function familiarAccessPoint(
+  ap: { ssids: string[]; best: { bestLat?: number | null; bestLon?: number | null } },
+  sites: SiteRecord[],
+  walksBySite: ReadonlyMap<string, readonly SsidWalk[]> | undefined,
+): boolean {
+  if (!walksBySite) return false
+  const names = ap.ssids.map((ssid) => ssid.trim()).filter((ssid) => ssid.length > 0)
+  if (names.length === 0) return false
+  const lat = ap.best.bestLat ?? null
+  const lon = ap.best.bestLon ?? null
+  if (lat == null || lon == null) return false
+  const inside = sites.filter((site) => pointInSite(lat, lon, site.boundary))
+  if (inside.length === 0) return false
+  return inside.every((site) => names.every((ssid) => familiarSsid(walksBySite.get(site.id) ?? [], ssid)))
+}
+
+function includeFinding(site: SiteRecord, finding: SiteFinding, walks: readonly SsidWalk[]): boolean {
+  if (finding.kind !== 'not_listed') return true
+  const beacon = (site.lastWalk?.heard ?? []).find((item) => item.bssid.toLowerCase() === finding.detail.toLowerCase())
+  if (!beacon?.ssid.trim()) return true
+  return !familiarSsid(walks, beacon.ssid)
+}
+
 function siteEventsFor(
   sites: SiteRecord[],
   since: string | null,
   dispositions: Disposition[],
   hidden: Set<string>,
+  walksBySite?: ReadonlyMap<string, readonly SsidWalk[]>,
 ): AlertDigest['siteEvents'] {
   const closedEvents = new Set(
     dispositions.filter((item) => item.kind === 'site_event' && !dispositionOpen(item.status)).map((item) => item.id),
   )
   return sites.flatMap((site) => reviewSiteEvents(site, since).flatMap((event) => {
     if (hidden.has(event.bssid.toLowerCase())) return []
+    if (event.kind === 'arrived' && familiarSsid(walksBySite?.get(site.id) ?? [], event.ssid)) return []
     if (closedEvents.has(siteEventId(site.id, event))) return []
     return [{
       site: site.name,
@@ -280,7 +309,22 @@ export async function digestFor(store: Store, userId: string, since: string | nu
     store.dispositions(userId),
     store.lanChanges(userId),
   ])
-  return digestFromCatalog({ networks, devices, cells, openRows, since, sites, dispositions, ownedChanges })
+  const pairs = await Promise.all(sites.map(async (site) => {
+    const stored = await store.walks(userId, site.id)
+    const walks = stored.filter((walk): walk is SiteWalk => walk != null && Array.isArray(walk.heard))
+    return [site.id, walks] as const
+  }))
+  return digestFromCatalog({
+    networks,
+    devices,
+    cells,
+    openRows,
+    since,
+    sites,
+    dispositions,
+    ownedChanges,
+    walksBySite: new Map(pairs),
+  })
 }
 
 export async function buildDueReviews(store: Store): Promise<number> {

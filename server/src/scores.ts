@@ -2,10 +2,12 @@ import type pg from 'pg'
 import { bssidHmac } from './crypto.js'
 import {
   emptyScore,
+  isScoreAwardKind,
   presentScore,
   scoreStep,
   type AccountScore,
   type ScoreAward,
+  type ScoreEventView,
   type ScoreInput,
   type ScoreState,
 } from '../../shared/score.js'
@@ -88,6 +90,10 @@ function stateFrom(row: ScoreRow | undefined): ScoreState {
 
 function storedEventId(award: ScoreAward): string {
   if (award.kind === 'motion') return `motion:${award.subject}`
+  if (award.kind === 'walk') return `walk:${award.subject}`
+  if (award.kind === 'firmware' || award.kind === 'close') {
+    return `${award.kind}:${award.dispositionKind}:${bssidHmac(award.subject).toString('hex')}`
+  }
   return `${award.kind}:${bssidHmac(award.subject).toString('hex')}`
 }
 
@@ -96,9 +102,66 @@ const READ = `SELECT points, walk_m, drive_m, fly_m, new_access_points, new_cell
   ground_m, motion_day, motion_points_today
   FROM observer_scores WHERE user_id = $1`
 
+const RECENT = `SELECT kind, points, created_at FROM score_events
+  WHERE user_id = $1
+  ORDER BY created_at DESC
+  LIMIT 8`
+
+interface EventRow {
+  kind: string
+  points: number
+  created_at: Date | string
+}
+
+function eventFrom(row: EventRow): ScoreEventView | null {
+  if (!isScoreAwardKind(row.kind)) return null
+  const createdAt = iso(row.created_at)
+  if (!createdAt) return null
+  return { kind: row.kind, points: num(row.points), createdAt }
+}
+
+async function insertAwards(db: Db, userId: string, awards: ScoreAward[]): Promise<ScoreAward[]> {
+  const kept: ScoreAward[] = []
+  for (const award of awards) {
+    const inserted = await db.query(
+      `INSERT INTO score_events (user_id, event_id, kind, points)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT DO NOTHING
+       RETURNING event_id`,
+      [userId, storedEventId(award), award.kind, award.points],
+    )
+    if ((inserted.rowCount ?? 0) > 0) kept.push(award)
+  }
+  return kept
+}
+
 export async function readScore(db: Db, userId: string): Promise<AccountScore> {
-  const result = await db.query<ScoreRow>(READ, [userId])
-  return presentScore(stateFrom(result.rows[0]))
+  const [result, events] = await Promise.all([
+    db.query<ScoreRow>(READ, [userId]),
+    db.query<EventRow>(RECENT, [userId]),
+  ])
+  const recent = events.rows.flatMap((row) => {
+    const event = eventFrom(row)
+    return event ? [event] : []
+  })
+  return presentScore(stateFrom(result.rows[0]), recent)
+}
+
+export async function awardPoints(db: Db, userId: string, awards: ScoreAward[]): Promise<void> {
+  if (awards.length === 0) return
+  await db.query(
+    'INSERT INTO observer_scores (user_id) VALUES ($1) ON CONFLICT DO NOTHING',
+    [userId],
+  )
+  const locked = await db.query<ScoreRow>(`${READ} FOR UPDATE`, [userId])
+  const state = stateFrom(locked.rows[0])
+  const kept = await insertAwards(db, userId, awards)
+  const points = state.points + kept.reduce((sum, award) => sum + award.points, 0)
+  if (points === state.points) return
+  await db.query(
+    'UPDATE observer_scores SET points = $2, updated_at = now() WHERE user_id = $1',
+    [userId, points],
+  )
 }
 
 export async function awardObservation(db: Db, userId: string, input: ScoreInput): Promise<void> {
@@ -109,22 +172,10 @@ export async function awardObservation(db: Db, userId: string, input: ScoreInput
   const locked = await db.query<ScoreRow>(`${READ} FOR UPDATE`, [userId])
   const state = stateFrom(locked.rows[0])
   const step = scoreStep(state, input)
-  let points = step.state.points
-  let newAccessPoints = step.state.newAccessPoints
-  let newCells = step.state.newCells
-  for (const award of step.awards) {
-    const inserted = await db.query(
-      `INSERT INTO score_events (user_id, event_id, kind, points)
-       VALUES ($1, $2, $3, $4)
-       ON CONFLICT DO NOTHING
-       RETURNING event_id`,
-      [userId, storedEventId(award), award.kind, award.points],
-    )
-    if ((inserted.rowCount ?? 0) > 0) continue
-    points -= award.points
-    if (award.kind === 'ap') newAccessPoints -= 1
-    if (award.kind === 'cell') newCells -= 1
-  }
+  const kept = await insertAwards(db, userId, step.awards)
+  const points = state.points + kept.reduce((sum, award) => sum + award.points, 0)
+  const newAccessPoints = state.newAccessPoints + kept.filter((award) => award.kind === 'ap').length
+  const newCells = state.newCells + kept.filter((award) => award.kind === 'cell').length
   const last = step.state.last
   await db.query(
     `UPDATE observer_scores SET

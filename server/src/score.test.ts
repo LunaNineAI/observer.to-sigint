@@ -2,12 +2,21 @@ import assert from 'node:assert/strict'
 import { latLonFromEastNorth } from '../../shared/height.js'
 import {
   BLUETOOTH_POINTS,
+  CLOSE_POINTS,
   DRIVE_METERS_PER_POINT,
+  FIRMWARE_POINTS,
   FLY_METERS_PER_POINT,
+  SITE_WALK_POINTS,
   WALK_METERS_PER_POINT,
+  closeAward,
   emptyScore,
+  firmwareAward,
+  presentScore,
   reputationFor,
   scoreStep,
+  titleProgress,
+  walkAlreadyEarned,
+  walkAward,
   type ScoreInput,
   type ScoreState,
 } from '../../shared/score.js'
@@ -148,3 +157,42 @@ assert.equal(reputationFor(7999).title, 'Driver')
 assert.equal(reputationFor(8000).title, 'Pilot')
 assert.equal(reputationFor(8000).nextTitle, null)
 assert.equal(reputationFor(9000).title, 'Pilot')
+assert.equal(titleProgress(0), 0)
+assert.equal(titleProgress(50), 0.5)
+assert.equal(titleProgress(8000), 1)
+assert.equal(titleProgress(9000), 1)
+assert.deepEqual(presentScore(emptyScore()).recent, [])
+
+const radio = { kind: 'ap', id: 'aa:bb:cc:dd:ee:01' }
+assert.equal(SITE_WALK_POINTS, 25)
+assert.equal(FIRMWARE_POINTS, 15)
+assert.equal(CLOSE_POINTS, 20)
+assert.equal(walkAlreadyEarned(0, 0), false)
+const firstWalk = walkAward({ siteId: 'site-1', heardBeacons: 1, alreadyEarned: walkAlreadyEarned(0, 0) })
+assert.equal(firstWalk?.kind, 'walk')
+assert.equal(firstWalk?.subject, 'site-1')
+assert.equal(firstWalk?.points, SITE_WALK_POINTS)
+assert.equal(walkAward({ siteId: 'site-1', heardBeacons: 0, alreadyEarned: false }), null)
+assert.equal(walkAward({ siteId: '  ', heardBeacons: 2, alreadyEarned: false }), null)
+assert.equal(walkAward({ siteId: 'site-1', heardBeacons: 4, alreadyEarned: walkAlreadyEarned(3, 0) }), null)
+assert.equal(walkAward({ siteId: 'site-1', heardBeacons: 4, alreadyEarned: walkAlreadyEarned(0, 2) }), null)
+
+assert.equal(firmwareAward({ ...radio, model: 'Desk', firmware: '' }, null), null)
+assert.equal(firmwareAward({ ...radio, model: '', firmware: '1.0' }, null), null)
+assert.equal(firmwareAward({ ...radio, model: '  ', firmware: '  ' }, null), null)
+const recorded = firmwareAward({ ...radio, model: 'Desk', firmware: '1.0' }, null)
+assert.equal(recorded?.kind, 'firmware')
+assert.equal(recorded?.points, FIRMWARE_POINTS)
+assert.equal(recorded && 'dispositionKind' in recorded ? recorded.dispositionKind : '', 'ap')
+assert.equal(firmwareAward({ ...radio, model: 'Desk', firmware: '1.2' }, { model: 'Desk', firmware: '1.0' }), null)
+assert.ok(firmwareAward({ ...radio, model: 'Desk', firmware: '1.0' }, { model: 'Desk', firmware: '' }))
+
+assert.equal(closeAward({ ...radio, status: 'verified' }, null), null)
+assert.equal(closeAward({ ...radio, status: 'verified' }, { status: 'verified' }), null)
+const closed = closeAward({ ...radio, status: 'patched' }, null)
+assert.equal(closed?.kind, 'close')
+assert.equal(closed?.points, CLOSE_POINTS)
+assert.equal(closeAward({ ...radio, status: 'accepted' }, { status: 'patched' }), null)
+assert.equal(closeAward({ ...radio, status: 'false_match' }, { status: 'accepted' }), null)
+assert.ok(closeAward({ ...radio, status: 'false_match' }, { status: 'verified' }))
+assert.equal(closeAward({ kind: 'ap', id: '  ', status: 'patched' }, null), null)

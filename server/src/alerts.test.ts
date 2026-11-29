@@ -225,4 +225,91 @@ assert.match(critical, /Observer\.to site alert/)
 assert.match(critical, /does not intercept protected Wi-Fi/)
 assert.equal(critical.includes('aa:bb:cc:dd:ee:10'), false)
 
+const mixed: SiteRecord = {
+  id: 'site-9',
+  name: 'Office',
+  boundary: { kind: 'radius', lat: 47.62, lon: -122.35, radiusM: 150 },
+  claims: [{ ssid: 'Office', bssid: 'aa:bb:cc:dd:ee:01', baseline: 'wpa2' }],
+  radios: [],
+  events: [
+    {
+      kind: 'evil_twin',
+      severity: 'critical',
+      at: '2026-11-20T00:00:00.000Z',
+      bssid: 'aa:bb:cc:dd:ee:10',
+      ssid: 'Office',
+      channel: 6,
+      detail: 'Office heard on a radio that is not claimed',
+      episode: '2026-11-20T00:00:00.000Z',
+    },
+    {
+      kind: 'arrived',
+      severity: 'review',
+      at: '2026-11-20T00:00:00.000Z',
+      bssid: 'aa:bb:cc:dd:ee:21',
+      ssid: 'Guest',
+      channel: 6,
+      detail: 'First heard at this site',
+      episode: '2026-11-20T00:00:00.000Z',
+    },
+    {
+      kind: 'arrived',
+      severity: 'review',
+      at: '2026-11-20T01:00:00.000Z',
+      bssid: 'aa:bb:cc:dd:ee:22',
+      ssid: 'Stranger',
+      channel: 1,
+      detail: 'First heard at this site',
+      episode: '2026-11-20T01:00:00.000Z',
+    },
+  ],
+  lastWalk: {
+    startedAt: '2026-11-20T00:00:00.000Z',
+    walkedAt: '2026-11-20T00:00:00.000Z',
+    heard: [
+      { ssid: 'Guest', bssid: 'aa:bb:cc:dd:ee:21', security: 'wpa2', channel: 6 },
+      { ssid: 'Stranger', bssid: 'aa:bb:cc:dd:ee:22', security: 'wpa2', channel: 1 },
+    ],
+    heardDevices: [],
+  },
+}
+const guestRadio = {
+  ssid: 'Guest',
+  hidden: false,
+  bssid: 'aa:bb:cc:dd:ee:21',
+  firstSeen: '2026-11-20T00:00:00Z',
+  bestLat: 47.62,
+  bestLon: -122.35,
+  bestRssi: -40,
+} as NetworkRecord
+const strangerRadio = {
+  ...guestRadio,
+  ssid: 'Stranger',
+  bssid: '10:20:30:40:50:60',
+} as NetworkRecord
+const filtered = digestFromCatalog({
+  networks: [guestRadio, strangerRadio],
+  devices: [],
+  cells: [],
+  openRows: [],
+  since: '2026-11-15T00:00:00Z',
+  sites: [mixed],
+  walksBySite: new Map([[mixed.id, [
+    { heard: [{ ssid: 'Guest' }] },
+    { heard: [{ ssid: 'Guest' }] },
+    { heard: [{ ssid: 'Lobby' }] },
+  ]]]),
+})
+assert.equal(filtered.siteFindings.some((finding) => finding.label.includes('Guest')), false)
+assert.equal(filtered.siteFindings.some((finding) => finding.label.includes('Stranger')), true)
+assert.equal(filtered.siteEvents.some((event) => event.kind === 'arrived' && event.bssid === 'aa:bb:cc:dd:ee:21'), false)
+assert.equal(filtered.siteEvents.some((event) => event.kind === 'arrived' && event.bssid === 'aa:bb:cc:dd:ee:22'), true)
+assert.equal(filtered.siteEvents.some((event) => event.kind === 'evil_twin'), true)
+assert.equal(filtered.newRadios.some((radio) => radio.label === 'Guest'), false)
+assert.equal(filtered.newRadios.some((radio) => radio.label === 'Stranger'), true)
+const mailed = alertText(filtered)
+assert.equal(mailed.includes('Guest'), false)
+assert.match(mailed, /Stranger is not on the list/)
+assert.match(mailed, /not claimed/)
+
 console.log('alert checks passed')

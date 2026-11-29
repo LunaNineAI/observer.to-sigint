@@ -1266,7 +1266,18 @@ export class Store {
   }
 
   async saveDisposition(userId: string, value: unknown) {
-    return saveDisposition(this.db, userId, value)
+    const client = await this.db.connect()
+    try {
+      await client.query('BEGIN')
+      const saved = await saveDisposition(client, userId, value)
+      await client.query('COMMIT')
+      return saved
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined)
+      throw error
+    } finally {
+      client.release()
+    }
   }
 
   async deleteDisposition(userId: string, kind: string, id: string) {

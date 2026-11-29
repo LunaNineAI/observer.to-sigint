@@ -4,10 +4,12 @@ import { chooseLanSite } from '../../shared/lanSite.js'
 import { diffOwnedInventory, type OwnedChange } from '../../shared/ownedDiff.js'
 import { asDispositionDraft, isDispositionKind, type Disposition } from '../../shared/disposition.js'
 import type { WeeklyReview } from '../../shared/review.js'
-import { asStoredSite, asSiteDraft, evilTwinNotices, observeSite, type EvilTwinNotice, type SiteRecord, type SiteSighting } from '../../shared/sites.js'
+import { asStoredSite, asSiteDraft, evilTwinNotices, observeSite, pointInSite, walksBeforeSighting, type EvilTwinNotice, type SiteRecord, type SiteSighting, type SiteWalk } from '../../shared/sites.js'
 import type { SubnetHost } from '../../shared/ownedNetwork.js'
+import { closeAward, firmwareAward, walkAlreadyEarned, walkAward, type ScoreAward } from '../../shared/score.js'
 import { bssidHmac, decryptJson, encryptJson } from './crypto.js'
 import { replaceLanHosts } from './personal.js'
+import { awardPoints } from './scores.js'
 
 type Db = Pick<pg.Pool | pg.PoolClient, 'query'>
 
@@ -85,13 +87,27 @@ export async function touchSites(db: Db, userId: string, sighting: SiteSighting)
   if (sighting.lat == null || sighting.lon == null) return []
   const sites = await listSites(db, userId)
   const notices: EvilTwinNotice[] = []
+  const awards: ScoreAward[] = []
   for (const site of sites) {
-    const next = observeSite(site, sighting)
+    if (!pointInSite(sighting.lat, sighting.lon, site.boundary)) continue
+    const stored = (await listWalks(db, userId, site.id)).filter((walk): walk is SiteWalk => (
+      walk != null && typeof walk.startedAt === 'string' && Array.isArray(walk.heard)
+    ))
+    const prior = walksBeforeSighting(site, sighting.at, stored)
+    const next = observeSite(site, sighting, prior)
     if (next === site) continue
     await saveSite(db, userId, next)
     await saveWalkSnapshot(db, userId, next)
     notices.push(...evilTwinNotices(site, next))
+    const earlierHeard = prior.reduce((sum, walk) => sum + walk.heard.length, 0)
+    const award = walkAward({
+      siteId: site.id,
+      heardBeacons: next.lastWalk?.heard.length ?? 0,
+      alreadyEarned: walkAlreadyEarned(site.lastWalk?.heard.length ?? 0, earlierHeard),
+    })
+    if (award) awards.push(award)
   }
+  await awardPoints(db, userId, awards)
   return notices
 }
 
@@ -146,9 +162,26 @@ export async function listDispositions(db: Db, userId: string): Promise<Disposit
   })
 }
 
+async function dispositionFor(db: Db, userId: string, kind: string, id: string): Promise<Disposition | null> {
+  const result = await db.query<{ payload: Buffer; nonce: Buffer; updated_at: Date }>(
+    'SELECT payload, nonce, updated_at FROM dispositions WHERE user_id = $1 AND subject_hmac = $2',
+    [userId, subjectHmac(kind, id)],
+  )
+  const row = result.rows[0]
+  if (!row) return null
+  try {
+    const draft = asDispositionDraft(decryptJson(row.payload, row.nonce))
+    if (!draft) return null
+    return { ...draft, updatedAt: new Date(row.updated_at).toISOString() }
+  } catch {
+    return null
+  }
+}
+
 export async function saveDisposition(db: Db, userId: string, value: unknown): Promise<Disposition | null> {
   const draft = asDispositionDraft(value)
   if (!draft) return null
+  const previous = await dispositionFor(db, userId, draft.kind, draft.id)
   const sealed = encryptJson(draft)
   await db.query(
     `INSERT INTO dispositions (user_id, subject_hmac, payload, nonce, updated_at)
@@ -157,6 +190,8 @@ export async function saveDisposition(db: Db, userId: string, value: unknown): P
      SET payload = EXCLUDED.payload, nonce = EXCLUDED.nonce, updated_at = now()`,
     [userId, subjectHmac(draft.kind, draft.id), sealed.payload, sealed.nonce],
   )
+  const awards = [firmwareAward(draft, previous), closeAward(draft, previous)].filter((award): award is ScoreAward => award != null)
+  await awardPoints(db, userId, awards)
   return draft
 }
 

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { heardPresence, newlyHeard, presenceKey, type PresenceHit } from '../shared/presence'
+import { groupAccessPoints } from '../shared/accessPoints'
+import { heardPresence, newlyHeard, presenceKey } from '../shared/presence'
+import { arrivalNotice, pointInSite, type SiteRecord, type SiteWalk } from '../shared/sites'
 import type { Disposition, DispositionKind, DispositionStatus } from '../shared/disposition'
 import { useLabels } from './labels'
 import { api } from './api'
@@ -46,6 +48,13 @@ const NO_HEARD: RangeSnapshot['heard'] = []
 const NO_DEVICES: RangeSnapshot['heardDevices'] = []
 const NO_ACCESS_POINTS: MapState['accessPoints'] = []
 const NO_ADVERTISERS: MapState['advertisers'] = []
+
+interface SiteArrival {
+  key: string
+  kind: 'evil_twin' | 'new'
+  label: string
+  site: string
+}
 
 function deviceLabel(): string {
   if (typeof window !== 'undefined' && window.wifiMapping) return 'Mac'
@@ -97,7 +106,10 @@ export function App() {
   const [erasing, setErasing] = useState(false)
   const [ownedReset, setOwnedReset] = useState(0)
   const [dispositions, setDispositions] = useState<Disposition[]>([])
-  const [arrivals, setArrivals] = useState<PresenceHit[]>([])
+  const [arrivals, setArrivals] = useState<SiteArrival[]>([])
+  const [sites, setSites] = useState<SiteRecord[]>([])
+  const [sitesReady, setSitesReady] = useState(false)
+  const [walksBySite, setWalksBySite] = useState<Map<string, SiteWalk[]>>(new Map())
   const knownPresence = useRef<Set<string> | null>(null)
   const macApp = onMacApp()
   const tabs: { id: Tab; label: string }[] = macApp
@@ -178,13 +190,67 @@ export function App() {
   useEffect(() => {
     if (isDemoMode() || !sessionToken()) {
       setDispositions([])
+      setSites([])
+      setWalksBySite(new Map())
+      setSitesReady(true)
       return
     }
-    void api.dispositions().then(setDispositions).catch(() => undefined)
+    setSitesReady(false)
+    let stopped = false
+    void api.dispositions().then((next) => {
+      if (!stopped) setDispositions(next)
+    }).catch(() => undefined)
+    void api.sites().then((next) => {
+      if (stopped) return
+      setSites(next)
+      setWalksBySite(new Map())
+      setSitesReady(true)
+    }).catch(() => {
+      if (!stopped) setSitesReady(true)
+    })
+    return () => {
+      stopped = true
+    }
   }, [account?.id])
+
+  const missingWalks = (() => {
+    const lat = range?.phone.lat ?? null
+    const lon = range?.phone.lon ?? null
+    if (!sitesReady || lat == null || lon == null) return ''
+    return sites
+      .filter((site) => pointInSite(lat, lon, site.boundary) && !walksBySite.has(site.id))
+      .map((site) => site.id)
+      .sort()
+      .join(',')
+  })()
+
+  useEffect(() => {
+    if (!missingWalks) return
+    const ids = missingWalks.split(',')
+    let stopped = false
+    void Promise.all(ids.map(async (id) => [id, await api.walks(id)] as const)).then((rows) => {
+      if (stopped) return
+      setWalksBySite((current) => {
+        const next = new Map(current)
+        for (const [id, walks] of rows) next.set(id, walks)
+        return next
+      })
+    }).catch(() => {
+      if (stopped) return
+      setWalksBySite((current) => {
+        const next = new Map(current)
+        for (const id of ids) if (!current.has(id)) next.set(id, [])
+        return next
+      })
+    })
+    return () => {
+      stopped = true
+    }
+  }, [missingWalks])
 
   useEffect(() => {
     if (!map || !range) return
+    const grouped = groupAccessPoints(range.heard)
     const heard = heardPresence(range.heard, range.heardDevices ?? [])
     const catalog = new Set<string>([
       ...map.accessPoints.map((ap) => presenceKey({ kind: 'ap', id: ap.id })),
@@ -195,13 +261,35 @@ export function App() {
       return
     }
     const fresh = newlyHeard(knownPresence.current, heard)
-    for (const hit of fresh) knownPresence.current.add(presenceKey(hit))
     if (fresh.length === 0) return
+    if (!sitesReady) return
+    const lat = range.phone.lat
+    const lon = range.phone.lon
+    const inside = lat == null || lon == null ? [] : sites.filter((site) => pointInSite(lat, lon, site.boundary))
+    if (inside.some((site) => !walksBySite.has(site.id))) return
+    const notices: SiteArrival[] = []
+    for (const hit of fresh) {
+      if (hit.kind !== 'ap') continue
+      const ap = grouped.find((item) => item.id === hit.id)
+      if (!ap) continue
+      const notice = arrivalNotice({
+        ssids: ap.ssids,
+        bssids: ap.networks.map((network) => network.bssid),
+        sites,
+        walksBySite,
+        lat,
+        lon,
+      })
+      if (!notice) continue
+      notices.push({ key: presenceKey(hit), kind: notice.kind, label: notice.ssid, site: notice.site })
+    }
+    for (const hit of fresh) knownPresence.current.add(presenceKey(hit))
+    if (notices.length === 0) return
     setArrivals((current) => {
-      const seen = new Set(current.map(presenceKey))
-      return [...current, ...fresh.filter((hit) => !seen.has(presenceKey(hit)))]
+      const seen = new Set(current.map((item) => item.key))
+      return [...current, ...notices.filter((item) => !seen.has(item.key))]
     })
-  }, [map, range])
+  }, [map, range, sites, sitesReady, walksBySite])
 
   async function saveDisposition(
     kind: DispositionKind,
@@ -504,20 +592,6 @@ export function App() {
         </div>
       ) : note && <p className="note">{note}</p>}
       {error && <p className="warn">{error}</p>}
-      {!embed && arrivals.length > 0 && (
-        <div className="prompt presence-dialog" role="dialog" aria-labelledby="presence-title">
-          <div>
-            <h3 id="presence-title">New in range</h3>
-            <ul className="diff-list">
-              {arrivals.slice(0, 8).map((hit) => (
-                <li key={presenceKey(hit)}>{hit.kind === 'ap' ? 'Wi-Fi' : 'Bluetooth'} · {hit.label}</li>
-              ))}
-            </ul>
-            {arrivals.length > 8 && <p>and {arrivals.length - 8} more</p>}
-          </div>
-          <button type="button" onClick={() => setArrivals([])}>Dismiss</button>
-        </div>
-      )}
       {!embed && <SearchBar
         query={searchQuery}
         groups={groups}
@@ -540,6 +614,22 @@ export function App() {
         ))}
       </nav>}
       <div className="workspace">
+      {!embed && arrivals.length > 0 && (
+        <div className="prompt presence-dialog" role="status" aria-labelledby="presence-title">
+          <div>
+            <h3 id="presence-title">At this site</h3>
+            <ul className="diff-list">
+              {arrivals.slice(0, 4).map((item) => (
+                <li key={item.key} className={item.kind === 'evil_twin' ? 'warn' : undefined}>
+                  {item.kind === 'evil_twin' ? 'Evil twin' : 'New'} · {item.label} at {item.site}
+                </li>
+              ))}
+            </ul>
+            {arrivals.length > 4 && <p>and {arrivals.length - 4} more</p>}
+          </div>
+          <button type="button" onClick={() => setArrivals([])}>Dismiss</button>
+        </div>
+      )}
       <div className="stage">
       {tab === 'range' && (
         <RangeGraph

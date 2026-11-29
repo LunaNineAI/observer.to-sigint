@@ -6,9 +6,14 @@ export const FLY_METERS_PER_POINT = 50
 export const DAILY_MOTION_CAP = 300
 export const NEW_AP_POINTS = 10
 export const NEW_CELL_POINTS = 5
+export const SITE_WALK_POINTS = 25
+export const FIRMWARE_POINTS = 15
+export const CLOSE_POINTS = 20
 
 /** Bluetooth addresses are not scored. A rotating address would farm points. */
 export const BLUETOOTH_POINTS = 0
+
+const CLOSED_FINDING = new Set(['patched', 'false_match', 'accepted'])
 
 export const REPUTATION_TITLES = [
   { points: 0, title: 'Observer' },
@@ -37,10 +42,27 @@ export interface ScoreInput extends TravelSample {
   newCellKeys: string[]
 }
 
-export interface ScoreAward {
-  kind: 'ap' | 'cell' | 'motion'
-  subject: string
+export const SCORE_AWARD_KINDS = ['ap', 'cell', 'motion', 'walk', 'firmware', 'close'] as const
+
+export type ScoreAwardKind = (typeof SCORE_AWARD_KINDS)[number]
+
+export type ScoreAward =
+  | { kind: 'ap' | 'cell' | 'motion' | 'walk'; subject: string; points: number }
+  | { kind: 'firmware' | 'close'; subject: string; points: number; dispositionKind: string }
+
+export const AWARD_LABEL: Record<ScoreAwardKind, string> = {
+  ap: 'New access point',
+  cell: 'New cell',
+  motion: 'Movement',
+  walk: 'Site walk',
+  firmware: 'Model and firmware',
+  close: 'Finding closed',
+}
+
+export interface ScoreEventView {
+  kind: ScoreAwardKind
   points: number
+  createdAt: string
 }
 
 export interface AccountScore {
@@ -53,6 +75,11 @@ export interface AccountScore {
   flyM: number
   newAccessPoints: number
   newCells: number
+  recent: ScoreEventView[]
+}
+
+export function isScoreAwardKind(value: string): value is ScoreAwardKind {
+  return (SCORE_AWARD_KINDS as readonly string[]).includes(value)
 }
 
 export function emptyScore(): ScoreState {
@@ -82,7 +109,7 @@ export function reputationFor(points: number): { title: string; nextTitle: strin
   return { title, nextTitle: next?.title ?? null, nextPoints: next?.points ?? null }
 }
 
-export function presentScore(state: ScoreState): AccountScore {
+export function presentScore(state: ScoreState, recent: ScoreEventView[] = []): AccountScore {
   const reputation = reputationFor(state.points)
   return {
     points: state.points,
@@ -94,7 +121,61 @@ export function presentScore(state: ScoreState): AccountScore {
     flyM: state.flyM,
     newAccessPoints: state.newAccessPoints,
     newCells: state.newCells,
+    recent,
   }
+}
+
+export function titleProgress(points: number): number {
+  let floor = 0
+  let ceiling: number | null = null
+  for (const step of REPUTATION_TITLES) {
+    if (points < step.points) {
+      ceiling = step.points
+      break
+    }
+    floor = step.points
+    ceiling = null
+  }
+  if (ceiling == null) return 1
+  const span = ceiling - floor
+  if (span <= 0) return 1
+  return Math.min(1, Math.max(0, (points - floor) / span))
+}
+
+function recordedFirmware(value: { model?: string; firmware?: string } | null | undefined): boolean {
+  return Boolean(value?.model?.trim() && value?.firmware?.trim())
+}
+
+/** A site earns this once, the first time a walk inside the boundary hears a Wi-Fi beacon. */
+export function walkAlreadyEarned(previousHeard: number, earlierHeard: number): boolean {
+  return previousHeard > 0 || earlierHeard > 0
+}
+
+export function walkAward(input: { siteId: string; heardBeacons: number; alreadyEarned: boolean }): ScoreAward | null {
+  const siteId = input.siteId.trim()
+  if (!siteId || input.alreadyEarned || input.heardBeacons < 1) return null
+  return { kind: 'walk', subject: siteId, points: SITE_WALK_POINTS }
+}
+
+export function firmwareAward(
+  next: { kind: string; id: string; model?: string; firmware?: string },
+  previous: { model?: string; firmware?: string } | null,
+): ScoreAward | null {
+  const id = next.id.trim()
+  const kind = next.kind.trim()
+  if (!id || !kind || !recordedFirmware(next) || recordedFirmware(previous)) return null
+  return { kind: 'firmware', subject: id, dispositionKind: kind, points: FIRMWARE_POINTS }
+}
+
+export function closeAward(
+  next: { kind: string; id: string; status: string },
+  previous: { status: string } | null,
+): ScoreAward | null {
+  const id = next.id.trim()
+  const kind = next.kind.trim()
+  if (!id || !kind || !CLOSED_FINDING.has(next.status)) return null
+  if (previous && CLOSED_FINDING.has(previous.status)) return null
+  return { kind: 'close', subject: id, dispositionKind: kind, points: CLOSE_POINTS }
 }
 
 function utcDay(observedAt: string): string | null {

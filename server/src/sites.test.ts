@@ -1,15 +1,19 @@
 import assert from 'node:assert/strict'
 import {
+  arrivalNotice,
   asSiteDraft,
   asStoredSite,
+  familiarSsid,
   observeSite,
   reviewSiteEvents,
   siteDiff,
   siteFindings,
   thinWalk,
   walkBoundary,
+  walksBeforeSighting,
   type HeardBeacon,
   type SiteRecord,
+  type SiteWalk,
 } from '../../shared/sites.js'
 
 const office: SiteRecord = {
@@ -270,5 +274,124 @@ assert.equal(kept?.radios.find((radio) => radio.bssid === 'aa:bb:cc:dd:ee:11')?.
 const cafe = visit(office, 0, [{ bssid: 'aa:bb:cc:dd:ee:21', ssid: 'Cafe', security: 'open', channel: 1 }])
 assert.equal(cafe.events.some((event) => event.kind === 'open_network' && event.severity === 'critical'), true)
 assert.equal(cafe.events.some((event) => event.kind === 'open' && event.bssid === 'aa:bb:cc:dd:ee:21'), false)
+
+function namedWalk(ssid: string, startedAt: string): SiteWalk {
+  return {
+    startedAt,
+    walkedAt: startedAt,
+    heard: [{ bssid: 'aa:bb:cc:dd:ee:30', ssid, security: 'wpa2' }],
+    heardDevices: [],
+  }
+}
+
+const guestOften = [
+  namedWalk('Guest', '2026-11-01T00:00:00.000Z'),
+  namedWalk('Guest', '2026-11-02T00:00:00.000Z'),
+  namedWalk('Other', '2026-11-03T00:00:00.000Z'),
+]
+assert.equal(familiarSsid(guestOften, 'Guest'), true)
+assert.equal(familiarSsid([
+  namedWalk('Guest', '2026-11-01T00:00:00.000Z'),
+  namedWalk('Other', '2026-11-02T00:00:00.000Z'),
+], 'Guest'), false)
+assert.equal(familiarSsid(guestOften, ''), false)
+
+const quietGuest = observeSite(office, {
+  at,
+  lat: 47.62,
+  lon: -122.35,
+  heard: [{ bssid: 'aa:bb:cc:dd:ee:40', ssid: 'Guest', security: 'wpa2' }],
+  heardDevices: [],
+}, guestOften)
+assert.equal(quietGuest.events.some((event) => event.kind === 'unclaimed'), false)
+
+const halfGuest = observeSite(office, {
+  at,
+  lat: 47.62,
+  lon: -122.35,
+  heard: [{ bssid: 'aa:bb:cc:dd:ee:41', ssid: 'Guest', security: 'wpa2' }],
+  heardDevices: [],
+}, [
+  namedWalk('Guest', '2026-11-01T00:00:00.000Z'),
+  namedWalk('Other', '2026-11-02T00:00:00.000Z'),
+])
+assert.equal(halfGuest.events.some((event) => event.kind === 'unclaimed' && event.ssid === 'Guest'), true)
+
+const quietCafe = observeSite(office, {
+  at,
+  lat: 47.62,
+  lon: -122.35,
+  heard: [{ bssid: 'aa:bb:cc:dd:ee:21', ssid: 'Cafe', security: 'open', channel: 1 }],
+  heardDevices: [],
+}, [
+  namedWalk('Cafe', '2026-11-01T00:00:00.000Z'),
+  namedWalk('Cafe', '2026-11-02T00:00:00.000Z'),
+  namedWalk('Other', '2026-11-03T00:00:00.000Z'),
+])
+assert.equal(quietCafe.events.some((event) => event.kind === 'open_network'), false)
+assert.equal(quietCafe.events.some((event) => event.kind === 'unclaimed'), false)
+
+const officeWalks = [1, 2, 3].map((day) => namedWalk('Office', `2026-11-0${day}T00:00:00.000Z`))
+const familiarTwin = observeSite(office, {
+  at,
+  lat: 47.62,
+  lon: -122.35,
+  heard: [{ bssid: 'aa:bb:cc:dd:ee:99', ssid: 'Office', security: 'open', channel: 1 }],
+  heardDevices: [],
+}, officeWalks)
+assert.equal(familiarTwin.events.some((event) => event.kind === 'evil_twin'), true)
+assert.equal(familiarTwin.events.some((event) => event.kind === 'open' && event.severity === 'critical'), true)
+assert.equal(familiarTwin.events.some((event) => event.kind === 'unclaimed'), false)
+
+const extending = {
+  ...office,
+  lastWalk: { startedAt: at, walkedAt: at, heard: [], heardDevices: [] },
+}
+assert.deepEqual(walksBeforeSighting(extending, minutesLater(10), [
+  { startedAt: at },
+  { startedAt: '2026-11-01T00:00:00.000Z' },
+]).map((walk) => walk.startedAt), ['2026-11-01T00:00:00.000Z'])
+assert.equal(walksBeforeSighting(office, at, officeWalks).length, officeWalks.length)
+
+assert.equal(arrivalNotice({
+  ssids: ['Office'],
+  bssids: ['aa:bb:cc:dd:ee:99'],
+  sites: [office],
+  walksBySite: new Map([[office.id, officeWalks]]),
+  lat: 47.62,
+  lon: -122.35,
+})?.kind, 'evil_twin')
+assert.equal(arrivalNotice({
+  ssids: ['Guest'],
+  bssids: ['aa:bb:cc:dd:ee:40'],
+  sites: [office],
+  walksBySite: new Map([[office.id, guestOften]]),
+  lat: 47.62,
+  lon: -122.35,
+}), null)
+assert.equal(arrivalNotice({
+  ssids: ['Stranger'],
+  bssids: ['aa:bb:cc:dd:ee:55'],
+  sites: [office],
+  walksBySite: new Map([[office.id, guestOften]]),
+  lat: 47.62,
+  lon: -122.35,
+})?.kind, 'new')
+assert.equal(arrivalNotice({
+  ssids: [''],
+  bssids: ['aa:bb:cc:dd:ee:56'],
+  sites: [office],
+  walksBySite: new Map(),
+  lat: 47.62,
+  lon: -122.35,
+}), null)
+assert.equal(arrivalNotice({
+  ssids: ['Stranger'],
+  bssids: ['aa:bb:cc:dd:ee:55'],
+  sites: [office],
+  walksBySite: new Map(),
+  lat: 48,
+  lon: -122.35,
+}), null)
 
 console.log('site checks passed')

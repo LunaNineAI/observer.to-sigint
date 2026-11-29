@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { labelIds } from '../../shared/accessPoints'
-import type { AccountScore } from '../../shared/score'
+import { AWARD_LABEL, titleProgress, type AccountScore } from '../../shared/score'
 import type { TrackFix } from '../../shared/replay'
 import { SECURITY_LABELS } from '../../shared/sites'
 import { layoutVolume, type VolumeLayout, type VolumeRadio, type VolumeSegment, type VolumeSphere } from '../../shared/volume'
@@ -80,16 +80,48 @@ function trackFromFixes(fixes: TrackFix[]): TravelSample[] {
   }))
 }
 
+function distanceText(meters: number): string {
+  const value = Number.isFinite(meters) ? meters : 0
+  if (value < 1000) return `${Math.round(value)} m`
+  return `${(value / 1000).toFixed(1)} km`
+}
+
 function ScoreStrip({ score, demo, note }: { score: AccountScore | null; demo: boolean; note: string }) {
   if (demo) return <p className="score-strip">Demo keeps no score.</p>
   if (note) return <p className="score-strip">{note}</p>
   if (!score) return null
   const remaining = score.nextTitle != null && score.nextPoints != null ? score.nextPoints - score.points : null
+  const recent = score.recent ?? []
   return (
-    <p className="score-strip">
-      <span>{score.points} points · {score.title}</span>
-      {remaining != null && score.nextTitle && <span>{remaining} to {score.nextTitle}</span>}
-    </p>
+    <section className="score-strip" aria-label="Score">
+      <div className="score-head">
+        <span>{score.points} points · {score.title}</span>
+        {remaining != null && score.nextTitle && <span>{remaining} to {score.nextTitle}</span>}
+      </div>
+      <div
+        className="score-meter"
+        role="meter"
+        aria-valuemin={0}
+        aria-valuemax={score.nextPoints ?? Math.max(score.points, 1)}
+        aria-valuenow={score.points}
+        aria-label={score.nextTitle ? `${score.title}, toward ${score.nextTitle}` : score.title}
+      >
+        <span style={{ width: `${Math.round(titleProgress(score.points) * 100)}%` }} />
+      </div>
+      <p className="score-distances">
+        Walk {distanceText(score.walkM)} · Drive {distanceText(score.driveM)} · Fly {distanceText(score.flyM)}
+      </p>
+      {recent.length > 0 && (
+        <ul className="score-awards">
+          {recent.map((event, index) => (
+            <li key={`${event.createdAt}:${event.kind}:${index}`}>
+              <span>{AWARD_LABEL[event.kind]}</span>
+              <span>{event.points}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   )
 }
 

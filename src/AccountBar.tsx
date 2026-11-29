@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
+import type { AccountScore } from '../shared/score'
 import { api, type Account } from './api'
+import { isDemoMode } from './demo'
 import { clearSession, sessionToken } from './session'
 import { Wardrive } from './native/drive'
 import { SignInForm } from './SignInForm'
@@ -82,6 +84,7 @@ export function UpgradeBanner({ account }: { account: Account | null }) {
 export function AccountBar({ account }: { account: Account }) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [score, setScore] = useState<AccountScore | null>(null)
   const [sessions, setSessions] = useState<{ id: string; client: string; label: string; createdAt: string; lastSeenAt: string }[]>([])
   const [current, setCurrent] = useState<string | null>(null)
   const [observationDays, setObservationDays] = useState(90)
@@ -92,6 +95,17 @@ export function AccountBar({ account }: { account: Account }) {
     : account.alerts.status === 'active'
       ? 'Pro is on.'
       : alertLabel(account.alerts.status)
+
+  useEffect(() => {
+    if (isDemoMode()) return
+    let stop = false
+    void api.score().then((next) => {
+      if (!stop) setScore(next)
+    }).catch(() => undefined)
+    return () => {
+      stop = true
+    }
+  }, [account.id])
 
   useEffect(() => {
     let stop = false
@@ -149,6 +163,7 @@ export function AccountBar({ account }: { account: Account }) {
       <div className="account-bar">
         <span>{account.email}</span>
         <span>{plan}</span>
+        {score && !isDemoMode() && <span>{score.points} points · {score.title}</span>}
         <button type="button" aria-expanded={open} aria-controls="account-panel" onClick={() => setOpen((value) => !value)}>Account</button>
         <button type="button" onClick={() => void signOut()}>Sign out</button>
       </div>
