@@ -85,7 +85,13 @@ export function AccountBar({ account }: { account: Account }) {
   const [sessions, setSessions] = useState<{ id: string; client: string; label: string; createdAt: string; lastSeenAt: string }[]>([])
   const [current, setCurrent] = useState<string | null>(null)
   const [observationDays, setObservationDays] = useState(90)
+  const [open, setOpen] = useState(false)
   const canManage = account.alerts.portal
+  const plan = account.alerts.status === 'active' && account.alerts.plan === 'team'
+    ? 'Team is on.'
+    : account.alerts.status === 'active'
+      ? 'Pro is on.'
+      : alertLabel(account.alerts.status)
 
   useEffect(() => {
     let stop = false
@@ -140,34 +146,43 @@ export function AccountBar({ account }: { account: Account }) {
 
   return (
     <div className="account">
-      <span>{account.email}</span>
-      <span>{account.alerts.status === 'active' && account.alerts.plan === 'team' ? 'Team is on.' : account.alerts.status === 'active' ? 'Pro is on.' : alertLabel(account.alerts.status)}</span>
-      <WorkspaceControls account={account} />
-      {canManage && (
-        <button type="button" onClick={() => void openPortal()} disabled={busy}>Manage subscription</button>
+      <div className="account-bar">
+        <span>{account.email}</span>
+        <span>{plan}</span>
+        <button type="button" aria-expanded={open} aria-controls="account-panel" onClick={() => setOpen((value) => !value)}>Account</button>
+        <button type="button" onClick={() => void signOut()}>Sign out</button>
+      </div>
+      {open && (
+        <div className="account-panel" id="account-panel">
+          <WorkspaceControls account={account} />
+          {canManage && (
+            <button type="button" onClick={() => void openPortal()} disabled={busy}>Manage subscription</button>
+          )}
+          <label>
+            Observation window
+            <select aria-label="Observation window" value={observationDays} onChange={(event) => void saveWindow(Number(event.target.value))}>
+              <option value={7}>7 days</option>
+              <option value={30}>30 days</option>
+              <option value={90}>90 days</option>
+            </select>
+          </label>
+          {sessions.length > 0 && (
+            <ul className="diff-list">
+              {sessions.map((session) => (
+                <li key={session.id}>
+                  <span>
+                    {session.label} · {session.client} · last seen {new Date(session.lastSeenAt).toLocaleString()}
+                    {session.id === current ? ' · this session' : ''}
+                  </span>
+                  <button type="button" onClick={() => void revoke(session.id)}>Revoke</button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <button type="button" onClick={() => void revokeAll()}>Sign out everywhere</button>
+          {error && <p className="warn">{error}</p>}
+        </div>
       )}
-      <button type="button" onClick={() => void signOut()}>Sign out</button>
-      <label>
-        Observation window
-        <select aria-label="Observation window" value={observationDays} onChange={(event) => void saveWindow(Number(event.target.value))}>
-          <option value={7}>7 days</option>
-          <option value={30}>30 days</option>
-          <option value={90}>90 days</option>
-        </select>
-      </label>
-      {sessions.length > 0 && (
-        <ul className="diff-list">
-          {sessions.map((session) => (
-            <li key={session.id}>
-              {session.label} · {session.client} · last seen {new Date(session.lastSeenAt).toLocaleString()}
-              {session.id === current ? ' · this session' : ''}
-              <button type="button" onClick={() => void revoke(session.id)}>Revoke</button>
-            </li>
-          ))}
-        </ul>
-      )}
-      <button type="button" onClick={() => void revokeAll()}>Sign out everywhere</button>
-      {error && <p className="warn">{error}</p>}
     </div>
   )
 }
@@ -272,42 +287,48 @@ function WorkspaceControls({ account }: { account: Account }) {
       )}
       {team && owner && (
         <>
-          <label>
-            Invite
-            <input aria-label="Invite email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="email" />
-          </label>
-          <label>
-            Role
-            <select aria-label="Invite role" value={role} onChange={(event) => setRole(event.target.value === 'operator' ? 'operator' : 'viewer')}>
-              <option value="viewer">Viewer</option>
-              <option value="operator">Operator</option>
-            </select>
-          </label>
-          <button type="button" onClick={() => void invite()}>Send invite</button>
+          <div className="account-row">
+            <label>
+              Invite
+              <input aria-label="Invite email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="email" />
+            </label>
+            <label>
+              Role
+              <select aria-label="Invite role" value={role} onChange={(event) => setRole(event.target.value === 'operator' ? 'operator' : 'viewer')}>
+                <option value="viewer">Viewer</option>
+                <option value="operator">Operator</option>
+              </select>
+            </label>
+            <button type="button" onClick={() => void invite()}>Send invite</button>
+          </div>
           <p className="note">The owner counts as a seat. An invite past the paid quantity asks you to add a seat in the billing portal.</p>
-          <label>
-            Client workspace
-            <input aria-label="Client workspace name" value={clientName} onChange={(event) => setClientName(event.target.value)} />
-          </label>
-          <button type="button" onClick={() => void addClient()}>Add client</button>
+          <div className="account-row">
+            <label>
+              Client workspace
+              <input aria-label="Client workspace name" value={clientName} onChange={(event) => setClientName(event.target.value)} />
+            </label>
+            <button type="button" onClick={() => void addClient()}>Add client</button>
+          </div>
         </>
       )}
       {paidAccount(account) && current && current.role !== 'viewer' && (
         <>
-          <label>
-            Destination
-            <select aria-label="Destination kind" value={kind} onChange={(event) => setKind(event.target.value)}>
-              <option value="slack">Slack</option>
-              <option value="teams">Teams</option>
-              <option value="pagerduty">PagerDuty</option>
-              <option value="generic">Signed webhook</option>
-            </select>
-          </label>
-          <label>
-            {kind === 'pagerduty' ? 'Routing key' : 'HTTPS URL'}
-            <input aria-label="Destination target" value={target} onChange={(event) => setTarget(event.target.value)} />
-          </label>
-          <button type="button" onClick={() => void addDestination()}>Add destination</button>
+          <div className="account-row">
+            <label>
+              Destination
+              <select aria-label="Destination kind" value={kind} onChange={(event) => setKind(event.target.value)}>
+                <option value="slack">Slack</option>
+                <option value="teams">Teams</option>
+                <option value="pagerduty">PagerDuty</option>
+                <option value="generic">Signed webhook</option>
+              </select>
+            </label>
+            <label>
+              {kind === 'pagerduty' ? 'Routing key' : 'HTTPS URL'}
+              <input aria-label="Destination target" value={target} onChange={(event) => setTarget(event.target.value)} />
+            </label>
+            <button type="button" onClick={() => void addDestination()}>Add destination</button>
+          </div>
           {destinations.length > 0 && (
             <ul className="diff-list">
               {destinations.map((row) => (
@@ -323,11 +344,13 @@ function WorkspaceControls({ account }: { account: Account }) {
       )}
       {paidAccount(account) && owner && (
         <>
-          <label>
-            API token label
-            <input aria-label="API token label" value={label} onChange={(event) => setLabel(event.target.value)} />
-          </label>
-          <button type="button" onClick={() => void createToken()}>Create read token</button>
+          <div className="account-row">
+            <label>
+              API token label
+              <input aria-label="API token label" value={label} onChange={(event) => setLabel(event.target.value)} />
+            </label>
+            <button type="button" onClick={() => void createToken()}>Create read token</button>
+          </div>
           {token && <p className="note">Token, shown once: {token}</p>}
           {tokens.length > 0 && (
             <ul className="diff-list">

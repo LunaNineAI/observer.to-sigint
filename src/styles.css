@@ -85,11 +85,14 @@ main.observer .fill-view .field-stage {
 header {
   display: flex;
   justify-content: space-between;
-  gap: 16px;
-  align-items: end;
+  gap: 12px 16px;
+  align-items: start;
   flex-wrap: wrap;
   min-width: 0;
   max-width: 100%;
+}
+header .actions {
+  flex: 1 1 100%;
 }
 
 .brand {
@@ -193,14 +196,69 @@ button:disabled { opacity: 0.6; }
 .upgrade .note, .upgrade .warn { margin: 0; }
 
 .account {
-  display: flex;
+  display: grid;
   gap: 8px;
-  flex-wrap: wrap;
-  align-items: center;
-  background: var(--surface);
-  border-radius: 16px;
+  flex: 1 1 auto;
+  min-width: 0;
   color: var(--text-secondary);
 }
+.account-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: flex-end;
+}
+.account-panel {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  min-width: 0;
+  max-height: min(360px, 40dvh);
+  overflow: auto;
+  padding: 14px;
+  background: var(--surface);
+  border-radius: 16px;
+}
+.account-panel .workspace-controls,
+.account-panel .diff-list,
+.account-panel .note,
+.account-panel .warn {
+  justify-self: stretch;
+  width: 100%;
+}
+.workspace-controls {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.account-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+}
+.account-panel input {
+  background: var(--background);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 8px 12px;
+  font: inherit;
+}
+.account-panel .note {
+  background: var(--background);
+  margin: 0;
+}
+.account-panel .diff-list { margin: 0; }
+.account-panel .diff-list li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.account-panel .diff-list li button { margin-left: auto; }
 .account .warn { margin: 0; }
 
 label { display: flex; gap: 8px; align-items: center; color: var(--text-muted); }
