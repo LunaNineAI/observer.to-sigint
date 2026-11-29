@@ -3,8 +3,8 @@ import { heardPresence, newlyHeard, presenceKey, type PresenceHit } from '../sha
 import type { Disposition, DispositionKind, DispositionStatus } from '../shared/disposition'
 import { useLabels } from './labels'
 import { api } from './api'
-import { AccountBar, UpgradeBanner, alertLabel, useAccount } from './AccountBar'
-import { isDemoMode, leaveDemo } from './demo'
+import { AccountBar, UpgradeBanner, alertLabel, paidAccount, useAccount } from './AccountBar'
+import { isDemoMode, isEmbedMode, leaveDemo } from './demo'
 import { sessionToken } from './session'
 import { loadView, type RefreshMode } from './localCatalog'
 import { groupSearchHits, searchNeedle, type SearchHit, type SearchTab } from '../shared/search'
@@ -88,7 +88,8 @@ function driveError(reason: unknown): string {
 }
 
 export function App() {
-  const [tab, setTab] = useState<Tab>('range')
+  const embed = isEmbedMode()
+  const [tab, setTab] = useState<Tab>(embed ? 'map' : 'range')
   const [range, setRange] = useState<RangeSnapshot | null>(null)
   const [map, setMap] = useState<MapState | null>(null)
   const [openRows, setOpenRows] = useState<OpenRow[]>([])
@@ -121,6 +122,25 @@ export function App() {
   const ask = ASK_CONTEXT[tab]
   const { nameFor, nameForGroup, draftFor, rename, clear } = useLabels()
   const account = useAccount()
+  const [keepSensing, setKeepSensing] = useState(false)
+  useEffect(() => {
+    if (!macApp) return
+    void Wardrive.keepStatus().then((status) => setKeepSensing(status.keep)).catch(() => undefined)
+  }, [macApp])
+  useEffect(() => {
+    if (!account) return
+    const params = new URLSearchParams(window.location.search)
+    const invite = params.get('invite')
+    if (!invite) return
+    void api.acceptInvite(invite).then(() => {
+      params.delete('invite')
+      const search = params.toString()
+      window.history.replaceState(null, '', `${window.location.pathname}${search ? `?${search}` : ''}${window.location.hash}`)
+      window.location.reload()
+    }).catch((reason: unknown) => {
+      setError(reason instanceof Error ? reason.message : 'The invite could not be accepted')
+    })
+  }, [account])
   const catalogHits = useMemo(() => catalogSearchHits({
     heard: range?.heard ?? [],
     heardDevices: range?.heardDevices ?? [],
@@ -330,6 +350,7 @@ export function App() {
       : window.location.origin
     try {
       await Wardrive.startDrive({ apiUrl, token })
+      if (macApp && keepSensing && token) await Wardrive.setKeep({ keep: true, apiUrl, token })
     } catch (reason: unknown) {
       setError(driveError(reason))
       return
@@ -401,8 +422,12 @@ export function App() {
   }
 
   return (
-    <main className={macApp ? 'observer mac-app' : 'observer'}>
-      {demo ? (
+    <main className={macApp ? 'observer mac-app' : embed ? 'observer embed' : 'observer'}>
+      {embed ? (
+        <aside className="demo-banner" role="region" aria-label="Demo">
+          <p><strong>Harbor Annex.</strong> The claimed radio is on channel 36. The same name is on another radio, on channel 6.</p>
+        </aside>
+      ) : demo ? (
         <aside className="demo-banner" role="region" aria-label="Demo">
           <p><strong>Sample data.</strong> This is the Harbor Annex walk. Nothing here is saved.</p>
           <button type="button" onClick={leaveDemo}>Leave demo</button>
@@ -410,7 +435,7 @@ export function App() {
       ) : (
         <UpgradeBanner account={account} />
       )}
-      <header>
+      {!embed && <header>
         <div>
           <p className="eyebrow">Omnidirectional range</p>
           <h1>Observer.to</h1>
@@ -421,7 +446,28 @@ export function App() {
         ) : (
           <div className="actions">
             {onDevice() ? (
-              <button type="button" onClick={() => void toggleDrive()}>{running ? 'Stop drive' : 'Start drive'}</button>
+              <>
+                <button type="button" onClick={() => void toggleDrive()}>{running ? 'Stop drive' : 'Start drive'}</button>
+                {macApp && (
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={keepSensing}
+                      onChange={(event) => {
+                        const keep = event.target.checked
+                        setKeepSensing(keep)
+                        const token = sessionToken()
+                        void Wardrive.apiOrigin().then((apiUrl) => Wardrive.setKeep({
+                          keep,
+                          apiUrl,
+                          token,
+                        })).catch(() => undefined)
+                      }}
+                    />
+                    Keep sensing when the app opens
+                  </label>
+                )}
+              </>
             ) : (
               <p className="note">Wi-Fi, Bluetooth, and GPS are captured by the Mac app. This site shows what that app has already uploaded.</p>
             )}
@@ -430,7 +476,7 @@ export function App() {
             )}
           </div>
         )}
-      </header>
+      </header>}
       {eraseStep > 0 && (
         <section className="confirm" role="alertdialog" aria-labelledby="erase-title">
           <div>
@@ -453,7 +499,7 @@ export function App() {
           </div>
         </section>
       )}
-      <section className="status">
+      {!embed && <section className="status">
         <span>Speed {range?.speedMps ?? 'unknown'} m/s</span>
         <span>Dwell {range ? range.dwellSeconds.toFixed(1) : '…'} s</span>
         <span>Scan every {range ? range.scanPeriodSeconds.toFixed(0) : '…'} s</span>
@@ -461,7 +507,7 @@ export function App() {
         <span>{map?.accessPoints.length ?? 0} access points</span>
         {waiting > 0 && <span>{waitingText(waiting)}</span>}
         {waiting === 0 && syncedCount > 0 && <span>{syncedText(syncedCount)}</span>}
-      </section>
+      </section>}
       {billing === 'success' && account && account.alerts.status !== 'active' && (
         <p className="note">Stripe has not confirmed the subscription yet. Alerts turn on after that confirmation, not from this page.</p>
       )}
@@ -478,7 +524,7 @@ export function App() {
         </div>
       ) : note && <p className="note">{note}</p>}
       {error && <p className="warn">{error}</p>}
-      {!macApp && arrivals.length > 0 && (
+      {!embed && !macApp && arrivals.length > 0 && (
         <div className="prompt presence-dialog" role="dialog" aria-labelledby="presence-title">
           <div>
             <h3 id="presence-title">New in range</h3>
@@ -492,14 +538,14 @@ export function App() {
           <button type="button" onClick={() => setArrivals([])}>Dismiss</button>
         </div>
       )}
-      <SearchBar
+      {!embed && <SearchBar
         query={searchQuery}
         groups={groups}
         onQuery={setSearchQuery}
         onChoose={chooseHit}
         onRefresh={refreshRemote}
-      />
-      <nav>
+      />}
+      {!embed && <nav>
         {tabs.map((item) => (
           <button
             key={item.id}
@@ -512,7 +558,7 @@ export function App() {
             {item.label}
           </button>
         ))}
-      </nav>
+      </nav>}
       <div className="workspace">
       <div className="stage">
       {tab === 'range' && (
@@ -593,6 +639,7 @@ export function App() {
           accessPoints={map?.accessPoints ?? []}
           dispositions={dispositions}
           onDisposition={saveDisposition}
+          paid={paidAccount(account)}
         />
       )}
       {tab === 'mac' && (

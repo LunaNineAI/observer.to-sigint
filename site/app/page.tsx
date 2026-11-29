@@ -2,10 +2,10 @@ const macAppHref = "https://github.com/2050-to/observer.to-sigint";
 const macDownloadHref = "/release/Observer.to.dmg";
 
 const steps = [
-  "Download the Mac app, or get it from the GitHub repository when the download is not published yet.",
-  "Sign in with a magic link. You can sign in here or in the Mac app.",
-  "Start a drive on the Mac. It records Wi-Fi networks, public Bluetooth advertisements, and its own GPS, altitude, and speed. It does not connect to Bluetooth devices.",
-  "Sign in on this site to review what the Mac has uploaded: range, a map, open networks, and a log.",
+  "Download the Mac app and sign in with a magic link. The app records public Wi-Fi beacons, public Bluetooth advertisements, and its own GPS.",
+  "Name the place you are responsible for and list the access points you expect to find there.",
+  "Walk the site. Observer.to diffs what it hears against that list.",
+  "Review the map, then download the quarterly evidence pack or send a finding to the channel your team already watches.",
 ];
 
 export default function Page() {
@@ -13,37 +13,31 @@ export default function Page() {
     <main>
       <header>
         <div>
-          <p className="eyebrow">Legal purple team</p>
-          <h1>Observer.to</h1>
+          <p className="eyebrow">Quarterly rogue access point evidence</p>
+          <h1>Know if someone planted an access point in your office.</h1>
         </div>
         <div className="header-actions">
           <a className="button" href="/app">Sign in</a>
           <a className="button" href="/app?demo=1">Try demo</a>
           <a className="button" href={macDownloadHref}>Download for Mac</a>
-          <a className="button" href={macAppHref}>
-            Mac app on GitHub
-          </a>
+          <a className="button" href={macAppHref}>Mac app on GitHub</a>
         </div>
       </header>
 
       <p className="lede">
-        Observer.to records the wireless presence around a place you are responsible for. It is a purple-team observer: the same evidence for the people who defend a site and the people who test it. It records public beacons. It does not join networks or record anyone else's traffic. The Mac app captures Wi-Fi, Bluetooth, and GPS. This site is where you sign in and review what that Mac has already uploaded.
+        PCI DSS 11.2.1 asks for quarterly detection of unauthorized wireless access points, with evidence and alerting. That duty applies even when the site does not run its own Wi-Fi: an access point that should not be there is still unauthorized. Observer.to is the walk, the inventory, the diff, and the alert for a place you are responsible for.
       </p>
 
       <section className="sample" id="sample" aria-labelledby="sample-heading">
-        <h2 id="sample-heading">Sample walk</h2>
-        <p>The demo is the Harbor Annex walk. Nothing is saved, and drives and deletion are off.</p>
-        <figure>
-          <a href="/app?demo=1">
-            <img
-              src="/demo/harbor-range.jpg"
-              width={1024}
-              height={558}
-              alt="Observer.to demo on the In range tab, showing the Harbor Annex walk: Annex IoT, Harbor Guest, and Harbor Annex around this device, plus a lobby beacon and an unnamed Bluetooth advertiser."
-            />
-          </a>
-          <figcaption>In range. The access points and Bluetooth advertisers heard on the walk.</figcaption>
-        </figure>
+        <h2 id="sample-heading">Harbor Annex, on a channel it should not use</h2>
+        <p>
+          The claimed Harbor Annex radio is on channel 36. The walk hears the same name on a different BSSID, on channel 6. Nothing in the demo is saved, and drives and deletion are off.
+        </p>
+        <iframe
+          className="demo-frame"
+          title="Harbor Annex demo map. Harbor Annex appears on channel 6 from a BSSID that is not the claimed radio."
+          src="/app?demo=1&embed=1"
+        />
         <figure>
           <a href="/app?demo=1">
             <img
@@ -53,13 +47,13 @@ export default function Page() {
               alt="Observer.to demo on the Map tab, showing the Harbor Annex walk on a street map with Harbor Guest, the lobby beacon, Annex IoT, Harbor Annex, the serving tower, and this device."
             />
           </a>
-          <figcaption>Map. The same walk, with this device and the serving tower.</figcaption>
+          <figcaption>The same walk as a still image, if the map above does not load.</figcaption>
         </figure>
         <p><a href="/app?demo=1">Open the demo</a></p>
       </section>
 
       <section id="how-it-works" aria-labelledby="how-heading">
-        <h2 id="how-heading">How it works</h2>
+        <h2 id="how-heading">How a quarterly scan works</h2>
         <ol className="steps">
           {steps.map((step, index) => (
             <li key={step}>
@@ -68,61 +62,51 @@ export default function Page() {
             </li>
           ))}
         </ol>
+        <p className="note">
+          <a href="/pci-dss-11-2-1">PCI DSS 11.2.1 wireless scanning</a>
+          {" · "}
+          <a href="/rogue-access-points">Detect rogue access points legally</a>
+        </p>
       </section>
 
       <section id="review" aria-labelledby="review-heading">
         <h2 id="review-heading">What you can review</h2>
         <ul>
-          <li>Range, a map, open networks, and a log of the public beacons the drive heard.</li>
-          <li>
-            An owned-network check lists addresses and announced names on a network you own, and what changed since the previous inventory. It does not open video, try passwords, or record traffic.
-          </li>
-          <li>
-            Enrichment ties observed Wi-Fi and Bluetooth names to public support pages, vendor advisories, CVE and NVD records, and CISA KEV. It prepares vendor-supported remediation guidance and does not download exploit code.
-          </li>
-          <li>
-            A passive scan does not reveal installed firmware. Recording the model and firmware replaces the potentially applicable line. High risk stays in the review until the disposition is closed.
-          </li>
-          <li>
-            The Mac app shows a checklist of security settings on that Mac. One button applies the stricter listed settings, then the app reports which settings are now more secure. The report stays on that Mac.
-          </li>
-          <li>
-            Mac Processes lists the processes on that Mac, keeps the rare ones at the top of the catalog, and notifies you when a process is outside the allowlist and the baseline. The catalog stays on that Mac.
-          </li>
+          <li>A map of the walk, the radios in range, and open networks.</li>
+          <li>The diff against the access points you claimed for that site: new names, a name on an unclaimed radio, a channel move, and an open network that appears.</li>
+          <li>An evidence pack with the methodology, results with dates, and the alert configuration an assessor asks to see.</li>
+          <li>Enrichment that ties an observed name to public support pages, vendor advisories, CVE and NVD records, and CISA KEV. It prepares vendor-supported remediation guidance and does not download exploit code.</li>
         </ul>
       </section>
 
       <section className="price" aria-label="Plans">
         <article id="download">
           <h2>Free</h2>
-          <p>
-            The Mac app is free. Sign in and use the observer: drives, range, map, open networks, log, enrichment, exports, sites, the Changes tab, the owned-network check, the This Mac checklist, and Mac Processes.
-          </p>
+          <p>The Mac app, sign-in, drives, the map, the log, sites, and the on-screen Changes review.</p>
           <a className="button" href={macDownloadHref}>Download for Mac</a>
-          <a className="button" href={macAppHref}>
-            Mac app on GitHub
-          </a>
         </article>
         <article id="subscribe">
-          <h2>$5 per month</h2>
-          <p>
-            One email each week laying out the same review shown on the Changes tab: open networks, high-risk public research, site findings, owned-network changes, and what is new since the last review. The same subscription sends an immediate email when a claimed network is heard as open or WEP, on a BSSID you did not claim, or on a different channel. It also lets you ask questions about your own records. The Android app notifies the phone that uploaded a scan when that scan opens an evil twin.
-          </p>
-          <p>Subscribe from this site or from the Mac app after you sign in.</p>
+          <h2>Pro, $49 per month</h2>
+          <p>The PCI evidence PDF, the Markdown site report, weekly and critical email, questions about your own records, Slack, Teams, PagerDuty, a signed webhook, and a read API.</p>
+          <a className="button" href="/app">Subscribe</a>
+        </article>
+        <article id="team">
+          <h2>Team, $99 per seat</h2>
+          <p>Everything in Pro, plus shared sites, owner, operator, and viewer roles, and client workspaces. Checkout quantity is the seat count. An invite past that quantity asks you to add a seat. It does not add one by itself.</p>
+          <a className="button" href="/app">Start a team</a>
         </article>
       </section>
 
       <section id="limits" aria-labelledby="limits-heading">
         <h2 id="limits-heading">What it will not do</h2>
         <ul>
-          <li>It does not intercept protected Wi-Fi, active Bluetooth connections, or cellular calls and messages.</li>
-          <li>It does not capture subscriber identities such as IMSI or TMSI.</li>
+          <li>It records public beacons from the built-in Mac radio. It does not capture packets.</li>
+          <li>macOS randomizes Bluetooth addresses. A Bluetooth result is presence, not a stable device identity.</li>
+          <li>It does not intercept protected Wi-Fi, active Bluetooth connections, or cellular calls and messages, and it does not capture subscriber identities such as IMSI or TMSI.</li>
           <li>It does not transmit, jam, or spoof.</li>
           <li>It does not track a person from a hardware address.</li>
-          <li>Search and questions stay inside the signed-in account.</li>
-          <li>Sign in with your email. The first time, you accept the Terms of Service and the Privacy Policy and confirm you are 18 or older. Later sign-ins remind you that signing in agrees to them.</li>
-          <li>The This Mac checklist does not upload those settings, does not change another computer, and does not turn off Wi-Fi or Bluetooth.</li>
-          <li>Mac Processes does not upload the process catalog, does not save command lines, and does not stop processes.</li>
+          <li>Search and questions stay inside the workspace you are signed into.</li>
+          <li>Sign in with your email. The first time, you accept the Terms of Service and the Privacy Policy and confirm you are 18 or older.</li>
         </ul>
       </section>
       <p className="note">

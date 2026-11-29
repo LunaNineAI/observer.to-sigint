@@ -1,7 +1,7 @@
 # Terms of Service
 
-Last updated: 27 November 2026
-Version: 2026-11-27.2
+Last updated: 28 November 2026
+Version: 2026-11-28.1
 
 These terms are a contract between you and Observer.to. They cover the Mac app, the Android app, the website, and the account API. If you do not agree, do not create an account, do not use the apps, and do not view stored data.
 
@@ -19,9 +19,11 @@ You must read these Terms and the Privacy Policy through to the end and accept t
 
 Sign-in uses a magic link sent to your email. The link expires quickly and works once. You are responsible for the email account and for keeping the session on your devices private. The account can list the sessions signed in on your devices and can revoke one session, or sign out everywhere.
 
-The free account can run drives, review range, the map, open networks, the log, enrichment, exports, the owned-network check, the This Mac checklist, the Mac Processes tab, named sites, finding dispositions, the Changes tab, and a site report. Custom names are stored on the account. A drive can be replayed for the retention window below.
+The free account can run the Mac sensor, review range, the map, the log, named sites, and the on-screen Changes review. It can also export a CSV of the beacon catalog. Custom names are stored on the account. A drive can be replayed for the retention window below. The PCI PDF, the markdown site report, review file downloads, weekly email, critical email, questions, webhooks, and the read API are not on the free account.
 
-A $5 monthly plan, when billing is configured, adds one weekly email of that same review, an immediate email when a site finding is critical, and questions about your own records: Wi-Fi places, Bluetooth places, towers, enrichment, and the owned-network inventory. The answer and the excerpt it was written from are stored on the account. A critical finding is a claimed network heard as open or WEP, your claimed name on a BSSID you did not claim, or a claimed BSSID on a different channel. The Android app and the Mac app each show a notification on the device that uploaded the scan when that scan opens an evil twin. That notification is on the free account as well as the paid plan. Payment is handled by Stripe. Taxes are not collected until a tax registration exists. You can cancel in the billing portal. The plan stays off until Stripe reports an active subscription.
+Pro is $49 per month. It adds the PCI DSS 11.2.1 PDF, the markdown site report, one weekly email of the Changes review, an immediate email when a site finding is critical, questions about your own records, Slack, Microsoft Teams, PagerDuty, a signed webhook, and a revocable read API. Team is $99 per seat per month. It includes Pro, plus invites, roles, and client workspaces. Checkout quantity is the seat count. The owner counts as a seat. An invite past that quantity asks the owner to add a seat in the billing portal. The quantity does not increase by itself. An owner manages billing, invites, and deletion. An operator can walk, edit claims, and set dispositions. A viewer can read the workspace and download the PCI PDF. Members of a workspace can see the sites and scans in that workspace. A client workspace is visible to members of the firm that created it.
+
+A critical finding is a claimed network heard as open or WEP, your claimed name on a BSSID you did not claim, a claimed BSSID on a different channel, a new SSID inside the site that is not on the claim list, or an open network that appears inside the boundary and was not a claimed radio going open. The Android app and the Mac app each show a notification on the device that uploaded the scan when that scan opens an evil twin. That notification is on the free account as well as the paid plans. Payment is handled by Stripe. Taxes are not collected until a tax registration exists. You can cancel in the billing portal. The plan stays off until Stripe reports an active subscription. A subscription that started on the earlier $5 price keeps Pro while it stays active.
 
 ## 3. What you may record
 
@@ -37,7 +39,7 @@ Search and questions stay inside the signed-in account. You cannot search, map, 
 
 Questions on the paid plan are answered from an excerpt of your own Wi-Fi places, Bluetooth places, towers, enrichment, and owned-network inventory. The model does not receive another account's rows, email, or identifier, and it does not receive a way to query the database on its own.
 
-A site report is an export of one site on your account. A review export is a file of one stored review. Neither export grants another account access to that site, that review, or the rest of your catalog. There is no shared link.
+A site report is an export of one site on a workspace you can open. A review export is a file of one stored review. Neither export is a public link. People outside the workspace cannot open it. A destination you configure, such as Slack, Microsoft Teams, PagerDuty, or a signed webhook, receives the finding text you asked it to receive.
 
 ## 5. Prohibited use
 

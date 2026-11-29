@@ -51,7 +51,7 @@ export async function saveCompactScan(db: Db, userId: string, scan: {
   speedMps?: number | null
   networks: ScanAp[]
   devices?: ScanDevice[]
-}): Promise<void> {
+}, actorId: string | null = null): Promise<void> {
   const compact = compactScan({
     scanId: scan.scanId,
     driveId: optionalUuid(scan.driveId),
@@ -70,10 +70,10 @@ export async function saveCompactScan(db: Db, userId: string, scan: {
   const sealed = encryptJson(compact)
   await rememberScanner(db, userId, compact.scannerId, compact.scannerLabel)
   await db.query(
-    `INSERT INTO scans (user_id, scan_id, drive_id, scanner_id, observed_at, payload, nonce)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)
+    `INSERT INTO scans (user_id, scan_id, drive_id, scanner_id, observed_at, payload, nonce, actor_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
      ON CONFLICT (user_id, scan_id) DO NOTHING`,
-    [userId, scan.scanId, compact.driveId, compact.scannerId, scan.observedAt, sealed.payload, sealed.nonce],
+    [userId, scan.scanId, compact.driveId, compact.scannerId, scan.observedAt, sealed.payload, sealed.nonce, actorId],
   )
 }
 

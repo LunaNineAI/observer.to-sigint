@@ -249,4 +249,26 @@ assert.deepEqual(parsed?.events, [])
 const roundTrip = asStoredSite(stranger.id, JSON.parse(JSON.stringify(stranger)) as unknown)
 assert.equal(roundTrip?.events.some((event) => event.kind === 'evil_twin'), true)
 
+let guest = visit(office, 0, [{ bssid: 'aa:bb:cc:dd:ee:11', ssid: 'Guest', security: 'wpa2', channel: 11, rssi: -70 }])
+assert.equal(guest.events.some((event) => event.kind === 'unclaimed' && event.severity === 'critical' && event.ssid === 'Guest'), true)
+guest = observeSite(guest, {
+  at: minutesLater(10),
+  lat: 47.6204,
+  lon: -122.3496,
+  heard: [{ bssid: 'aa:bb:cc:dd:ee:11', ssid: 'Guest', security: 'wpa2', channel: 6, rssi: -40 }],
+  heardDevices: [],
+})
+const moved = guest.events.find((event) => event.kind === 'channel' && event.bssid === 'aa:bb:cc:dd:ee:11')
+assert.equal(moved?.severity, 'review')
+assert.equal(reviewSiteEvents(guest, null).some((event) => event.kind === 'channel' && event.severity === 'review'), true)
+const guestRadio = guest.radios.find((radio) => radio.bssid === 'aa:bb:cc:dd:ee:11')
+assert.ok(guestRadio?.area)
+assert.equal((guestRadio?.samples ?? []).length, 2)
+const kept = asStoredSite(guest.id, JSON.parse(JSON.stringify(guest)) as unknown)
+assert.equal(kept?.radios.find((radio) => radio.bssid === 'aa:bb:cc:dd:ee:11')?.area?.radiusM, guestRadio?.area?.radiusM)
+
+const cafe = visit(office, 0, [{ bssid: 'aa:bb:cc:dd:ee:21', ssid: 'Cafe', security: 'open', channel: 1 }])
+assert.equal(cafe.events.some((event) => event.kind === 'open_network' && event.severity === 'critical'), true)
+assert.equal(cafe.events.some((event) => event.kind === 'open' && event.bssid === 'aa:bb:cc:dd:ee:21'), false)
+
 console.log('site checks passed')

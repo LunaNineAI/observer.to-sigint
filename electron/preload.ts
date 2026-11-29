@@ -10,6 +10,8 @@ contextBridge.exposeInMainWorld('wifiMapping', {
   wardrive: {
     startDrive: (options: { apiUrl: string; token: string }) => ipcRenderer.invoke('wardrive:start', options),
     stopDrive: () => ipcRenderer.invoke('wardrive:stop'),
+    setKeep: (options: { keep: boolean; apiUrl: string; token: string }) => ipcRenderer.invoke('wardrive:keep-set', options),
+    keepStatus: () => ipcRenderer.invoke('wardrive:keep-status'),
     getStatus: () => ipcRenderer.invoke('wardrive:status'),
     getLocalCatalog: () => ipcRenderer.invoke('wardrive:catalog'),
     saveLocalCatalog: (options: { catalog: string }) => ipcRenderer.invoke('wardrive:save', options),

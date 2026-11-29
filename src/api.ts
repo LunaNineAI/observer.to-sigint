@@ -7,10 +7,24 @@ import type { AccountScore } from '../shared/score'
 import type { TrackFix } from '../shared/replay'
 import type { EnrichmentQueueStatus, MapState, NetworkRecord, OpenRow, PlaceInfo, RangeSnapshot } from './types'
 
+export interface Workspace {
+  id: string
+  name: string
+  kind: 'personal' | 'firm' | 'client'
+  role: 'owner' | 'operator' | 'viewer'
+}
+
 export interface Account {
   id: string
   email: string
-  alerts: { status: string; currentPeriodEnd: string | null; portal: boolean }
+  alerts: {
+    status: string
+    plan?: 'free' | 'pro' | 'team'
+    seats?: number
+    currentPeriodEnd: string | null
+    portal: boolean
+  }
+  workspaces?: Workspace[]
   consent: {
     accepted: boolean
     bornOn: string | null
@@ -53,6 +67,8 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
   const headers = new Headers(init?.headers)
   const token = sessionToken()
   if (token) headers.set('Authorization', `Bearer ${token}`)
+  const org = typeof localStorage !== 'undefined' ? localStorage.getItem('observer.org') : null
+  if (org) headers.set('X-Observer-Org', org)
   if (init?.body) headers.set('Content-Type', 'application/json')
   const response = await fetch(path, { ...init, headers })
   if (response.status === 401 && token && !path.startsWith('/api/auth/')) {
@@ -80,8 +96,8 @@ export const api = {
     }).then(() => undefined),
   verify: async (token: string, client?: 'web' | 'mac' | 'android'): Promise<{ token: string; email: string }> =>
     request('/api/auth/verify', { method: 'POST', body: JSON.stringify({ token, client }) }).then((response) => response.json()),
-  checkout: async (): Promise<string> =>
-    request('/api/billing/checkout', { method: 'POST' }).then(async (response) => {
+  checkout: async (plan: 'pro' | 'team' = 'pro', quantity = 1): Promise<string> =>
+    request('/api/billing/checkout', { method: 'POST', body: JSON.stringify({ plan, quantity }) }).then(async (response) => {
       const body = await response.json() as { url: string }
       return body.url
     }),
@@ -153,7 +169,33 @@ export const api = {
   },
   deleteSite: (id: string): Promise<void> =>
     request('/api/sites/delete', { method: 'POST', body: JSON.stringify({ id }) }).then(() => undefined),
-  siteReport: (id: string): Promise<Blob> => request(`/api/sites/report.md?id=${encodeURIComponent(id)}`).then((response) => response.blob()),
+  siteReport: (id: string): Promise<Blob> => request(`/api/sites/report.pdf?id=${encodeURIComponent(id)}`).then((response) => response.blob()),
+  acceptInvite: async (token: string): Promise<string> => {
+    const body = await request('/api/orgs/accept', { method: 'POST', body: JSON.stringify({ token }) }).then((response) => response.json() as Promise<{ orgId: string }>)
+    return body.orgId
+  },
+  inviteMember: (email: string, role: 'operator' | 'viewer'): Promise<void> =>
+    request('/api/orgs/invite', { method: 'POST', body: JSON.stringify({ email, role }) }).then(() => undefined),
+  addClientWorkspace: async (name: string): Promise<Workspace> => {
+    const body = await request('/api/orgs/client', { method: 'POST', body: JSON.stringify({ name }) }).then((response) => response.json() as Promise<{ workspace: Workspace }>)
+    return body.workspace
+  },
+  destinations: async (): Promise<{ id: string; kind: string; lastError: string | null }[]> => {
+    const body = await request('/api/destinations').then((response) => response.json() as Promise<{ destinations: { id: string; kind: string; lastError: string | null }[] }>)
+    return body.destinations
+  },
+  addDestination: async (kind: string, target: string): Promise<{ id: string; secret: string | null }> =>
+    request('/api/destinations', { method: 'POST', body: JSON.stringify({ kind, target }) }).then((response) => response.json()),
+  removeDestination: (id: string): Promise<void> =>
+    request('/api/destinations/delete', { method: 'POST', body: JSON.stringify({ id }) }).then(() => undefined),
+  apiTokens: async (): Promise<{ label: string; createdAt: string; lastUsedAt: string | null }[]> => {
+    const body = await request('/api/tokens').then((response) => response.json() as Promise<{ tokens: { label: string; createdAt: string; lastUsedAt: string | null }[] }>)
+    return body.tokens
+  },
+  createApiToken: async (label: string): Promise<{ token: string; label: string }> =>
+    request('/api/tokens', { method: 'POST', body: JSON.stringify({ label }) }).then((response) => response.json()),
+  revokeApiToken: (label: string): Promise<void> =>
+    request('/api/tokens/revoke', { method: 'POST', body: JSON.stringify({ label }) }).then(() => undefined),
   dispositions: async (): Promise<Disposition[]> => {
     const body = await request('/api/dispositions').then((response) => response.json() as Promise<{ dispositions: Disposition[] }>)
     return body.dispositions

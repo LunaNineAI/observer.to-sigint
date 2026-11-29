@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import L from 'leaflet'
+import { radioAreas, type RadioArea } from '../../shared/sites'
+import { sessionToken } from '../session'
 import { labelIds } from '../../shared/accessPoints'
 import { estimateLabelSize, labelEdgeTowardAnchor, leaderIsClear, spreadLabels } from '../../shared/labelLayout'
 import { channelLoadText } from '../../shared/qbss'
@@ -240,6 +242,7 @@ export function DriveMap({
   rename: (id: string, value: string) => void
 }) {
   const demo = isDemoMode()
+  const [areas, setAreas] = useState<{ label: string; area: RadioArea }[]>([])
   const host = useRef<HTMLDivElement>(null)
   const leaflet = useRef<L.Map | null>(null)
   const layer = useRef<L.LayerGroup | null>(null)
@@ -421,6 +424,15 @@ export function DriveMap({
       track(marker, nameFor(cell.key, `${label}, heard here`), cell.key)
       marker.on('click', () => setPickedKey(cell.key))
     }
+    for (const item of areas) {
+      const circle = L.circle([item.area.lat, item.area.lon], {
+        radius: item.area.radiusM,
+        color: '#e6b15c',
+        weight: 1,
+        fillOpacity: 0.06,
+      }).addTo(group)
+      circle.bindTooltip(`${item.label}. Approximate area from the walks. Transmit power is unknown.`, { sticky: true })
+    }
     if (!viewed.current && map.phone.lat != null && map.phone.lon != null) {
       mapView.setView([map.phone.lat, map.phone.lon], 16)
       viewed.current = true
@@ -443,7 +455,21 @@ export function DriveMap({
       mapView.off('resize', layout)
       pins.current = []
     }
-  }, [map, roomsByAp, nameFor, nameForGroup, demo])
+  }, [map, roomsByAp, nameFor, nameForGroup, demo, areas])
+
+  useEffect(() => {
+    if (demo || !sessionToken()) {
+      setAreas([])
+      return
+    }
+    let stop = false
+    void api.sites().then((sites) => {
+      if (!stop) setAreas(radioAreas(sites))
+    }).catch(() => undefined)
+    return () => {
+      stop = true
+    }
+  }, [demo, map])
 
   useEffect(() => {
     for (const pin of pins.current) {

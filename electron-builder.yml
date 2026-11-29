@@ -1,5 +1,9 @@
 appId: com.wifimapping.app
 productName: Observer.to
+protocols:
+  - name: Observer.to
+    schemes:
+      - observer
 directories:
   output: release
 files:
@@ -15,11 +19,16 @@ extraResources:
     filter:
       - ca.crt
 mac:
-  identity: null
-  hardenedRuntime: false
+  hardenedRuntime: true
+  notarize: false
+  entitlements: electron/entitlements.mac.plist
+  entitlementsInherit: electron/entitlements.mac.plist
+  category: public.app-category.utilities
   target:
     - dir
   extendInfo:
-    NSLocationUsageDescription: Observer.to uses your location to record where each network was heard.
-    NSLocationWhenInUseUsageDescription: Observer.to uses your location to record where each network was heard.
-    NSBluetoothAlwaysUsageDescription: Observer.to listens for nearby Bluetooth advertisements while a drive is running.
+    NSLocationUsageDescription: Observer.to uses your location to show network names and addresses.
+    NSLocationWhenInUseUsageDescription: Observer.to uses your location to show network names and addresses.
+    NSBluetoothAlwaysUsageDescription: Observer.to reads public Bluetooth advertisements. It does not connect to devices.
+    NSBluetoothPeripheralUsageDescription: Observer.to reads public Bluetooth advertisements. It does not connect to devices.
+    NSLocalNetworkUsageDescription: Observer.to checks this network for cameras and recorders after you allow it. It does not open video or audio.

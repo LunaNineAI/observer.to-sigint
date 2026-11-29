@@ -1,7 +1,7 @@
 # Privacy Policy
 
-Last updated: 27 November 2026
-Version: 2026-11-27.4
+Last updated: 28 November 2026
+Version: 2026-11-28.1
 
 This policy explains what Observer.to stores, who can see it, and how to delete it. It covers the Mac app, the Android app, the website, and the account API. Read it with the Terms of Service. You must accept the current version of both before an app opens your data or the website shows stored data.
 
@@ -15,7 +15,7 @@ The public marketing pages and the Terms and Privacy Policy can be read without 
 
 ## 2. Information you provide
 
-- Email address, used to send the magic link and, on the paid plan, the weekly review and an immediate email when a site finding is critical.
+- Email address, used to send the magic link and, on Pro or Team, the weekly review and an immediate email when a site finding is critical. A workspace invite is also sent to the email address the owner enters.
 - Date of birth, used only to confirm that you are 18 or older and to decide when you must accept the current terms again. It is not shown to other accounts.
 - The versions of the Terms and Privacy Policy you accepted, and the time you accepted them.
 - Billing identifiers from Stripe if you start a subscription. Observer.to does not store a full card number.
@@ -67,13 +67,14 @@ Hardware addresses are not used to follow a person. The catalog row for a Blueto
 
 ## 6. Who can see your information
 
-You can, when you are signed in and you have accepted the current documents.
+You can, when you are signed in and you have accepted the current documents. A member of a workspace can see the sites, scans, and findings in that workspace, according to their role. A viewer can read and download the PCI PDF. An operator can walk, edit claims, and set dispositions. The owner manages billing, invites, and deletion.
 
 People who operate the service can access the database to run and protect it. They do not use one account's records to answer another account.
 
 These processors receive only what they need:
 
-- Resend, or the server log when email is not configured, receives your email address and the message text for sign-in, weekly reviews, and immediate critical site alerts.
+- Resend, or the server log when email is not configured, receives your email address and the message text for sign-in, weekly reviews, workspace invites, and immediate critical site alerts.
+- A destination you configure, such as Slack, Microsoft Teams, PagerDuty, or a signed webhook, receives the finding text: the site, the finding kind, the SSID, the BSSID, and the time. Observer.to stores that destination so it can deliver the finding. A generic webhook secret is shown once.
 - Stripe receives the billing details required to charge the monthly plan and to open the customer portal.
 - DeepSeek receives a question you submit and a bounded excerpt of your own rows for that question, when the assistant is enabled. It does not receive another account's rows, your password (there is none), or a database login. Observer.to does not send the assistant your email address.
 - Nominatim and Open-Meteo receive coordinates from a place your account is already recording, so the server can attach an address, elevation, country, region, locality, or postal code.
@@ -96,7 +97,7 @@ Server logs may keep operational errors for as long as the host keeps process lo
 
 ## 9. Deletion and access
 
-Delete all data in the app removes your scans and the records described in the Terms from the device and, when the server is reachable, from the server. You can also delete one drive, one Wi-Fi radio, or one Bluetooth advertiser, and you can revoke a session. You can export a CSV and a markdown report of your beacon catalog, a markdown report of one site, and a markdown or CSV file of one stored review, while you are signed in. The review file includes the time it was built and your email. It is a download, not a link someone else can open.
+Delete all data in the app removes your scans and the records described in the Terms from the device and, when the server is reachable, from the server. You can also delete one drive, one Wi-Fi radio, or one Bluetooth advertiser, and you can revoke a session. You can export a CSV of your beacon catalog while you are signed in. On Pro or Team you can also download a markdown report of the catalog, the PCI DSS 11.2.1 PDF and markdown report of one site, and a markdown or CSV file of one stored review. A read API token is stored as a hash, shown once, and can be revoked. The review file includes the time it was built and your email. It is a download, not a link someone else can open.
 
 You may ask for a copy of the email and acceptance record associated with your account by using the contact below.
 

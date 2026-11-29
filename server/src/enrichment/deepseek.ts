@@ -598,7 +598,7 @@ export class DeepSeekEnrichmentClient {
     const response = await this.requestJson<unknown>('/responses', {
       model: this.model,
       instructions: SYSTEM_INSTRUCTIONS,
-      input: `Research this device using only the JSON evidence below.\n${JSON.stringify(evidence)}`,
+      input: `Research this device using only the JSON evidence below. capabilities, security, channel width, and station count are identification hints. A hardware address is not included.\n${JSON.stringify(evidence)}`,
       max_output_tokens: 12_000,
       text: {
         format: {

@@ -5,7 +5,7 @@ export const metadata: Metadata = {
   metadataBase: new URL("https://observer.to"),
   title: "Observer.to",
   description:
-    "Observer.to records public Wi-Fi and Bluetooth presence around a place you are responsible for. The Mac app is free and can apply a security checklist on that Mac. Five dollars a month emails a weekly review and an immediate alert when a site finding is critical.",
+    "Quarterly rogue access point evidence for a place you are responsible for. Observer.to walks the site, diffs the radios it hears against your inventory, and alerts you. PCI DSS 11.2.1 wireless scanning, including sites that do not run their own Wi-Fi.",
   openGraph: {
     images: [
       {

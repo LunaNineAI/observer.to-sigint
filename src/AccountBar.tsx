@@ -12,11 +12,16 @@ export function alertLabel(status: string): string {
   return 'Weekly alerts are paused.'
 }
 
+export function paidAccount(account: Account | null): boolean {
+  return account?.alerts.status === 'active' && (account.alerts.plan === 'pro' || account.alerts.plan === 'team')
+}
+
 export function UpgradeBanner({ account }: { account: Account | null }) {
   const [dismissed, setDismissed] = useState(() => localStorage.getItem(UPGRADE_DISMISSED) === '1')
   const [emailOpen, setEmailOpen] = useState(false)
   const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState<'pro' | 'team' | null>(null)
+  const [seats, setSeats] = useState(2)
 
   if (dismissed || account?.alerts.status === 'active') return null
 
@@ -25,34 +30,46 @@ export function UpgradeBanner({ account }: { account: Account | null }) {
     setDismissed(true)
   }
 
-  async function upgrade() {
+  async function upgrade(plan: 'pro' | 'team') {
     if (!sessionToken()) {
       setEmailOpen(true)
       return
     }
-    setBusy(true)
+    setBusy(plan)
     setError('')
     try {
-      window.location.assign(await api.checkout())
+      window.location.assign(await api.checkout(plan, plan === 'team' ? seats : 1))
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : 'Billing is unavailable')
-      setBusy(false)
+      setBusy(null)
     }
   }
 
   return (
     <aside className="upgrade" role="region" aria-label="Upgrade">
       <p>
-        <strong>$5 per month.</strong> One purple-team alert email each week, the same review shown on the Changes tab. Open networks, high-risk public research, site findings, owned-network changes, and what is new since the last review.
+        <strong>Pro is $49 per month.</strong> The PCI DSS 11.2.1 PDF, the site report, weekly and critical email, questions, Slack, Teams, PagerDuty, a signed webhook, and a read API.
+      </p>
+      <p>
+        <strong>Team is $99 per seat per month.</strong> Pro, plus invites, roles, and client workspaces. The owner counts as a seat. Checkout quantity is the seat count, and it does not increase when you invite someone.
       </p>
       <div className="upgrade-side">
         <div className="actions">
           {emailOpen ? (
             <SignInForm action="Send link" />
           ) : (
-            <button type="button" onClick={() => void upgrade()} disabled={busy}>
-              {busy ? 'Opening…' : 'Upgrade'}
-            </button>
+            <>
+              <button type="button" onClick={() => void upgrade('pro')} disabled={busy != null}>
+                {busy === 'pro' ? 'Opening…' : 'Pro, $49'}
+              </button>
+              <label>
+                Seats
+                <input aria-label="Team seats" type="number" min={1} max={100} value={seats} onChange={(event) => setSeats(Number(event.target.value))} />
+              </label>
+              <button type="button" onClick={() => void upgrade('team')} disabled={busy != null}>
+                {busy === 'team' ? 'Opening…' : 'Team, $99 per seat'}
+              </button>
+            </>
           )}
           <button type="button" onClick={dismiss}>Dismiss</button>
         </div>
@@ -124,7 +141,8 @@ export function AccountBar({ account }: { account: Account }) {
   return (
     <div className="account">
       <span>{account.email}</span>
-      <span>{alertLabel(account.alerts.status)}</span>
+      <span>{account.alerts.status === 'active' && account.alerts.plan === 'team' ? 'Team is on.' : account.alerts.status === 'active' ? 'Pro is on.' : alertLabel(account.alerts.status)}</span>
+      <WorkspaceControls account={account} />
       {canManage && (
         <button type="button" onClick={() => void openPortal()} disabled={busy}>Manage subscription</button>
       )}
@@ -149,6 +167,180 @@ export function AccountBar({ account }: { account: Account }) {
         </ul>
       )}
       <button type="button" onClick={() => void revokeAll()}>Sign out everywhere</button>
+      {error && <p className="warn">{error}</p>}
+    </div>
+  )
+}
+
+function WorkspaceControls({ account }: { account: Account }) {
+  const workspaces = account.workspaces ?? []
+  const selected = typeof localStorage !== 'undefined' ? localStorage.getItem('observer.org') : null
+  const current = workspaces.find((workspace) => workspace.id === selected) ?? workspaces.find((workspace) => workspace.id === account.id) ?? workspaces[0]
+  const team = account.alerts.status === 'active' && account.alerts.plan === 'team'
+  const owner = current?.role === 'owner'
+  const [email, setEmail] = useState('')
+  const [role, setRole] = useState<'operator' | 'viewer'>('viewer')
+  const [clientName, setClientName] = useState('')
+  const [kind, setKind] = useState('slack')
+  const [target, setTarget] = useState('')
+  const [secret, setSecret] = useState('')
+  const [token, setToken] = useState('')
+  const [label, setLabel] = useState('Read API')
+  const [error, setError] = useState('')
+  const [destinations, setDestinations] = useState<{ id: string; kind: string; lastError: string | null }[]>([])
+  const [tokens, setTokens] = useState<{ label: string; createdAt: string }[]>([])
+
+  useEffect(() => {
+    if (!paidAccount(account) || !current || current.role === 'viewer') return
+    let stop = false
+    void api.destinations().then((rows) => {
+      if (!stop) setDestinations(rows)
+    }).catch(() => undefined)
+    if (owner) {
+      void api.apiTokens().then((rows) => {
+        if (!stop) setTokens(rows)
+      }).catch(() => undefined)
+    }
+    return () => {
+      stop = true
+    }
+  }, [account, current, owner])
+
+  function choose(id: string) {
+    if (id === account.id) localStorage.removeItem('observer.org')
+    else localStorage.setItem('observer.org', id)
+    window.location.reload()
+  }
+
+  async function invite() {
+    setError('')
+    try {
+      await api.inviteMember(email, role)
+      setEmail('')
+    } catch (reason: unknown) {
+      setError(reason instanceof Error ? reason.message : 'The invite could not be sent')
+    }
+  }
+
+  async function addClient() {
+    setError('')
+    try {
+      await api.addClientWorkspace(clientName)
+      setClientName('')
+      window.location.reload()
+    } catch (reason: unknown) {
+      setError(reason instanceof Error ? reason.message : 'The workspace could not be added')
+    }
+  }
+
+  async function addDestination() {
+    setError('')
+    setSecret('')
+    try {
+      const saved = await api.addDestination(kind, target)
+      setTarget('')
+      if (saved.secret) setSecret(saved.secret)
+      setDestinations(await api.destinations())
+    } catch (reason: unknown) {
+      setError(reason instanceof Error ? reason.message : 'The destination could not be saved')
+    }
+  }
+
+  async function createToken() {
+    setError('')
+    try {
+      const saved = await api.createApiToken(label)
+      setToken(saved.token)
+      setTokens(await api.apiTokens())
+    } catch (reason: unknown) {
+      setError(reason instanceof Error ? reason.message : 'The token could not be created')
+    }
+  }
+
+  if (workspaces.length === 0) return null
+  return (
+    <div className="workspace-controls">
+      {workspaces.length > 1 && (
+        <label>
+          Workspace
+          <select aria-label="Workspace" value={current?.id ?? ''} onChange={(event) => choose(event.target.value)}>
+            {workspaces.map((workspace) => (
+              <option key={workspace.id} value={workspace.id}>{workspace.name} ({workspace.role})</option>
+            ))}
+          </select>
+        </label>
+      )}
+      {team && owner && (
+        <>
+          <label>
+            Invite
+            <input aria-label="Invite email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="email" />
+          </label>
+          <label>
+            Role
+            <select aria-label="Invite role" value={role} onChange={(event) => setRole(event.target.value === 'operator' ? 'operator' : 'viewer')}>
+              <option value="viewer">Viewer</option>
+              <option value="operator">Operator</option>
+            </select>
+          </label>
+          <button type="button" onClick={() => void invite()}>Send invite</button>
+          <p className="note">The owner counts as a seat. An invite past the paid quantity asks you to add a seat in the billing portal.</p>
+          <label>
+            Client workspace
+            <input aria-label="Client workspace name" value={clientName} onChange={(event) => setClientName(event.target.value)} />
+          </label>
+          <button type="button" onClick={() => void addClient()}>Add client</button>
+        </>
+      )}
+      {paidAccount(account) && current && current.role !== 'viewer' && (
+        <>
+          <label>
+            Destination
+            <select aria-label="Destination kind" value={kind} onChange={(event) => setKind(event.target.value)}>
+              <option value="slack">Slack</option>
+              <option value="teams">Teams</option>
+              <option value="pagerduty">PagerDuty</option>
+              <option value="generic">Signed webhook</option>
+            </select>
+          </label>
+          <label>
+            {kind === 'pagerduty' ? 'Routing key' : 'HTTPS URL'}
+            <input aria-label="Destination target" value={target} onChange={(event) => setTarget(event.target.value)} />
+          </label>
+          <button type="button" onClick={() => void addDestination()}>Add destination</button>
+          {destinations.length > 0 && (
+            <ul className="diff-list">
+              {destinations.map((row) => (
+                <li key={row.id}>
+                  {row.kind}{row.lastError ? ` · ${row.lastError}` : ''}
+                  <button type="button" onClick={() => void api.removeDestination(row.id).then(() => api.destinations().then(setDestinations))}>Remove</button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {secret && <p className="note">Webhook secret, shown once: {secret}</p>}
+        </>
+      )}
+      {paidAccount(account) && owner && (
+        <>
+          <label>
+            API token label
+            <input aria-label="API token label" value={label} onChange={(event) => setLabel(event.target.value)} />
+          </label>
+          <button type="button" onClick={() => void createToken()}>Create read token</button>
+          {token && <p className="note">Token, shown once: {token}</p>}
+          {tokens.length > 0 && (
+            <ul className="diff-list">
+              {tokens.map((row) => (
+                <li key={row.label}>
+                  {row.label}
+                  <button type="button" onClick={() => void api.revokeApiToken(row.label).then(() => api.apiTokens().then(setTokens))}>Revoke</button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
       {error && <p className="warn">{error}</p>}
     </div>
   )

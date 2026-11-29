@@ -52,15 +52,29 @@ export interface HeardBeacon {
   ssid: string
   security: SecurityLabel
   channel?: number | null
+  rssi?: number | null
 }
 
-export type SiteEventKind = 'arrived' | 'departed' | 'evil_twin' | 'channel' | 'open' | 'wep'
+export type SiteEventKind = 'arrived' | 'departed' | 'evil_twin' | 'channel' | 'open' | 'wep' | 'unclaimed' | 'open_network'
 export type SiteSeverity = 'critical' | 'review'
-export type SiteAlertKind = 'evil_twin' | 'channel' | 'open' | 'wep'
+export type SiteAlertKind = 'evil_twin' | 'channel' | 'open' | 'wep' | 'open_network'
 
 export interface SiteAlert {
   kind: SiteAlertKind
   episode: string
+}
+
+export interface RadioSample {
+  at: string
+  lat: number
+  lon: number
+  rssi: number
+}
+
+export interface RadioArea {
+  lat: number
+  lon: number
+  radiusM: number
 }
 
 export interface SiteRadio {
@@ -74,6 +88,8 @@ export interface SiteRadio {
   misses: number
   departedAt: string | null
   alerts: SiteAlert[]
+  samples?: RadioSample[]
+  area?: RadioArea | null
 }
 
 export interface SiteEvent {
@@ -273,7 +289,27 @@ export function boundaryLabel(boundary: SiteBoundary): string {
 }
 
 const BSSID = /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/i
-const ALERT_KINDS = new Set<SiteAlertKind>(['evil_twin', 'channel', 'open', 'wep'])
+const ALERT_KINDS = new Set<SiteAlertKind>(['evil_twin', 'channel', 'open', 'wep', 'open_network'])
+const EVENT_KINDS = new Set<SiteEventKind>(['arrived', 'departed', 'evil_twin', 'channel', 'open', 'wep', 'unclaimed', 'open_network'])
+
+export function estimateArea(samples: RadioSample[]): RadioArea | null {
+  if (samples.length < 2) return null
+  const weights = samples.map((sample) => Math.max(1, sample.rssi + 100))
+  const sum = weights.reduce((total, weight) => total + weight, 0)
+  if (sum <= 0) return null
+  const lat = samples.reduce((total, sample, index) => total + sample.lat * weights[index], 0) / sum
+  const lon = samples.reduce((total, sample, index) => total + sample.lon * weights[index], 0) / sum
+  const spread = samples.reduce((furthest, sample) => Math.max(furthest, haversineMeters(lat, lon, sample.lat, sample.lon)), 0)
+  return { lat, lon, radiusM: Math.max(15, Math.round(spread)) }
+}
+
+export function radioAreas(sites: SiteRecord[]): { label: string; area: RadioArea }[] {
+  return sites.flatMap((site) => (site.radios ?? []).flatMap((radio) => {
+    if (!radio.area) return []
+    const name = radio.ssid.trim() || radio.bssid
+    return [{ label: `${site.name}: ${name}`, area: radio.area }]
+  }))
+}
 
 export function observeSite(site: SiteRecord, sighting: SiteSighting): SiteRecord {
   if (sighting.lat == null || sighting.lon == null) return site
@@ -291,7 +327,7 @@ export function observeSite(site: SiteRecord, sighting: SiteSighting): SiteRecor
     events = closed.events
   }
   for (const beacon of sighting.heard) {
-    const applied = applyBeacon(radios, events, site.claims, beacon, atIso)
+    const applied = applyBeacon(radios, events, site.claims, beacon, atIso, sighting.lat, sighting.lon)
     radios = applied.radios
     events = applied.events
   }
@@ -312,6 +348,7 @@ export function reviewSiteEvents(site: SiteRecord, since: string | null): SiteEv
   return (site.events ?? []).filter((event) => {
     if (Number.isFinite(sinceMs) && Date.parse(event.at) <= sinceMs) return false
     if (event.severity === 'critical') return true
+    if (event.kind === 'channel') return true
     if (event.kind === 'arrived') {
       const radio = (site.radios ?? []).find((item) => item.bssid === event.bssid)
       const first = !radio || radio.firstSeen === event.at
@@ -364,6 +401,8 @@ function applyBeacon(
   claims: SiteClaim[],
   beacon: HeardBeacon,
   at: string,
+  lat: number | null,
+  lon: number | null,
 ): { radios: SiteRadio[]; events: SiteEvent[] } {
   const bssid = beacon.bssid.trim().toLowerCase()
   if (!BSSID.test(bssid)) return { radios, events }
@@ -381,7 +420,7 @@ function applyBeacon(
       security: beacon.security,
       firstSeen: at,
       lastSeen: at,
-      baselineChannel: claimed ? channel : null,
+      baselineChannel: channel,
       misses: 0,
       departedAt: null,
       alerts: [],
@@ -396,6 +435,19 @@ function applyBeacon(
       detail: 'First heard at this site',
       episode: at,
     })
+    const ssidClaimed = Boolean(ssid) && claims.some((claim) => ssidKey(claim.ssid) === ssidKey(ssid))
+    if (ssid && !ssidClaimed && !claimed) {
+      nextEvents = pushEvent(nextEvents, {
+        kind: 'unclaimed',
+        severity: 'critical',
+        at,
+        bssid,
+        ssid,
+        channel,
+        detail: `${ssid} is a new SSID at this site and is not on the claim list`,
+        episode: at,
+      })
+    }
   } else if (existing.departedAt) {
     radio = {
       ...existing,
@@ -405,7 +457,7 @@ function applyBeacon(
       lastSeen: at,
       misses: 0,
       departedAt: null,
-      baselineChannel: existing.baselineChannel ?? (claimed ? channel : null),
+      baselineChannel: existing.baselineChannel ?? channel,
       alerts: [],
     }
     nextEvents = pushEvent(nextEvents, {
@@ -426,11 +478,26 @@ function applyBeacon(
       security: beacon.security,
       lastSeen: at,
       misses: 0,
-      baselineChannel: existing.baselineChannel ?? (claimed ? channel ?? existing.channel : existing.baselineChannel),
+      baselineChannel: existing.baselineChannel ?? channel ?? existing.channel,
     }
   }
   const synced = syncCritical(radio, nextEvents, claims, beacon, channel, at)
-  return { radios: writeRadio(radios, synced.radio), events: synced.events }
+  const sampled = rememberSample(synced.radio, claims, at, lat, lon, beacon.rssi)
+  return { radios: writeRadio(radios, sampled), events: synced.events }
+}
+
+function rememberSample(
+  radio: SiteRadio,
+  claims: SiteClaim[],
+  at: string,
+  lat: number | null,
+  lon: number | null,
+  rssi: number | null | undefined,
+): SiteRadio {
+  const claimed = claims.some((claim) => claim.bssid === radio.bssid)
+  if (claimed || lat == null || lon == null || rssi == null || !Number.isFinite(rssi)) return radio
+  const samples = [...(radio.samples ?? []), { at, lat, lon, rssi }].slice(-12)
+  return { ...radio, samples, area: estimateArea(samples) }
 }
 
 function syncCritical(
@@ -444,16 +511,22 @@ function syncCritical(
   const owned = claimedBssids(claims, beacon.ssid)
   let next = syncAlert(radio, events, 'evil_twin', owned != null && !owned.includes(radio.bssid), at, channel, `${radio.ssid || 'Network'} heard on a radio that is not claimed`)
   const claimed = claims.some((claim) => claim.bssid === radio.bssid)
-  if (claimed && next.radio.baselineChannel == null && (channel ?? next.radio.channel) != null) {
+  if (next.radio.baselineChannel == null && (channel ?? next.radio.channel) != null) {
     next = { ...next, radio: { ...next.radio, baselineChannel: channel ?? next.radio.channel } }
   }
   const baselineChannel = next.radio.baselineChannel
-  const shifted = claimed && baselineChannel != null && channel != null && channel !== baselineChannel
-  next = syncAlert(next.radio, next.events, 'channel', shifted, at, channel, `${radio.ssid || 'Claimed radio'} heard on channel ${channel}, baseline ${baselineChannel}`)
+  const shifted = baselineChannel != null && channel != null && channel !== baselineChannel
+  const channelDetail = claimed
+    ? `${radio.ssid || 'Claimed radio'} heard on channel ${channel}, baseline ${baselineChannel}`
+    : `${radio.ssid || 'Unclaimed radio'} moved from channel ${baselineChannel} to channel ${channel}`
+  next = syncAlert(next.radio, next.events, 'channel', shifted, at, channel, channelDetail, claimed ? 'critical' : 'review')
   const baseline = claimBaseline(claims, beacon)
   const weaker = baseline != null && securityRank(beacon.security) < securityRank(baseline)
   next = syncAlert(next.radio, next.events, 'open', weaker && beacon.security === 'open', at, channel, `${radio.ssid || 'Hidden network'} heard as open, baseline ${baseline}`)
   next = syncAlert(next.radio, next.events, 'wep', weaker && beacon.security === 'wep', at, channel, `${radio.ssid || 'Hidden network'} heard as WEP, baseline ${baseline}`)
+  const openAppeared = !claimed && baseline == null && (beacon.security === 'open' || beacon.security === 'owe')
+  const openName = radio.ssid || 'Hidden network'
+  next = syncAlert(next.radio, next.events, 'open_network', openAppeared, at, channel, `${openName} appeared as an open network inside this site`)
   return next
 }
 
@@ -478,6 +551,7 @@ function syncAlert(
   at: string,
   channel: number | null,
   detail: string,
+  severity: SiteSeverity = 'critical',
 ): { radio: SiteRadio; events: SiteEvent[] } {
   const open = radio.alerts.some((alert) => alert.kind === kind)
   if (active) {
@@ -486,7 +560,7 @@ function syncAlert(
       radio: { ...radio, alerts: [...radio.alerts, { kind, episode: at }] },
       events: pushEvent(events, {
         kind,
-        severity: 'critical',
+        severity,
         at,
         bssid: radio.bssid,
         ssid: radio.ssid,
@@ -754,7 +828,32 @@ function asRadio(value: unknown): SiteRadio | null {
     misses: typeof radio.misses === 'number' && radio.misses > 0 ? Math.floor(radio.misses) : 0,
     departedAt: typeof radio.departedAt === 'string' && !Number.isNaN(Date.parse(radio.departedAt)) ? radio.departedAt : null,
     alerts: asAlerts(radio.alerts),
+    samples: asSamples(radio.samples),
+    area: asArea(radio.area),
   }
+}
+
+function asSamples(value: unknown): RadioSample[] {
+  if (!Array.isArray(value)) return []
+  const samples: RadioSample[] = []
+  for (const item of value) {
+    if (!item || typeof item !== 'object') continue
+    const sample = item as Partial<RadioSample>
+    if (typeof sample.at !== 'string' || Number.isNaN(Date.parse(sample.at))) continue
+    if (typeof sample.lat !== 'number' || typeof sample.lon !== 'number' || typeof sample.rssi !== 'number') continue
+    if (!Number.isFinite(sample.lat) || !Number.isFinite(sample.lon) || !Number.isFinite(sample.rssi)) continue
+    samples.push({ at: sample.at, lat: sample.lat, lon: sample.lon, rssi: sample.rssi })
+    if (samples.length >= 12) break
+  }
+  return samples
+}
+
+function asArea(value: unknown): RadioArea | null {
+  if (!value || typeof value !== 'object') return null
+  const area = value as Partial<RadioArea>
+  if (typeof area.lat !== 'number' || typeof area.lon !== 'number' || typeof area.radiusM !== 'number') return null
+  if (!Number.isFinite(area.lat) || !Number.isFinite(area.lon) || !Number.isFinite(area.radiusM)) return null
+  return { lat: area.lat, lon: area.lon, radiusM: area.radiusM }
 }
 
 function asAlerts(value: unknown): SiteAlert[] {
@@ -783,7 +882,7 @@ function asEvents(value: unknown): SiteEvent[] {
 function asEvent(value: unknown): SiteEvent | null {
   if (!value || typeof value !== 'object') return null
   const event = value as Partial<SiteEvent>
-  if (event.kind !== 'arrived' && event.kind !== 'departed' && event.kind !== 'evil_twin' && event.kind !== 'channel' && event.kind !== 'open' && event.kind !== 'wep') return null
+  if (typeof event.kind !== 'string' || !EVENT_KINDS.has(event.kind as SiteEventKind)) return null
   if (event.severity !== 'critical' && event.severity !== 'review') return null
   if (typeof event.at !== 'string' || Number.isNaN(Date.parse(event.at))) return null
   if (typeof event.bssid !== 'string' || !BSSID.test(event.bssid.trim())) return null
@@ -791,7 +890,7 @@ function asEvent(value: unknown): SiteEvent | null {
   if (typeof event.detail !== 'string' || event.detail.length > 400) return null
   if (typeof event.episode !== 'string' || !event.episode || event.episode.length > 80) return null
   return {
-    kind: event.kind,
+    kind: event.kind as SiteEventKind,
     severity: event.severity,
     at: event.at,
     bssid: event.bssid.trim().toLowerCase(),

@@ -2,7 +2,19 @@ import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { Redis } from 'ioredis'
 import pg from 'pg'
-import { COMP_EMAILS, entitledStatus } from './comp.js'
+import { COMP_EMAILS, entitledPlan, entitledStatus } from './comp.js'
+import {
+  acceptOrgInvite,
+  createClientOrg,
+  createOrgInvite,
+  ensurePersonalOrg,
+  listVisibleOrgs,
+  memberCount,
+  resolveMembership,
+  type OrgScope,
+  type OrgSummary,
+} from './workspaces.js'
+import { addDestination, listDestinations, markDestination, readDestinations, removeDestination, type StoredDestination } from './destinations.js'
 import { sealPlaintextColumns } from './atRest.js'
 import { bssidHmac, decryptJson, emailHmac, encryptJson } from './crypto.js'
 import { circleFor, snapshotFrom } from '../../shared/range.js'
@@ -260,7 +272,7 @@ export class Store {
     await this.db.end()
   }
 
-  async ingest(userId: string, scan: ScanInput): Promise<{ applied: boolean; snapshot: RangeSnapshot; evilTwins: EvilTwinNotice[] }> {
+  async ingest(userId: string, scan: ScanInput, actorId = userId): Promise<{ applied: boolean; snapshot: RangeSnapshot; evilTwins: EvilTwinNotice[] }> {
     const seenAt = new Date(scan.observedAt).toISOString()
     const fix: Fix = {
       lat: scan.lat,
@@ -305,7 +317,7 @@ export class Store {
         return { applied: false, snapshot, evilTwins: [] }
       }
       const hidden = await tombstoneSet(client, userId)
-      await saveCompactScan(client, userId, scan)
+      await saveCompactScan(client, userId, scan, actorId)
       const heard: NetworkRecord[] = []
       const observedDevices: DeviceRecord[] = []
       const newBssids: string[] = []
@@ -362,6 +374,7 @@ export class Store {
           ssid: network.ssid,
           security: network.security,
           channel: network.channel,
+          rssi: network.lastRssi,
         })),
         heardDevices: observedDevices.map((device) => ({ address: device.address, name: device.name })),
       })
@@ -809,7 +822,9 @@ export class Store {
       [randomUUID(), emailHmac(normalized), sealed.payload, sealed.nonce],
     )
     const row = result.rows[0]
-    return { id: row.id, email: decryptJson<string>(row.email_payload, row.email_nonce) }
+    const user = { id: row.id, email: decryptJson<string>(row.email_payload, row.email_nonce) }
+    await ensurePersonalOrg(this.db, user.id)
+    return user
   }
 
   async userById(id: string): Promise<{ id: string; email: string } | null> {
@@ -907,6 +922,8 @@ export class Store {
 
   async subscriptionFor(userId: string): Promise<{
     status: string
+    plan: 'free' | 'pro' | 'team'
+    seats: number
     stripeCustomerId: string | null
     stripeSubscriptionId: string | null
     currentPeriodEnd: string | null
@@ -915,6 +932,8 @@ export class Store {
       email_payload: Buffer
       email_nonce: Buffer
       status: string | null
+      plan: string | null
+      seat_quantity: number | null
       stripe_customer_id: string | null
       stripe_subscription_id: string | null
       current_period_end: Date | null
@@ -922,6 +941,8 @@ export class Store {
       `SELECT users.email_payload,
               users.email_nonce,
               subscriptions.status,
+              subscriptions.plan,
+              subscriptions.seat_quantity,
               subscriptions.stripe_customer_id,
               subscriptions.stripe_subscription_id,
               subscriptions.current_period_end
@@ -932,10 +953,14 @@ export class Store {
     )
     const row = result.rows[0]
     if (!row) {
-      return { status: 'none', stripeCustomerId: null, stripeSubscriptionId: null, currentPeriodEnd: null }
+      return { status: 'none', plan: 'free', seats: 1, stripeCustomerId: null, stripeSubscriptionId: null, currentPeriodEnd: null }
     }
+    const email = decryptJson<string>(row.email_payload, row.email_nonce)
+    const entitled = entitledPlan(email, row.status, row.plan, row.seat_quantity)
     return {
-      status: entitledStatus(decryptJson<string>(row.email_payload, row.email_nonce), row.status),
+      status: entitled.status,
+      plan: entitled.plan,
+      seats: entitled.seats,
       stripeCustomerId: row.stripe_customer_id,
       stripeSubscriptionId: row.stripe_subscription_id,
       currentPeriodEnd: row.current_period_end ? new Date(row.current_period_end).toISOString() : null,
@@ -959,12 +984,18 @@ export class Store {
     status: string
     currentPeriodEnd: Date | null
     overrideRisk?: boolean
+    plan?: 'free' | 'pro' | 'team' | null
+    quantity?: number | null
+    priceId?: string | null
   }): Promise<boolean> {
     const result = await this.db.query(
       `UPDATE subscriptions
        SET status = $2,
            stripe_subscription_id = COALESCE($3, stripe_subscription_id),
            current_period_end = COALESCE($4, current_period_end),
+           plan = COALESCE($6, plan),
+           seat_quantity = COALESCE($7, seat_quantity),
+           price_id = COALESCE($8, price_id),
            updated_at = now()
        WHERE stripe_customer_id = $1
          AND (
@@ -972,7 +1003,16 @@ export class Store {
            OR status NOT IN ('disputed', 'refunded', 'fraud_warning')
            OR $2 IN ('canceled', 'disputed', 'refunded', 'fraud_warning')
          )`,
-      [effect.customerId, effect.status, effect.subscriptionId, effect.currentPeriodEnd, effect.overrideRisk === true],
+      [
+        effect.customerId,
+        effect.status,
+        effect.subscriptionId,
+        effect.currentPeriodEnd,
+        effect.overrideRisk === true,
+        effect.plan ?? null,
+        effect.quantity ?? null,
+        effect.priceId ?? null,
+      ],
     )
     return (result.rowCount ?? 0) > 0
   }
@@ -1023,6 +1063,7 @@ export class Store {
   async criticalRecipients(): Promise<{ id: string; email: string }[]> {
     const hmacs = COMP_EMAILS.map((email) => emailHmac(email))
     const comp = hmacs.map((_, index) => `users.email_hmac = $${index + 1}`).join(' OR ')
+    const ownerComp = hmacs.map((_, index) => `owner.email_hmac = $${index + 1}`).join(' OR ')
     const result = await this.db.query<{ id: string; email_payload: Buffer; email_nonce: Buffer }>(
       `SELECT users.id, users.email_payload, users.email_nonce
        FROM users
@@ -1031,7 +1072,16 @@ export class Store {
          subscriptions.status = 'active'
          OR ${comp}
        )
-         AND EXISTS (SELECT 1 FROM sites WHERE sites.user_id = users.id)`,
+         AND EXISTS (SELECT 1 FROM sites WHERE sites.user_id = users.id)
+       UNION
+       SELECT client.id, owner.email_payload, owner.email_nonce
+       FROM orgs client
+       JOIN orgs firm ON firm.id = client.parent_org_id
+       JOIN users owner ON owner.id = firm.owner_user_id
+       LEFT JOIN subscriptions ON subscriptions.user_id = owner.id
+       WHERE client.kind = 'client'
+         AND EXISTS (SELECT 1 FROM sites WHERE sites.user_id = client.id)
+         AND (subscriptions.status = 'active' OR ${ownerComp})`,
       hmacs,
     )
     return result.rows.map((row) => ({
@@ -1163,8 +1213,16 @@ export class Store {
   }
 
   async deleteAccount(userId: string): Promise<void> {
+    const vaults = await this.db.query<{ id: string }>(
+      'SELECT id FROM orgs WHERE owner_user_id = $1 AND id <> $1',
+      [userId],
+    )
     await this.wipe(userId)
     await deleteUser(this.db, userId)
+    for (const vault of vaults.rows) {
+      await this.wipe(vault.id)
+      await deleteUser(this.db, vault.id)
+    }
   }
 
   async saveDeviceProfile(userId: string, details: unknown): Promise<void> {
@@ -1391,5 +1449,112 @@ export class Store {
       }
     }
     return completeSnapshot(decryptJson<RangeSnapshot>(result.rows[0].payload, result.rows[0].nonce))
+  }
+
+  async resolveScope(userId: string, requestedOrgId: string | null): Promise<OrgScope> {
+    return resolveMembership(this.db, userId, requestedOrgId)
+  }
+
+  async orgsFor(userId: string): Promise<OrgSummary[]> {
+    return listVisibleOrgs(this.db, userId)
+  }
+
+  async workspaceMemberCount(orgId: string): Promise<number> {
+    return memberCount(this.db, orgId)
+  }
+
+  async addClientWorkspace(scope: OrgScope, name: string): Promise<OrgSummary> {
+    return createClientOrg(this.db, scope, name)
+  }
+
+  async inviteToWorkspace(scope: OrgScope, email: string, role: 'operator' | 'viewer', seats: number): Promise<void> {
+    await createOrgInvite(this.db, scope, email, role, seats)
+  }
+
+  async acceptWorkspaceInvite(userId: string, email: string, token: string): Promise<string | null> {
+    return acceptOrgInvite(this.db, userId, email, token)
+  }
+
+  async billingContact(dataUserId: string): Promise<{ id: string; email: string } | null> {
+    const org = await this.db.query<{ owner_user_id: string; parent_org_id: string | null; kind: string }>(
+      'SELECT owner_user_id, parent_org_id, kind FROM orgs WHERE id = $1',
+      [dataUserId],
+    )
+    const row = org.rows[0]
+    if (!row) return this.userById(dataUserId)
+    let owner = row.owner_user_id
+    if (row.kind === 'client' && row.parent_org_id) {
+      const parent = await this.db.query<{ owner_user_id: string }>(
+        'SELECT owner_user_id FROM orgs WHERE id = $1',
+        [row.parent_org_id],
+      )
+      if (parent.rows[0]) owner = parent.rows[0].owner_user_id
+    }
+    return this.userById(owner)
+  }
+
+  async saveApiToken(hmac: Buffer, orgId: string, label: string): Promise<void> {
+    await this.db.query(
+      `INSERT INTO api_tokens (token_hmac, org_id, label) VALUES ($1, $2, $3)`,
+      [hmac, orgId, label],
+    )
+  }
+
+  async apiTokenFor(hmac: Buffer): Promise<{ hmac: Buffer; orgId: string; billingUserId: string } | null> {
+    const result = await this.db.query<{ org_id: string }>(
+      `SELECT org_id FROM api_tokens WHERE token_hmac = $1 AND revoked_at IS NULL`,
+      [hmac],
+    )
+    const row = result.rows[0]
+    if (!row) return null
+    const contact = await this.billingContact(row.org_id)
+    if (!contact) return null
+    return { hmac, orgId: row.org_id, billingUserId: contact.id }
+  }
+
+  async touchApiToken(hmac: Buffer): Promise<void> {
+    await this.db.query('UPDATE api_tokens SET last_used_at = now() WHERE token_hmac = $1', [hmac])
+  }
+
+  async apiTokens(orgId: string): Promise<{ label: string; createdAt: string; lastUsedAt: string | null }[]> {
+    const result = await this.db.query<{ label: string; created_at: Date; last_used_at: Date | null }>(
+      `SELECT label, created_at, last_used_at FROM api_tokens
+       WHERE org_id = $1 AND revoked_at IS NULL ORDER BY created_at DESC`,
+      [orgId],
+    )
+    return result.rows.map((row) => ({
+      label: row.label,
+      createdAt: new Date(row.created_at).toISOString(),
+      lastUsedAt: row.last_used_at ? new Date(row.last_used_at).toISOString() : null,
+    }))
+  }
+
+  async revokeApiToken(orgId: string, label: string): Promise<boolean> {
+    const result = await this.db.query(
+      `UPDATE api_tokens SET revoked_at = now()
+       WHERE org_id = $1 AND label = $2 AND revoked_at IS NULL`,
+      [orgId, label],
+    )
+    return (result.rowCount ?? 0) > 0
+  }
+
+  async destinationRecords(orgId: string): Promise<StoredDestination[]> {
+    return readDestinations(this.db, orgId)
+  }
+
+  async destinationSummary(orgId: string) {
+    return listDestinations(this.db, orgId)
+  }
+
+  async addAlertDestination(orgId: string, kind: string, target: string) {
+    return addDestination(this.db, orgId, kind, target)
+  }
+
+  async removeAlertDestination(orgId: string, id: string): Promise<boolean> {
+    return removeDestination(this.db, orgId, id)
+  }
+
+  async noteDestination(id: string, error: string | null): Promise<void> {
+    await markDestination(this.db, id, error)
   }
 }

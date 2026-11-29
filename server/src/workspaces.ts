@@ -1,0 +1,224 @@
+import { createHmac, randomBytes, randomUUID } from 'node:crypto'
+import type pg from 'pg'
+import { inviteAllowed } from '../../shared/plans.js'
+import { appOrigin } from './auth.js'
+import { emailHmac, encryptJson, decryptJson, hmacKey } from './crypto.js'
+import { ApiError } from './http.js'
+import { sendEmail } from './mail.js'
+
+type Db = Pick<pg.Pool | pg.PoolClient, 'query'>
+export type OrgRole = 'owner' | 'operator' | 'viewer'
+export type OrgKind = 'personal' | 'firm' | 'client'
+
+export interface OrgScope {
+  orgId: string
+  dataUserId: string
+  actorId: string
+  billingUserId: string
+  role: OrgRole
+  kind: OrgKind
+  name: string
+}
+
+export interface OrgSummary {
+  id: string
+  name: string
+  kind: OrgKind
+  role: OrgRole
+}
+
+interface OrgRow {
+  id: string
+  owner_user_id: string
+  parent_org_id: string | null
+  kind: OrgKind
+  name: string
+}
+
+function tokenPair(prefix: string): { raw: string; hmac: Buffer } {
+  const raw = randomBytes(32).toString('base64url')
+  const hmac = createHmac('sha256', hmacKey()).update(`${prefix}:${raw}`).digest()
+  return { raw, hmac }
+}
+
+async function loadOrg(db: Db, orgId: string): Promise<OrgRow | null> {
+  const result = await db.query<OrgRow>(
+    'SELECT id, owner_user_id, parent_org_id, kind, name FROM orgs WHERE id = $1',
+    [orgId],
+  )
+  return result.rows[0] ?? null
+}
+
+async function membershipRole(db: Db, orgId: string, userId: string): Promise<OrgRole | null> {
+  const result = await db.query<{ role: OrgRole }>(
+    'SELECT role FROM memberships WHERE org_id = $1 AND user_id = $2',
+    [orgId, userId],
+  )
+  return result.rows[0]?.role ?? null
+}
+
+export async function ensurePersonalOrg(db: Db, userId: string): Promise<void> {
+  await db.query(
+    `INSERT INTO orgs (id, owner_user_id, kind, name)
+     VALUES ($1, $1, 'personal', 'Personal')
+     ON CONFLICT (id) DO NOTHING`,
+    [userId],
+  )
+  await db.query(
+    `INSERT INTO memberships (org_id, user_id, role)
+     VALUES ($1, $1, 'owner')
+     ON CONFLICT (org_id, user_id) DO NOTHING`,
+    [userId],
+  )
+}
+
+export async function resolveMembership(db: Db, userId: string, requestedOrgId: string | null): Promise<OrgScope> {
+  await ensurePersonalOrg(db, userId)
+  const orgId = requestedOrgId && requestedOrgId !== userId ? requestedOrgId : userId
+  const org = await loadOrg(db, orgId)
+  if (!org) throw new ApiError(404, 'workspace not found')
+  let role = await membershipRole(db, org.id, userId)
+  if (!role && org.owner_user_id === userId) role = 'owner'
+  if (!role && org.parent_org_id) role = await membershipRole(db, org.parent_org_id, userId)
+  if (!role) throw new ApiError(403, 'workspace is not available')
+  let billingUserId = org.owner_user_id
+  if (org.kind === 'client' && org.parent_org_id) {
+    const parent = await loadOrg(db, org.parent_org_id)
+    if (parent) billingUserId = parent.owner_user_id
+  }
+  return {
+    orgId: org.id,
+    dataUserId: org.id,
+    actorId: userId,
+    billingUserId,
+    role,
+    kind: org.kind,
+    name: org.name,
+  }
+}
+
+export async function listVisibleOrgs(db: Db, userId: string): Promise<OrgSummary[]> {
+  await ensurePersonalOrg(db, userId)
+  const result = await db.query<OrgSummary & { kind: OrgKind; role: OrgRole }>(
+    `SELECT orgs.id, orgs.name, orgs.kind, memberships.role
+     FROM memberships
+     JOIN orgs ON orgs.id = memberships.org_id
+     WHERE memberships.user_id = $1
+     ORDER BY orgs.created_at`,
+    [userId],
+  )
+  const seen = new Set(result.rows.map((row) => row.id))
+  const summaries: OrgSummary[] = result.rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    kind: row.kind,
+    role: row.role,
+  }))
+  for (const row of result.rows) {
+    if (row.kind === 'client') continue
+    const children = await db.query<{ id: string; name: string; kind: OrgKind }>(
+      `SELECT id, name, kind FROM orgs WHERE parent_org_id = $1 ORDER BY created_at`,
+      [row.id],
+    )
+    for (const child of children.rows) {
+      if (seen.has(child.id)) continue
+      seen.add(child.id)
+      summaries.push({ id: child.id, name: child.name, kind: child.kind, role: row.role })
+    }
+  }
+  return summaries
+}
+
+export async function memberCount(db: Db, orgId: string): Promise<number> {
+  const org = await loadOrg(db, orgId)
+  const firmId = org?.kind === 'client' && org.parent_org_id ? org.parent_org_id : orgId
+  const result = await db.query<{ count: string }>(
+    'SELECT count(*)::text AS count FROM memberships WHERE org_id = $1',
+    [firmId],
+  )
+  return Number(result.rows[0]?.count ?? 0)
+}
+
+export async function createClientOrg(db: Db, scope: OrgScope, name: string): Promise<OrgSummary> {
+  if (scope.role !== 'owner') throw new ApiError(403, 'only the owner can add a client workspace')
+  const trimmed = name.trim()
+  if (!trimmed || trimmed.length > 80) throw new ApiError(400, 'workspace name is invalid')
+  const firmId = scope.kind === 'client' ? (await loadOrg(db, scope.orgId))?.parent_org_id : scope.orgId
+  if (!firmId) throw new ApiError(404, 'workspace not found')
+  await db.query(`UPDATE orgs SET kind = 'firm' WHERE id = $1 AND kind = 'personal'`, [firmId])
+  const id = randomUUID()
+  const email = `vault.${id}@users.observer.to`
+  const sealed = encryptJson(email)
+  await db.query(
+    `INSERT INTO users (id, email_hmac, email_payload, email_nonce) VALUES ($1, $2, $3, $4)`,
+    [id, emailHmac(email), sealed.payload, sealed.nonce],
+  )
+  const firm = await loadOrg(db, firmId)
+  await db.query(
+    `INSERT INTO orgs (id, owner_user_id, parent_org_id, kind, name) VALUES ($1, $2, $3, 'client', $4)`,
+    [id, firm?.owner_user_id ?? scope.billingUserId, firmId, trimmed],
+  )
+  return { id, name: trimmed, kind: 'client', role: scope.role }
+}
+
+export async function createOrgInvite(
+  db: Db,
+  scope: OrgScope,
+  email: string,
+  role: 'operator' | 'viewer',
+  seats: number,
+): Promise<void> {
+  if (scope.role !== 'owner') throw new ApiError(403, 'only the owner can invite')
+  if (role !== 'operator' && role !== 'viewer') throw new ApiError(400, 'role is invalid')
+  const firmId = scope.kind === 'client' ? (await loadOrg(db, scope.orgId))?.parent_org_id ?? scope.orgId : scope.orgId
+  const members = await memberCount(db, firmId)
+  if (!inviteAllowed(seats, members)) throw new ApiError(409, 'add a seat in the billing portal')
+  await db.query(`UPDATE orgs SET kind = 'firm' WHERE id = $1 AND kind = 'personal'`, [firmId])
+  const pair = tokenPair('invite')
+  const sealed = encryptJson(email)
+  const expires = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
+  await db.query(
+    `INSERT INTO org_invites (invite_id, org_id, email_hmac, email_payload, email_nonce, role, token_hmac, expires_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+    [randomUUID(), firmId, emailHmac(email), sealed.payload, sealed.nonce, role, pair.hmac, expires],
+  )
+  await sendEmail({
+    to: email,
+    subject: 'Observer.to workspace invite',
+    text: [
+      'You are invited to an Observer.to workspace.',
+      '',
+      `Open this link after you sign in: ${appOrigin()}/app?invite=${pair.raw}`,
+      '',
+      'The link expires in seven days.',
+    ].join('\n'),
+  })
+}
+
+export async function acceptOrgInvite(db: Db, userId: string, email: string, raw: string): Promise<string | null> {
+  if (!raw || raw.length > 200) return null
+  const hmac = createHmac('sha256', hmacKey()).update(`invite:${raw}`).digest()
+  const result = await db.query<{
+    org_id: string
+    role: 'operator' | 'viewer'
+    email_payload: Buffer
+    email_nonce: Buffer
+  }>(
+    `SELECT org_id, role, email_payload, email_nonce
+     FROM org_invites
+     WHERE token_hmac = $1 AND accepted_at IS NULL AND expires_at > now()`,
+    [hmac],
+  )
+  const row = result.rows[0]
+  if (!row) return null
+  const invited = decryptJson<string>(row.email_payload, row.email_nonce)
+  if (invited !== email) return null
+  await db.query(
+    `INSERT INTO memberships (org_id, user_id, role)
+     VALUES ($1, $2, $3)
+     ON CONFLICT (org_id, user_id) DO UPDATE SET role = EXCLUDED.role`,
+    [row.org_id, userId, row.role],
+  )
+  await db.query('UPDATE org_invites SET accepted_at = now() WHERE token_hmac = $1', [hmac])
+  return row.org_id
+}

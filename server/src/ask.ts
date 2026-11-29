@@ -13,17 +13,18 @@ export async function askAccount(
   store: Store,
   userId: string,
   body: unknown,
-  complete: (question: string, excerpt: string) => Promise<string> = deepseekAnswer,
+  complete?: (question: string, excerpt: string) => Promise<string>,
+  billingUserId = userId,
 ): Promise<{ answer: string; excerpt: string; id: string; askedAt: string }> {
   if (!body || typeof body !== 'object') throw new ApiError(400, 'question is required')
   const record = body as { dataset?: unknown; question?: unknown }
   if (!isAskDataset(record.dataset)) throw new ApiError(400, 'dataset is invalid')
   const question = typeof record.question === 'string' ? record.question.trim() : ''
   if (!question || question.length > 1000) throw new ApiError(400, 'question is required')
-  const subscription = await store.subscriptionFor(userId)
+  const subscription = await store.subscriptionFor(billingUserId)
   if (subscription.status !== 'active') throw new ApiError(402, 'subscription required')
   const excerpt = await store.askExcerpt(userId, record.dataset, question)
-  const answer = (await complete(question, excerpt)).trim()
+  const answer = (await (complete ?? deepseekAnswer)(question, excerpt)).trim()
   if (!answer) throw new ApiError(502, 'the assistant returned an empty answer')
   return store.rememberQuestion(userId, question, answer.slice(0, 8000), excerpt)
 }

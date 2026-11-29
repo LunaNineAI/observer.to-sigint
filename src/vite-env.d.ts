@@ -7,6 +7,8 @@ interface ImportMetaEnv {
 interface MacWardriveBridge {
   startDrive(options: { apiUrl: string; token: string }): Promise<void>
   stopDrive(): Promise<void>
+  setKeep(options: { keep: boolean; apiUrl: string; token: string }): Promise<{ keep: boolean }>
+  keepStatus(): Promise<{ keep: boolean }>
   getStatus(): Promise<{ running: boolean; message: string }>
   getLocalCatalog(): Promise<{ catalog: string; journal: string }>
   saveLocalCatalog(options: { catalog: string }): Promise<void>

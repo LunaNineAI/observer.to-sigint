@@ -18,7 +18,9 @@ import { DeepSeekEnrichmentClient } from './enrichment/deepseek.js'
 import { EnrichmentWorker } from './enrichment/worker.js'
 import { lookupPlace } from './geocode.js'
 import { ApiError } from './http.js'
-import { siteReportFor } from './siteReportData.js'
+import { isPaidPlan, isTeamPlan } from '../../shared/plans.js'
+import { createApiToken, handleReadApi } from './readApi.js'
+import { siteReportFor, siteReportPdfFor } from './siteReportData.js'
 import { Store, type ScanInput } from './store.js'
 import type { PlaceInfo, ScanAp, ScanCell, ScanDevice } from './types.js'
 
@@ -193,9 +195,38 @@ function asAp(value: unknown): ScanAp {
 }
 
 function send(res: ServerResponse, status: number, body: unknown, type = 'application/json'): void {
-  const payload = type === 'application/json' ? JSON.stringify(body) : String(body)
+  const payload = Buffer.isBuffer(body)
+    ? body
+    : type === 'application/json' ? JSON.stringify(body) : String(body)
   res.writeHead(status, { 'Content-Type': type })
   res.end(payload)
+}
+
+function viewerBlocked(pathname: string): boolean {
+  return [
+    '/api/scans',
+    '/api/postal',
+    '/api/place',
+    '/api/sites',
+    '/api/sites/update',
+    '/api/sites/delete',
+    '/api/dispositions',
+    '/api/dispositions/clear',
+    '/api/review',
+    '/api/labels',
+    '/api/lan',
+    '/api/drives/delete',
+    '/api/radios/delete',
+    '/api/advertisers/delete',
+    '/api/reset',
+    '/api/retention',
+    '/api/destinations',
+    '/api/destinations/delete',
+    '/api/tokens',
+    '/api/tokens/revoke',
+    '/api/orgs/client',
+    '/api/orgs/invite',
+  ].includes(pathname)
 }
 
 async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -204,7 +235,7 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     res.setHeader('Access-Control-Allow-Origin', origin)
     res.setHeader('Vary', 'Origin')
   }
-  res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type')
+  res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Observer-Org')
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
   res.setHeader('Strict-Transport-Security', 'max-age=15552000; includeSubDomains')
   if (req.method === 'OPTIONS') {
@@ -254,6 +285,10 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     send(res, 200, legalDocuments())
     return
   }
+  if (url.pathname.startsWith('/api/v1/')) {
+    await handleReadApi(store, req, res, url)
+    return
+  }
   const header = typeof req.headers.authorization === 'string' ? req.headers.authorization : undefined
   const session = await readSession(header)
   if (!session || !UUID.test(session.id)) throw new ApiError(401, 'unauthorized')
@@ -287,9 +322,12 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
       email: user.email,
       alerts: {
         status: alerts.status,
+        plan: alerts.plan,
+        seats: alerts.seats,
         currentPeriodEnd: alerts.currentPeriodEnd,
         portal: Boolean(alerts.stripeCustomerId),
       },
+      workspaces: await store.orgsFor(user.id),
       consent: {
         accepted: consent.accepted,
         bornOn: consent.bornOn,
@@ -303,24 +341,108 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/billing/checkout') {
-    send(res, 200, { url: await startCheckout(store, user) })
+    const body = JSON.parse(await readBody(req)) as { plan?: unknown; quantity?: unknown }
+    const plan = body.plan === 'team' ? 'team' : 'pro'
+    const quantity = typeof body.quantity === 'number' ? body.quantity : undefined
+    send(res, 200, { url: await startCheckout(store, user, { plan, quantity }) })
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/billing/portal') {
     send(res, 200, { url: await startPortal(store, user.id) })
     return
   }
+  const requestedOrg = typeof req.headers['x-observer-org'] === 'string' ? req.headers['x-observer-org'] : null
+  const scope = await store.resolveScope(user.id, requestedOrg)
+  const dataUser = scope.dataUserId
+  const billing = await store.subscriptionFor(scope.billingUserId)
+  const plan = billing.plan
+  const paid = isPaidPlan(plan) && billing.status === 'active'
+  if (req.method === 'POST' && scope.role === 'viewer' && viewerBlocked(url.pathname)) {
+    throw new ApiError(403, 'viewers can read this workspace')
+  }
+  if (req.method === 'POST' && url.pathname === '/api/orgs/accept') {
+    const body = JSON.parse(await readBody(req)) as { token?: unknown }
+    const token = typeof body.token === 'string' ? body.token : ''
+    const orgId = await store.acceptWorkspaceInvite(user.id, user.email, token)
+    if (!orgId) throw new ApiError(400, 'invite is invalid')
+    send(res, 200, { orgId })
+    return
+  }
+  if (req.method === 'POST' && url.pathname === '/api/orgs/client') {
+    if (!isTeamPlan(plan) || billing.status !== 'active') throw new ApiError(402, 'team plan required')
+    const body = JSON.parse(await readBody(req)) as { name?: unknown }
+    const site = await store.addClientWorkspace(scope, typeof body.name === 'string' ? body.name : '')
+    send(res, 200, { workspace: site })
+    return
+  }
+  if (req.method === 'POST' && url.pathname === '/api/orgs/invite') {
+    if (!isTeamPlan(plan) || billing.status !== 'active') throw new ApiError(402, 'team plan required')
+    const body = JSON.parse(await readBody(req)) as { email?: unknown; role?: unknown }
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
+    const role = body.role === 'operator' ? 'operator' : 'viewer'
+    if (!email.includes('@')) throw new ApiError(400, 'email is invalid')
+    await store.inviteToWorkspace(scope, email, role, billing.seats)
+    send(res, 200, { ok: true })
+    return
+  }
+  if (req.method === 'GET' && url.pathname === '/api/destinations') {
+    if (!paid) throw new ApiError(402, 'subscription required')
+    send(res, 200, { destinations: await store.destinationSummary(dataUser) })
+    return
+  }
+  if (req.method === 'POST' && url.pathname === '/api/destinations') {
+    if (!paid) throw new ApiError(402, 'subscription required')
+    if (scope.role === 'viewer') throw new ApiError(403, 'viewers can read this workspace')
+    const body = JSON.parse(await readBody(req)) as { kind?: unknown; target?: unknown }
+    const saved = await store.addAlertDestination(
+      dataUser,
+      typeof body.kind === 'string' ? body.kind : '',
+      typeof body.target === 'string' ? body.target : '',
+    )
+    send(res, 200, saved)
+    return
+  }
+  if (req.method === 'POST' && url.pathname === '/api/destinations/delete') {
+    if (scope.role === 'viewer') throw new ApiError(403, 'viewers can read this workspace')
+    const body = JSON.parse(await readBody(req)) as { id?: unknown }
+    if (typeof body.id !== 'string' || !UUID.test(body.id)) throw new ApiError(400, 'destination is invalid')
+    if (!await store.removeAlertDestination(dataUser, body.id)) throw new ApiError(404, 'destination not found')
+    send(res, 200, { ok: true })
+    return
+  }
+  if (req.method === 'GET' && url.pathname === '/api/tokens') {
+    if (!paid) throw new ApiError(402, 'subscription required')
+    if (scope.role !== 'owner') throw new ApiError(403, 'only the owner can manage tokens')
+    send(res, 200, { tokens: await store.apiTokens(dataUser) })
+    return
+  }
+  if (req.method === 'POST' && url.pathname === '/api/tokens') {
+    if (!paid) throw new ApiError(402, 'subscription required')
+    if (scope.role !== 'owner') throw new ApiError(403, 'only the owner can manage tokens')
+    const body = JSON.parse(await readBody(req)) as { label?: unknown }
+    send(res, 200, await createApiToken(store, dataUser, typeof body.label === 'string' ? body.label : ''))
+    return
+  }
+  if (req.method === 'POST' && url.pathname === '/api/tokens/revoke') {
+    if (scope.role !== 'owner') throw new ApiError(403, 'only the owner can manage tokens')
+    const body = JSON.parse(await readBody(req)) as { label?: unknown }
+    if (typeof body.label !== 'string' || !body.label.trim()) throw new ApiError(400, 'token label is invalid')
+    if (!await store.revokeApiToken(dataUser, body.label.trim())) throw new ApiError(404, 'token not found')
+    send(res, 200, { ok: true })
+    return
+  }
   if (req.method === 'POST' && url.pathname === '/api/reset') {
-    await store.wipe(user.id)
+    if (scope.role !== 'owner') throw new ApiError(403, 'only the owner can delete this workspace')
+    await store.wipe(dataUser)
     send(res, 200, { ok: true })
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/scans') {
     const scan = asScan(JSON.parse(await readBody(req)) as unknown)
-    const result = await store.ingest(user.id, scan)
+    const result = await store.ingest(dataUser, scan, user.id)
     if (result.applied) {
       try {
-        await deliverCriticalAlerts(store, undefined, user.id)
+        await deliverCriticalAlerts(store, undefined, dataUser)
       } catch (error) {
         console.error('critical alert failed', error)
       }
@@ -333,7 +455,7 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     const lat = numberOrNull(body.lat)
     const lon = numberOrNull(body.lon)
     if (lat == null || lon == null) throw new ApiError(400, 'lat and lon are required')
-    send(res, 200, { postalCode: await store.postalCodeFor(user.id, lat, lon) })
+    send(res, 200, { postalCode: await store.postalCodeFor(dataUser, lat, lon) })
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/place') {
@@ -342,7 +464,7 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     const lon = numberOrNull(body.lon)
     if (lat == null || lon == null) throw new ApiError(400, 'lat and lon are required')
     const lookedUp = await lookupPlace(lat, lon)
-    await store.rememberPostalCode(user.id, lat, lon, lookedUp.postalCode)
+    await store.rememberPostalCode(dataUser, lat, lon, lookedUp.postalCode)
     const place: PlaceInfo = {
       address: lookedUp.address,
       crossStreets: lookedUp.crossStreets,
@@ -356,21 +478,21 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
       postal: lookedUp.postalCode,
     }
     if (body.bssid) {
-      const codes = await store.appearanceCodes(user.id, body.bssid, lat, lon, lookedUp.postalCode)
-      const record = await store.saveNetworkPlace(user.id, body.bssid, place, codes)
+      const codes = await store.appearanceCodes(dataUser, body.bssid, lat, lon, lookedUp.postalCode)
+      const record = await store.saveNetworkPlace(dataUser, body.bssid, place, codes)
       send(res, 200, { place, network: record, postalCodes: record.postalCodes ?? [] })
       return
     }
-    const postalCodes = await store.savePhonePlace(user.id, place, lookedUp.postalCode)
+    const postalCodes = await store.savePhonePlace(dataUser, place, lookedUp.postalCode)
     send(res, 200, { place, postalCodes })
     return
   }
   if (req.method === 'GET' && url.pathname === '/api/range') {
-    send(res, 200, await store.range(user.id))
+    send(res, 200, await store.range(dataUser))
     return
   }
   if (req.method === 'GET' && url.pathname === '/api/map') {
-    const map = await store.map(user.id)
+    const map = await store.map(dataUser)
     send(res, 200, {
       phone: map.snapshot.phone,
       postalCodes: map.snapshot.postalCodes ?? [],
@@ -387,11 +509,11 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     return
   }
   if (req.method === 'GET' && url.pathname === '/api/open') {
-    send(res, 200, { networks: await store.open(user.id) })
+    send(res, 200, { networks: await store.open(dataUser) })
     return
   }
   if (req.method === 'GET' && url.pathname === '/api/summary') {
-    send(res, 200, await store.summary(user.id))
+    send(res, 200, await store.summary(dataUser))
     return
   }
   if (req.method === 'GET' && url.pathname === '/api/enrichment/status') {
@@ -399,7 +521,7 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     return
   }
   if (req.method === 'GET' && url.pathname === '/api/wifi') {
-    send(res, 200, { networks: await store.searchWifi(user.id, asPlaceFilter(url)) })
+    send(res, 200, { networks: await store.searchWifi(dataUser, asPlaceFilter(url)) })
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/owned') {
@@ -420,7 +542,7 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     const raw = JSON.parse(await readBody(req)) as { siteId?: unknown }
     const catalog = asOwnedLan(raw)
     const siteId = typeof raw.siteId === 'string' ? raw.siteId : null
-    const changes = await store.replaceLanInventory(user.id, catalog.hosts, siteId)
+    const changes = await store.replaceLanInventory(dataUser, catalog.hosts, siteId)
     if (!changes) throw new ApiError(404, 'site not found')
     send(res, 200, { count: catalog.hosts.length, changes })
     return
@@ -428,19 +550,19 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
   if (req.method === 'GET' && url.pathname === '/api/lan/inventories') {
     const siteId = url.searchParams.get('siteId')
     if (siteId && !UUID.test(siteId)) throw new ApiError(400, 'site id is invalid')
-    send(res, 200, { inventories: await store.lanInventories(user.id, siteId) })
+    send(res, 200, { inventories: await store.lanInventories(dataUser, siteId) })
     return
   }
   if (req.method === 'GET' && url.pathname === '/api/lan/changes') {
-    send(res, 200, { changes: await store.lanChanges(user.id) })
+    send(res, 200, { changes: await store.lanChanges(dataUser) })
     return
   }
   if (req.method === 'GET' && url.pathname === '/api/sites') {
-    send(res, 200, { sites: await store.sites(user.id) })
+    send(res, 200, { sites: await store.sites(dataUser) })
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/sites') {
-    const site = await store.createSite(user.id, JSON.parse(await readBody(req)) as unknown)
+    const site = await store.createSite(dataUser, JSON.parse(await readBody(req)) as unknown)
     if (!site) throw new ApiError(400, 'site is invalid')
     send(res, 200, { site })
     return
@@ -448,7 +570,7 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
   if (req.method === 'POST' && url.pathname === '/api/sites/update') {
     const body = JSON.parse(await readBody(req)) as { id?: unknown }
     if (typeof body.id !== 'string' || !UUID.test(body.id)) throw new ApiError(400, 'site id is invalid')
-    const site = await store.updateSite(user.id, body.id, body)
+    const site = await store.updateSite(dataUser, body.id, body)
     if (!site) throw new ApiError(404, 'site not found')
     send(res, 200, { site })
     return
@@ -456,25 +578,33 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
   if (req.method === 'POST' && url.pathname === '/api/sites/delete') {
     const body = JSON.parse(await readBody(req)) as { id?: unknown }
     if (typeof body.id !== 'string' || !UUID.test(body.id)) throw new ApiError(400, 'site id is invalid')
-    if (!await store.deleteSite(user.id, body.id)) throw new ApiError(404, 'site not found')
+    if (!await store.deleteSite(dataUser, body.id)) throw new ApiError(404, 'site not found')
     send(res, 200, { ok: true })
     return
   }
-  if (req.method === 'GET' && url.pathname === '/api/sites/report.md') {
+  if (req.method === 'GET' && (url.pathname === '/api/sites/report.md' || url.pathname === '/api/sites/report.pdf')) {
+    if (!paid) throw new ApiError(402, 'subscription required')
     const siteId = url.searchParams.get('id') ?? ''
     if (!UUID.test(siteId)) throw new ApiError(400, 'site id is invalid')
-    const markdown = await siteReportFor(store, user.id, siteId)
+    if (url.pathname === '/api/sites/report.pdf') {
+      const pdf = await siteReportPdfFor(store, dataUser, siteId)
+      if (!pdf) throw new ApiError(404, 'site not found')
+      res.setHeader('Content-Disposition', 'attachment; filename="pci-dss-11-2-1.pdf"')
+      send(res, 200, pdf, 'application/pdf')
+      return
+    }
+    const markdown = await siteReportFor(store, dataUser, siteId)
     if (!markdown) throw new ApiError(404, 'site not found')
     res.setHeader('Content-Disposition', 'attachment; filename="site-report.md"')
     send(res, 200, markdown, 'text/markdown; charset=utf-8')
     return
   }
   if (req.method === 'GET' && url.pathname === '/api/dispositions') {
-    send(res, 200, { dispositions: await store.dispositions(user.id) })
+    send(res, 200, { dispositions: await store.dispositions(dataUser) })
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/dispositions') {
-    const saved = await store.saveDisposition(user.id, JSON.parse(await readBody(req)) as unknown)
+    const saved = await store.saveDisposition(dataUser, JSON.parse(await readBody(req)) as unknown)
     if (!saved) throw new ApiError(400, 'disposition is invalid')
     send(res, 200, { disposition: saved })
     return
@@ -482,30 +612,31 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
   if (req.method === 'POST' && url.pathname === '/api/dispositions/clear') {
     const body = JSON.parse(await readBody(req)) as { kind?: unknown; id?: unknown }
     if (!isDispositionKind(body.kind) || typeof body.id !== 'string') throw new ApiError(400, 'disposition is invalid')
-    await store.deleteDisposition(user.id, body.kind, body.id)
+    await store.deleteDisposition(dataUser, body.kind, body.id)
     send(res, 200, { ok: true })
     return
   }
   if (req.method === 'GET' && url.pathname === '/api/review') {
     const id = url.searchParams.get('id')
     if (id && !UUID.test(id)) throw new ApiError(400, 'review id is invalid')
-    const review = id ? await store.reviewById(user.id, id) : await store.reviewFor(user.id)
+    const review = id ? await store.reviewById(dataUser, id) : await store.reviewFor(dataUser)
     send(res, 200, review ?? { builtAt: null, digest: null })
     return
   }
   if (req.method === 'GET' && url.pathname === '/api/reviews') {
-    send(res, 200, { reviews: await store.reviews(user.id) })
+    send(res, 200, { reviews: await store.reviews(dataUser) })
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/review') {
-    const digest = await digestFor(store, user.id, (await store.reviewFor(user.id))?.builtAt ?? null)
-    send(res, 200, await store.saveReview(user.id, digest))
+    const digest = await digestFor(store, dataUser, (await store.reviewFor(dataUser))?.builtAt ?? null)
+    send(res, 200, await store.saveReview(dataUser, digest))
     return
   }
   if (req.method === 'GET' && (url.pathname === '/api/review.md' || url.pathname === '/api/review.csv')) {
+    if (!paid) throw new ApiError(402, 'subscription required')
     const id = url.searchParams.get('id')
     if (id && !UUID.test(id)) throw new ApiError(400, 'review id is invalid')
-    const review = id ? await store.reviewById(user.id, id) : await store.reviewFor(user.id)
+    const review = id ? await store.reviewById(dataUser, id) : await store.reviewFor(dataUser)
     if (!review?.digest || !review.builtAt) throw new ApiError(404, 'review not found')
     if (url.pathname === '/api/review.csv') {
       res.setHeader('Content-Disposition', 'attachment; filename="review.csv"')
@@ -522,12 +653,12 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     return
   }
   if (req.method === 'GET' && url.pathname === '/api/score') {
-    send(res, 200, await store.score(user.id))
+    send(res, 200, await store.score(dataUser))
     return
   }
   if (req.method === 'GET' && url.pathname === '/api/track') {
     const to = Date.now()
-    send(res, 200, { fixes: await store.track(user.id, new Date(to - TRACK_WINDOW_MS).toISOString(), new Date(to).toISOString()) })
+    send(res, 200, { fixes: await store.track(dataUser, new Date(to - TRACK_WINDOW_MS).toISOString(), new Date(to).toISOString()) })
     return
   }
   if (req.method === 'GET' && url.pathname === '/api/replay') {
@@ -535,16 +666,16 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     const to = Date.parse(url.searchParams.get('to') ?? '')
     if (!Number.isFinite(from) || !Number.isFinite(to) || to < from) throw new ApiError(400, 'time range is invalid')
     if (to - from > 90 * 24 * 60 * 60 * 1000) throw new ApiError(400, 'time range is too long')
-    send(res, 200, { scans: await store.replay(user.id, new Date(from).toISOString(), new Date(to).toISOString()) })
+    send(res, 200, { scans: await store.replay(dataUser, new Date(from).toISOString(), new Date(to).toISOString()) })
     return
   }
   if (req.method === 'GET' && url.pathname === '/api/retention') {
-    send(res, 200, await store.retention(user.id))
+    send(res, 200, await store.retention(dataUser))
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/retention') {
     const body = JSON.parse(await readBody(req)) as { observationDays?: unknown }
-    const saved = await store.setRetention(user.id, body.observationDays)
+    const saved = await store.setRetention(dataUser, body.observationDays)
     if (!saved) throw new ApiError(400, 'observation window is invalid')
     send(res, 200, saved)
     return
@@ -552,25 +683,25 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
   if (req.method === 'POST' && url.pathname === '/api/drives/delete') {
     const body = JSON.parse(await readBody(req)) as { driveId?: unknown }
     if (typeof body.driveId !== 'string' || !UUID.test(body.driveId)) throw new ApiError(400, 'drive id is invalid')
-    send(res, 200, { deleted: await store.removeDrive(user.id, body.driveId) })
+    send(res, 200, { deleted: await store.removeDrive(dataUser, body.driveId) })
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/radios/delete') {
     const body = JSON.parse(await readBody(req)) as { bssid?: unknown }
     if (typeof body.bssid !== 'string' || !MAC.test(body.bssid)) throw new ApiError(400, 'radio is invalid')
-    await store.removeRadio(user.id, body.bssid)
+    await store.removeRadio(dataUser, body.bssid)
     send(res, 200, { ok: true })
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/advertisers/delete') {
     const body = JSON.parse(await readBody(req)) as { address?: unknown }
     if (typeof body.address !== 'string' || !MAC.test(body.address)) throw new ApiError(400, 'advertiser is invalid')
-    await store.removeAdvertiser(user.id, body.address)
+    await store.removeAdvertiser(dataUser, body.address)
     send(res, 200, { ok: true })
     return
   }
   if (req.method === 'GET' && url.pathname === '/api/labels') {
-    send(res, 200, { labels: await store.labels(user.id) })
+    send(res, 200, { labels: await store.labels(dataUser) })
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/labels') {
@@ -582,13 +713,12 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
       if (typeof item.id !== 'string' || typeof item.name !== 'string') return []
       return [{ id: item.id, name: item.name }]
     })
-    send(res, 200, { labels: await store.saveLabels(user.id, labels) })
+    send(res, 200, { labels: await store.saveLabels(dataUser, labels) })
     return
   }
   if (req.method === 'GET' && url.pathname === '/api/questions') {
-    const subscription = await store.subscriptionFor(user.id)
-    if (subscription.status !== 'active') throw new ApiError(402, 'subscription required')
-    send(res, 200, { questions: await store.questions(user.id) })
+    if (!paid) throw new ApiError(402, 'subscription required')
+    send(res, 200, { questions: await store.questions(dataUser) })
     return
   }
   if (req.method === 'GET' && url.pathname === '/api/sessions') {
@@ -610,27 +740,29 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
   if (req.method === 'GET' && url.pathname === '/api/sites/walks') {
     const siteId = url.searchParams.get('id') ?? ''
     if (!UUID.test(siteId)) throw new ApiError(400, 'site id is invalid')
-    send(res, 200, { walks: await store.walks(user.id, siteId) })
+    send(res, 200, { walks: await store.walks(dataUser, siteId) })
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/ask') {
-    send(res, 200, await askAccount(store, user.id, JSON.parse(await readBody(req)) as unknown))
+    if (!paid) throw new ApiError(402, 'subscription required')
+    send(res, 200, await askAccount(store, dataUser, JSON.parse(await readBody(req)) as unknown, undefined, scope.billingUserId))
     return
   }
   if (req.method === 'GET' && url.pathname === '/api/export.csv') {
-    const snapshot = await store.range(user.id)
-    send(res, 200, catalogBundleCsv(await store.catalog(user.id), {
-      devices: await store.devices(user.id),
-      cells: await store.cells(user.id),
+    const snapshot = await store.range(dataUser)
+    send(res, 200, catalogBundleCsv(await store.catalog(dataUser), {
+      devices: await store.devices(dataUser),
+      cells: await store.cells(dataUser),
       rooms: snapshot.rooms,
     }), 'text/csv; charset=utf-8')
     return
   }
   if (req.method === 'GET' && url.pathname === '/api/export.md') {
-    const snapshot = await store.range(user.id)
-    const markdown = await catalogForensicsMarkdown(await store.catalog(user.id), {
-      devices: await store.devices(user.id),
-      cells: await store.cells(user.id),
+    if (!paid) throw new ApiError(402, 'subscription required')
+    const snapshot = await store.range(dataUser)
+    const markdown = await catalogForensicsMarkdown(await store.catalog(dataUser), {
+      devices: await store.devices(dataUser),
+      cells: await store.cells(dataUser),
       rooms: snapshot.rooms,
     }, new Date().toISOString())
     res.setHeader('Content-Disposition', 'attachment; filename="digital-forensics.md"')

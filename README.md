@@ -6,7 +6,7 @@ The Mac app is the scanner. It records Wi-Fi, public Bluetooth advertisements, a
 
 The observer is free: drives, range, a map, open networks, a log, enrichment, CSV and Markdown export, an owned-network check, a This Mac security checklist, and a Mac Processes catalog. The owned-network check lists addresses and announced names on a network you own. It does not open video, try passwords, or record traffic. The checklist report, the process catalog, its baseline, and the allowlist stay on the Mac and are not uploaded.
 
-Sign-in is a magic link that returns a JWT. The homepage, terms, and privacy policy are public. The observer and catalog API routes require that JWT, acceptance of the current Terms and Privacy Policy, and an age of 18 or older. The public copies are `legal/terms.md` and `legal/privacy.md`, shown at `/terms` and `/privacy`. A $5/month Stripe subscription sends one purple-team alert email per week, an immediate email for a critical site finding, and lets you ask questions about your own records. The weekly review is also stored for the Changes tab, including on a free account. An evil twin also notifies the Android phone that uploaded the scan. In production a scheduled job builds and sends that review. Locally, the API process still does. Checkout does not turn the subscription on. The webhook does, and only an `active` subscription is entitled.
+Sign-in is a magic link that returns a JWT. The homepage, terms, and privacy policy are public. The observer and catalog API routes require that JWT, acceptance of the current Terms and Privacy Policy, and an age of 18 or older. The public copies are `legal/terms.md` and `legal/privacy.md`, shown at `/terms` and `/privacy`. Pro is $49/month and Team is $99 per seat per month. Pro sends one purple-team alert email per week, an immediate email for a critical site finding, the PCI DSS 11.2.1 PDF, questions about your own records, Slack, Teams, PagerDuty, a signed webhook, and a read API. Team adds invites, roles, and client workspaces. The earlier $5 price, kept as `STRIPE_PRICE_ID`, still maps to Pro so current subscribers keep those alerts. The weekly review is also stored for the Changes tab, including on a free account. An evil twin also notifies the Android phone that uploaded the scan. In production a scheduled job builds and sends that review. Locally, the API process still does. Checkout does not turn the subscription on. The webhook does, and only an `active` subscription is entitled.
 
 ## Prerequisites
 
@@ -105,9 +105,11 @@ Restart the API after you change server environment variables.
 | `APP_ORIGIN` | Public origin for magic links and Stripe return URLs. Local default is `http://localhost:5173`. Production is `https://observer.to`. |
 | `RESEND_API_KEY` | Server-only key for sign-in and alert email. Leave blank to print messages in the API log. |
 | `EMAIL_FROM` | From address Resend is allowed to send. Required when `RESEND_API_KEY` is set. |
-| `STRIPE_SECRET_KEY` | Restricted Stripe key for the $5/month subscription. Leave blank to keep checkout unavailable. |
+| `STRIPE_SECRET_KEY` | Restricted Stripe key. Leave blank to keep checkout unavailable. |
 | `STRIPE_WEBHOOK_SECRET` | Stripe webhook signing secret. |
-| `STRIPE_PRICE_ID` | Price id for the $5 monthly subscription. One product, one $5 monthly price. |
+| `STRIPE_PRICE_ID` | Legacy $5 monthly price. An active subscription on this price keeps Pro entitlements. New checkout does not use it. |
+| `STRIPE_PRO_PRICE_ID` | Price id for Pro at $49 per month. Its own Stripe Product. |
+| `STRIPE_TEAM_PRICE_ID` | Price id for Team at $99 per seat per month. Its own Stripe Product. Checkout quantity is the seat count. |
 | `DEEPSEEK_API_KEY` | Server-only key for enrichment and questions. Leave blank to disable both. Never use a `VITE_` prefix. |
 | `DEEPSEEK_MODEL` | Optional model for enrichment and questions. When unset, enrichment uses `deepseek-flash` and questions use `deepseek-chat`. |
 | `ENRICHMENT_REFRESH_DAYS` | Optional number of days before research is refreshed. Defaults to `30`. |
@@ -154,7 +156,7 @@ npm run dev --prefix site
 
 That server previews the homepage. Use the Vite observer on port 5173 to sign in and call the API.
 
-Create the Stripe product and $5 monthly price in the Dashboard, then set `STRIPE_PRICE_ID` and a restricted key. Forward webhooks to the local HTTPS API with the Stripe CLI. The dev certificate is self-signed, so the CLI has to accept it. Checkout does not turn the subscription on by itself. The webhook does, and only an `active` subscription receives the weekly email, the immediate critical email, and can ask questions. Stripe Tax stays off until you have a tax registration.
+Create a Stripe Product for Pro at $49 per month and a Stripe Product for Team at $99 per seat per month. Set `STRIPE_PRO_PRICE_ID`, `STRIPE_TEAM_PRICE_ID`, and a restricted key. Keep `STRIPE_PRICE_ID` on the legacy $5 price so those subscribers stay on Pro. Forward webhooks to the local HTTPS API with the Stripe CLI. The dev certificate is self-signed, so the CLI has to accept it. Checkout does not turn the subscription on by itself. The webhook does, and only an `active` subscription receives the weekly email, the immediate critical email, and can ask questions. Stripe Tax stays off until you have a tax registration.
 
 Place lookup calls the public Nominatim and Overpass services, so the machine running the API needs outbound HTTPS.
 
@@ -218,8 +220,16 @@ To build an ad-hoc signed disk image from this checkout:
 npm run mac:dmg
 ```
 
-That command sets `VITE_DEVICE_API_URL=https://observer.to`, so the packaged app syncs to production. An unpackaged app uses `https://127.0.0.1:9453` unless `OBSERVER_API_ORIGIN` is an `https://` origin.
+That command sets `VITE_DEVICE_API_URL=https://observer.to`, so the packaged app syncs to production. An unpackaged app uses `https://127.0.0.1:9453` unless `OBSERVER_API_ORIGIN` is an `https://` origin. The ad-hoc image is signed with identity `-` and is not notarized. It opens on the Mac that built it. On another Mac, Control-click the app and choose Open so Gatekeeper allows it.
 
-Open `release/Observer.to.dmg`, drag **Observer.to** to Applications, and open it. Sign in, then on the first **Start drive**, allow Location and Bluetooth. The app uses the same screens as Android and scans on the same timing: Wi-Fi networks, public Bluetooth advertisements, and this Mac's GPS, altitude, and speed. A drive keeps running if you close the window. Click the Dock icon to bring it back, and quit from the app menu to stop it. macOS does not reveal a Bluetooth advertiser's hardware address, so each advertisement is keyed by the identifier CoreBluetooth gives this app. macOS also does not provide tower identity, so cell sites are collected on the phone and show up here after those scans sync.
+To build the disk image that Gatekeeper opens on another Mac, use a Developer ID Application certificate and notarization credentials:
 
-The disk image is not notarized. It opens on the Mac that built it. On another Mac, Control-click the app and choose Open so Gatekeeper allows it.
+```bash
+npm run mac:release
+```
+
+`mac:release` requires `APPLE_TEAM_ID` and either an App Store Connect API key (`APPLE_API_KEY` as the path to the `.p8` file, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`) or `APPLE_ID` plus `APPLE_APP_SPECIFIC_PASSWORD`. The certificate comes from the login keychain, or from `CSC_LINK` and `CSC_KEY_PASSWORD`. The script signs the app with hardened runtime, using [electron/entitlements.mac.plist](electron/entitlements.mac.plist), then signs the disk image, submits it to Apple, and staples the ticket. The stapled image opens without the Control-click bypass.
+
+Publishing the download copies `release/Observer.to.dmg` to the Render disk at `MAC_DMG_PATH` (`/var/observer/Observer.to.dmg`).
+
+Open `release/Observer.to.dmg`, drag **Observer.to** to Applications, and open it. Sign in, then on the first **Start drive**, allow Location and Bluetooth. The app uses the same screens as Android and scans on the same timing: Wi-Fi networks, public Bluetooth advertisements, and this Mac's GPS, altitude, and speed. A drive keeps running if you close the window. Click the Dock icon to bring it back, and quit from the app menu to stop it. macOS does not reveal a Bluetooth advertiser's hardware address, so each advertisement is keyed by the identifier CoreBluetooth gives this app. macOS also does not provide tower identity, so cell sites are collected on the phone and show up here after those scans sync. The built-in radio records public beacons. It does not capture packets, and it does not see deauthentication frames.

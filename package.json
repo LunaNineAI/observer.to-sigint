@@ -11,51 +11,8 @@
     "setup": "bash scripts/dev-certs.sh",
     "cap:sync": "npm run build && npx cap sync android",
     "start": "node scripts/render-start.mjs",
-    "mac:dmg": "VITE_DEVICE_API_URL=https://observer.to npm run build && node scripts/build-mac.mjs"
-  },
-  "build": {
-    "appId": "com.wifimapping.app",
-    "productName": "Observer.to",
-    "protocols": [
-      {
-        "name": "Observer.to",
-        "schemes": [
-          "observer"
-        ]
-      }
-    ],
-    "directories": {
-      "output": "release"
-    },
-    "files": [
-      "dist/**/*",
-      "electron/dist/**/*",
-      "macos/addon/build/Release/scanner.node",
-      "package.json"
-    ],
-    "asarUnpack": [
-      "**/scanner.node"
-    ],
-    "extraResources": [
-      {
-        "from": "build-resources/ca.crt",
-        "to": "ca.crt"
-      }
-    ],
-    "mac": {
-      "identity": "-",
-      "hardenedRuntime": true,
-      "entitlements": "build-resources/entitlements.mac.plist",
-      "entitlementsInherit": "build-resources/entitlements.mac.plist",
-      "category": "public.app-category.utilities",
-      "extendInfo": {
-        "NSLocationUsageDescription": "Observer.to uses your location to show network names and addresses.",
-        "NSLocationWhenInUseUsageDescription": "Observer.to uses your location to show network names and addresses.",
-        "NSBluetoothAlwaysUsageDescription": "Observer.to reads public Bluetooth advertisements. It does not connect to devices.",
-        "NSBluetoothPeripheralUsageDescription": "Observer.to reads public Bluetooth advertisements. It does not connect to devices.",
-        "NSLocalNetworkUsageDescription": "Observer.to checks this network for cameras and recorders after you allow it. It does not open video or audio."
-      }
-    }
+    "mac:dmg": "VITE_DEVICE_API_URL=https://observer.to npm run build && node scripts/build-mac.mjs",
+    "mac:release": "VITE_DEVICE_API_URL=https://observer.to npm run build && node scripts/build-mac.mjs --release"
   },
   "main": "electron/dist/main.cjs",
   "dependencies": {

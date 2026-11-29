@@ -87,6 +87,54 @@ let driveId: string | null = null
 let processTimer: ReturnType<typeof setInterval> | null = null
 let processPollBusy = false
 
+interface SensorPrefs {
+  keep: boolean
+  apiUrl: string
+  token: string
+}
+
+function sensorFile(): string {
+  return join(app.getPath('userData'), 'sensor.json')
+}
+
+function readSensor(): SensorPrefs {
+  try {
+    const saved = JSON.parse(readFileSync(sensorFile(), 'utf8')) as { keep?: unknown; apiUrl?: unknown; token?: unknown }
+    return {
+      keep: saved.keep === true,
+      apiUrl: typeof saved.apiUrl === 'string' ? saved.apiUrl : '',
+      token: typeof saved.token === 'string' ? saved.token : '',
+    }
+  } catch {
+    return { keep: false, apiUrl: '', token: '' }
+  }
+}
+
+function writeSensor(prefs: SensorPrefs): void {
+  mkdirSync(app.getPath('userData'), { recursive: true })
+  writeFileSync(sensorFile(), JSON.stringify(prefs))
+}
+
+function beginDrive(nextUrl: string, nextToken: string): void {
+  if (!nextUrl.startsWith('https://')) throw new Error('apiUrl must be https')
+  if (!scanner) throw new Error('The Wi-Fi scanner is unavailable')
+  apiUrl = nextUrl
+  token = nextToken
+  promptedLocationStatus = null
+  running = true
+  driveId = randomUUID()
+  radiusM = 91.4
+  lastSpeed = null
+  message = 'Scanning nearby networks.'
+  holdAwake(true)
+  scanner.stop()
+  scanner.start((json) => {
+    void onNativeScan(json)
+  })
+  const prefs = readSensor()
+  if (prefs.keep) writeSensor({ keep: true, apiUrl: nextUrl, token: nextToken })
+}
+
 function scannerIdentity(): { scannerId: string; scannerLabel: string } {
   const file = join(app.getPath('userData'), 'scanner.json')
   let scannerId = ''
@@ -549,23 +597,22 @@ function registerIpc(): void {
   ipcMain.handle('mac-security:read', async () => readMacSecurity())
   ipcMain.handle('mac-security:apply', async () => applyMacSecurity())
   ipcMain.handle('wardrive:start', async (_event, options: { apiUrl?: string; token?: string }) => {
-    const nextUrl = options?.apiUrl ?? ''
-    const nextToken = options?.token ?? ''
-    if (!nextUrl.startsWith('https://')) throw new Error('apiUrl must be https')
-    if (!scanner) throw new Error('The Wi-Fi scanner is unavailable')
-    apiUrl = nextUrl
-    token = nextToken
-    promptedLocationStatus = null
-    running = true
-    driveId = randomUUID()
-    radiusM = 91.4
-    lastSpeed = null
-    message = 'Scanning nearby networks.'
-    holdAwake(true)
-    scanner.stop()
-    scanner.start((json) => {
-      void onNativeScan(json)
-    })
+    beginDrive(options?.apiUrl ?? '', options?.token ?? '')
+  })
+  ipcMain.handle('wardrive:keep-status', async () => ({ keep: readSensor().keep }))
+  ipcMain.handle('wardrive:keep-set', async (_event, options: { keep?: boolean; apiUrl?: string; token?: string }) => {
+    if (options?.keep !== true) {
+      writeSensor({ keep: false, apiUrl: '', token: '' })
+      return { keep: false }
+    }
+    const current = readSensor()
+    const next = {
+      keep: true,
+      apiUrl: options.apiUrl?.startsWith('https://') ? options.apiUrl : current.apiUrl,
+      token: options.token || current.token,
+    }
+    writeSensor(next)
+    return { keep: true }
   })
   ipcMain.handle('wardrive:stop', async () => {
     running = false
@@ -702,6 +749,14 @@ async function openWindow(): Promise<void> {
   await window.loadURL(token
     ? `http://127.0.0.1:${ui.port}/auth/verify?token=${encodeURIComponent(token)}`
     : `http://127.0.0.1:${ui.port}/`)
+  const sensing = readSensor()
+  if (sensing.keep && sensing.apiUrl && sensing.token) {
+    try {
+      beginDrive(sensing.apiUrl, sensing.token)
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : error)
+    }
+  }
 }
 
 registerObserverProtocol()

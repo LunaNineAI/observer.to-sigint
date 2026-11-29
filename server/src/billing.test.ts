@@ -53,6 +53,26 @@ const checkout = await effectFromEvent(event('checkout.session.completed', {
 assert.equal(checkout?.status, 'active')
 assert.equal(checkout?.overrideRisk, true)
 
+process.env.STRIPE_TEAM_PRICE_ID = 'price_team'
+process.env.STRIPE_PRO_PRICE_ID = 'price_pro'
+process.env.STRIPE_PRICE_ID = 'price_legacy'
+const teamCheckout = await effectFromEvent(event('checkout.session.completed', {
+  mode: 'subscription',
+  payment_status: 'paid',
+  customer: 'cus_123',
+  subscription: 'sub_team',
+  metadata: { plan: 'team', seats: '4' },
+}), { chargeContext: async () => ({ customerId: null, subscriptionId: null }) })
+assert.equal(teamCheckout?.plan, 'team')
+assert.equal(teamCheckout?.quantity, 4)
+const legacy = await effectFromEvent(event('customer.subscription.updated', {
+  id: 'sub_legacy',
+  customer: 'cus_123',
+  status: 'active',
+  items: { data: [{ price: 'price_legacy', quantity: 1, current_period_end: 1_800_000_000 }] },
+}), { chargeContext: async () => ({ customerId: null, subscriptionId: null }) })
+assert.equal(legacy?.plan, 'pro')
+
 const unpaid = await effectFromEvent(event('checkout.session.completed', {
   mode: 'subscription',
   payment_status: 'unpaid',

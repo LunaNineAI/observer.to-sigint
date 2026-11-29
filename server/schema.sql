@@ -352,3 +352,75 @@ CREATE TABLE IF NOT EXISTS score_events (
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (user_id, event_id)
 );
+
+ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS plan text NOT NULL DEFAULT 'free';
+ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS seat_quantity int NOT NULL DEFAULT 1;
+ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS price_id text;
+UPDATE subscriptions SET plan = 'pro' WHERE status = 'active' AND plan = 'free';
+
+ALTER TABLE scans ADD COLUMN IF NOT EXISTS actor_id uuid;
+
+CREATE TABLE IF NOT EXISTS orgs (
+  id uuid PRIMARY KEY,
+  owner_user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  parent_org_id uuid REFERENCES orgs(id) ON DELETE CASCADE,
+  kind text NOT NULL CHECK (kind IN ('personal', 'firm', 'client')),
+  name text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS memberships (
+  org_id uuid NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  role text NOT NULL CHECK (role IN ('owner', 'operator', 'viewer')),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (org_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS memberships_user ON memberships (user_id);
+
+INSERT INTO orgs (id, owner_user_id, kind, name)
+SELECT id, id, 'personal', 'Personal'
+FROM users
+WHERE NOT EXISTS (SELECT 1 FROM orgs WHERE orgs.id = users.id)
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO memberships (org_id, user_id, role)
+SELECT id, id, 'owner'
+FROM users
+WHERE EXISTS (SELECT 1 FROM orgs WHERE orgs.id = users.id AND orgs.kind = 'personal')
+ON CONFLICT (org_id, user_id) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS org_invites (
+  invite_id uuid PRIMARY KEY,
+  org_id uuid NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+  email_hmac bytea NOT NULL,
+  email_payload bytea NOT NULL,
+  email_nonce bytea NOT NULL,
+  role text NOT NULL CHECK (role IN ('operator', 'viewer')),
+  token_hmac bytea NOT NULL UNIQUE,
+  expires_at timestamptz NOT NULL,
+  accepted_at timestamptz
+);
+
+CREATE TABLE IF NOT EXISTS alert_destinations (
+  destination_id uuid PRIMARY KEY,
+  org_id uuid NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+  kind text NOT NULL CHECK (kind IN ('slack', 'teams', 'pagerduty', 'generic')),
+  payload bytea NOT NULL,
+  nonce bytea NOT NULL,
+  secret_payload bytea NOT NULL,
+  secret_nonce bytea NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  last_error text,
+  last_delivered_at timestamptz
+);
+
+CREATE TABLE IF NOT EXISTS api_tokens (
+  token_hmac bytea PRIMARY KEY,
+  org_id uuid NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+  label text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  last_used_at timestamptz,
+  revoked_at timestamptz
+);

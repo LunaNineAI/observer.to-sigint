@@ -36,12 +36,14 @@ export function SitesView({
   accessPoints,
   dispositions,
   onDisposition,
+  paid = false,
 }: {
   focusId?: string | null
   phone: Fix | null
   accessPoints: AccessPoint[]
   dispositions: Disposition[]
   onDisposition: (kind: DispositionKind, id: string, status: DispositionStatus | null, note: string) => Promise<void>
+  paid?: boolean
 }) {
   const demo = isDemoMode()
   const [sites, setSites] = useState<SiteRecord[]>(() => (demo ? [demoSite()] : []))
@@ -165,6 +167,7 @@ export function SitesView({
         <SiteDetail
           site={site}
           readOnly={demo}
+          paid={paid}
           points={points}
           dispositions={dispositions}
           onDisposition={onDisposition}
@@ -184,6 +187,7 @@ export function SitesView({
 function SiteDetail({
   site,
   readOnly = false,
+  paid = false,
   points,
   dispositions,
   onDisposition,
@@ -192,6 +196,7 @@ function SiteDetail({
 }: {
   site: SiteRecord
   readOnly?: boolean
+  paid?: boolean
   points: Map<string, AccessPoint>
   dispositions: Disposition[]
   onDisposition: (kind: DispositionKind, id: string, status: DispositionStatus | null, note: string) => Promise<void>
@@ -282,13 +287,21 @@ function SiteDetail({
   }
 
   async function download() {
-    const blob = await api.siteReport(site.id)
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = 'site-report.md'
-    link.click()
-    URL.revokeObjectURL(url)
+    if (!paid) {
+      setError('The PCI DSS 11.2.1 PDF is on Pro and Team.')
+      return
+    }
+    try {
+      const blob = await api.siteReport(site.id)
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = 'pci-dss-11-2-1.pdf'
+      link.click()
+      URL.revokeObjectURL(url)
+    } catch (reason: unknown) {
+      setError(reason instanceof Error ? reason.message : 'The PDF could not be downloaded')
+    }
   }
 
   return (
@@ -301,7 +314,7 @@ function SiteDetail({
         </div>
         {!readOnly && (
           <div className="actions">
-            <button type="button" onClick={() => void download()}>Download site report</button>
+            <button type="button" onClick={() => void download()}>{paid ? 'Download PCI PDF' : 'PCI PDF is on Pro'}</button>
             <button type="button" className="danger" onClick={() => void onDelete()}>Delete site</button>
           </div>
         )}
@@ -328,6 +341,18 @@ function SiteDetail({
             <li key={`${walk.startedAt}:${walk.walkedAt}`}>{new Date(walk.walkedAt).toLocaleString()} · {walk.heard.length} Wi-Fi · {walk.heardDevices?.length ?? 0} Bluetooth</li>
           ))}
         </ul>
+      )}
+      {(site.radios ?? []).some((radio) => radio.area) && (
+        <>
+          <h2>Approximate area</h2>
+          <ul className="diff-list">
+            {(site.radios ?? []).flatMap((radio) => radio.area ? [(
+              <li key={radio.bssid}>
+                {radio.ssid.trim() || radio.bssid}: approximate area from the walks, radius {Math.round(radio.area.radiusM)} m. Transmit power is unknown.
+              </li>
+            )] : [])}
+          </ul>
+        </>
       )}
       <h2>Events</h2>
       {(site.events ?? []).length === 0 ? <p className="empty">None yet. A walk inside this site records arrivals, departures, and critical findings.</p> : (

@@ -5,6 +5,7 @@ import type { WeeklyReview } from '../../shared/review.js'
 import { reviewSiteEvents, siteFindings, walkDue, type SiteEvent, type SiteRecord } from '../../shared/sites.js'
 import { bssidHmac } from './crypto.js'
 import { appOrigin } from './auth.js'
+import { postDestination } from './destinations.js'
 import { sendEmail } from './mail.js'
 import type { Store } from './store.js'
 import type { CellRecord, DeviceRecord, NetworkRecord, OpenRow } from './types.js'
@@ -355,7 +356,8 @@ async function deliverCriticalTo(
   user: { id: string; email: string },
   send: (input: { to: string; subject: string; text: string }) => Promise<unknown>,
 ): Promise<number> {
-  const subscription = await store.subscriptionFor(user.id)
+  const contact = await store.billingContact(user.id)
+  const subscription = await store.subscriptionFor(contact?.id ?? user.id)
   if (!criticalShouldSend(subscription.status)) return 0
   const sites = await store.sites(user.id)
   const sentKeys = await store.criticalFindingKeys(user.id)
@@ -366,7 +368,7 @@ async function deliverCriticalTo(
     const hex = hmac.toString('hex')
     if (sentKeys.has(hex) || seen.has(hex)) return []
     seen.add(hex)
-    return [{ site: site.name, detail: event.detail, hmac }]
+    return [{ site: site.name, detail: event.detail, hmac, kind: event.kind, bssid: event.bssid, at: event.at }]
   }))
   if (pending.length === 0 || !underCriticalCap(await store.criticalMessagesToday(user.id))) return 0
   const claimed = await store.claimCriticalFindings(user.id, pending.map((item) => item.hmac), CRITICAL_DAILY_CAP)
@@ -375,16 +377,35 @@ async function deliverCriticalTo(
   const rows = pending.filter((item) => claimedHex.has(item.hmac.toString('hex')))
   try {
     await send({
-      to: user.email,
+      to: contact?.email ?? user.email,
       subject: 'Observer.to site alert',
       text: criticalAlertText(rows),
     })
-    return 1
   } catch {
     await store.releaseCriticalFindings(user.id, claimed)
     console.error('critical alert failed')
     return 0
   }
+  const destinations = await store.destinationRecords(user.id)
+  for (const destination of destinations) {
+    try {
+      for (const row of rows) {
+        await postDestination(destination, {
+          site: row.site,
+          kind: row.kind,
+          detail: row.detail,
+          bssid: row.bssid,
+          at: row.at,
+        })
+      }
+      await store.noteDestination(destination.id, null)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'destination failed'
+      await store.noteDestination(destination.id, message.slice(0, 300))
+      console.error('critical destination failed')
+    }
+  }
+  return 1
 }
 
 export class AlertWorker {

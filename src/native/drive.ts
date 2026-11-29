@@ -17,6 +17,8 @@ export interface LocalCatalogFile {
 interface WardrivePlugin {
   startDrive(options: { apiUrl: string; token: string }): Promise<void>
   stopDrive(): Promise<void>
+  setKeep(options: { keep: boolean; apiUrl: string; token: string }): Promise<{ keep: boolean }>
+  keepStatus(): Promise<{ keep: boolean }>
   getStatus(): Promise<DriveStatus>
   getLocalCatalog(): Promise<LocalCatalogFile>
   saveLocalCatalog(options: { catalog: string }): Promise<void>
@@ -57,6 +59,14 @@ class WardriveWeb extends WebPlugin implements WardrivePlugin {
 
   async stopDrive(): Promise<void> {
     this.running = false
+  }
+
+  async setKeep(): Promise<{ keep: boolean }> {
+    return { keep: false }
+  }
+
+  async keepStatus(): Promise<{ keep: boolean }> {
+    return { keep: false }
   }
 
   async getStatus(): Promise<DriveStatus> {
@@ -161,6 +171,8 @@ function foldedIds(catalog: string): string[] {
 interface MacBridge {
   startDrive(options: { apiUrl: string; token: string }): Promise<void>
   stopDrive(): Promise<void>
+  setKeep(options: { keep: boolean; apiUrl: string; token: string }): Promise<{ keep: boolean }>
+  keepStatus(): Promise<{ keep: boolean }>
   getStatus(): Promise<DriveStatus>
   getLocalCatalog(): Promise<LocalCatalogFile>
   saveLocalCatalog(options: { catalog: string }): Promise<void>
@@ -195,6 +207,14 @@ class WardriveMac extends WebPlugin {
 
   stopDrive(): Promise<void> {
     return this.bridge.stopDrive()
+  }
+
+  setKeep(options: { keep: boolean; apiUrl: string; token: string }): Promise<{ keep: boolean }> {
+    return this.bridge.setKeep(options)
+  }
+
+  keepStatus(): Promise<{ keep: boolean }> {
+    return this.bridge.keepStatus()
   }
 
   getStatus(): Promise<DriveStatus> {

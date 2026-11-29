@@ -1,5 +1,6 @@
 import { randomInt } from 'node:crypto'
 import Stripe from 'stripe'
+import { planFromPrice, type PlanName } from '../../shared/plans.js'
 import { appOrigin } from './auth.js'
 import { isCompEmail } from './comp.js'
 import { ApiError } from './http.js'
@@ -13,6 +14,9 @@ export interface BillingEffect {
   status: string
   currentPeriodEnd: Date | null
   overrideRisk?: boolean
+  plan?: PlanName | null
+  quantity?: number | null
+  priceId?: string | null
 }
 
 export interface ChargeContext {
@@ -35,8 +39,34 @@ export function stripeClient(): Stripe | null {
 
 function requireStripe(): Stripe {
   const stripe = stripeClient()
-  if (!stripe || !process.env.STRIPE_PRICE_ID?.trim()) throw new ApiError(503, 'billing is not configured')
+  if (!stripe) throw new ApiError(503, 'billing is not configured')
   return stripe
+}
+
+function priceFor(plan: 'pro' | 'team'): string {
+  requireStripe()
+  const id = plan === 'team' ? process.env.STRIPE_TEAM_PRICE_ID : process.env.STRIPE_PRO_PRICE_ID
+  if (!id?.trim()) throw new ApiError(503, 'billing is not configured')
+  return id.trim()
+}
+
+function catalogChoice(record: Record<string, unknown>): { plan: PlanName | null; quantity: number | null; priceId: string | null } {
+  const items = record.items
+  const data = items && typeof items === 'object' ? (items as { data?: unknown }).data : null
+  const first = Array.isArray(data) ? data[0] : null
+  if (first && typeof first === 'object') {
+    const row = first as { price?: unknown; quantity?: unknown }
+    const priceId = idOf(row.price)
+    const quantity = typeof row.quantity === 'number' && row.quantity > 0 ? Math.floor(row.quantity) : null
+    const plan = planFromPrice(priceId)
+    if (plan || quantity || priceId) return { plan, quantity, priceId }
+  }
+  const meta = record.metadata
+  if (!meta || typeof meta !== 'object') return { plan: null, quantity: null, priceId: null }
+  const fields = meta as { plan?: unknown; seats?: unknown }
+  const plan = fields.plan === 'team' || fields.plan === 'pro' ? fields.plan : null
+  const seats = typeof fields.seats === 'string' ? Number(fields.seats) : null
+  return { plan, quantity: seats != null && Number.isFinite(seats) && seats > 0 ? Math.floor(seats) : null, priceId: null }
 }
 
 function idOf(value: unknown): string | null {
@@ -82,11 +112,15 @@ export async function effectFromEvent(
   if (event.type === 'customer.subscription.updated' || event.type === 'customer.subscription.deleted') {
     const customerId = idOf(record.customer)
     if (!customerId) return null
+    const catalog = catalogChoice(record)
     return {
       customerId,
       subscriptionId: typeof record.id === 'string' ? record.id : null,
       status: event.type === 'customer.subscription.deleted' ? 'canceled' : String(record.status ?? 'canceled'),
       currentPeriodEnd: periodEnd(record),
+      plan: catalog.plan,
+      quantity: catalog.quantity,
+      priceId: catalog.priceId,
     }
   }
   if (event.type === 'invoice.paid' || event.type === 'invoice.payment_failed') {
@@ -104,12 +138,16 @@ export async function effectFromEvent(
     if (record.payment_status !== 'paid' && record.payment_status !== 'no_payment_required') return null
     const customerId = idOf(record.customer)
     if (!customerId) return null
+    const catalog = catalogChoice(record)
     return {
       customerId,
       subscriptionId: idOf(record.subscription),
       status: 'active',
       currentPeriodEnd: null,
       overrideRisk: true,
+      plan: catalog.plan,
+      quantity: catalog.quantity,
+      priceId: catalog.priceId,
     }
   }
   if (event.type === 'charge.refunded') {
@@ -156,10 +194,16 @@ export async function acceptWebhook(raw: string, signature: string | undefined, 
   if (effect) await store.applySubscription(effect)
 }
 
-export async function startCheckout(store: Store, user: { id: string; email: string }): Promise<string> {
+export async function startCheckout(
+  store: Store,
+  user: { id: string; email: string },
+  choice: { plan?: 'pro' | 'team'; quantity?: number } = {},
+): Promise<string> {
   if (isCompEmail(user.email)) throw new ApiError(403, 'this account already includes alerts and questions')
+  const plan = choice.plan === 'team' ? 'team' : 'pro'
+  const quantity = plan === 'team' ? Math.max(1, Math.min(100, Math.floor(choice.quantity ?? 1))) : 1
   const stripe = requireStripe()
-  const price = process.env.STRIPE_PRICE_ID?.trim() ?? ''
+  const price = priceFor(plan)
   const existing = await store.subscriptionFor(user.id)
   let customerId = existing.stripeCustomerId
   if (!customerId) {
@@ -170,10 +214,12 @@ export async function startCheckout(store: Store, user: { id: string; email: str
   const session = await stripe.checkout.sessions.create({
     mode: 'subscription',
     customer: customerId,
-    line_items: [{ price, quantity: 1 }],
+    line_items: [{ price, quantity }],
     success_url: `${appOrigin()}/app?billing=success`,
     cancel_url: `${appOrigin()}/app?billing=cancel`,
-    integration_identifier: `observer_alerts_${letters(8)}`,
+    metadata: { plan, seats: String(quantity) },
+    subscription_data: { metadata: { plan, seats: String(quantity) } },
+    integration_identifier: `observer_${plan}_${letters(8)}`,
   })
   if (!session.url) throw new ApiError(502, 'checkout did not return a url')
   return session.url

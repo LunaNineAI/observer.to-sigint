@@ -10,6 +10,10 @@ export interface EnrichmentInput {
   serviceUuids: string[]
   wifiStandard: string | null
   addressType: 'public' | 'random' | null
+  capabilities?: string | null
+  security?: string | null
+  channelWidthMhz?: number | null
+  stationCount?: number | null
 }
 
 export function isEnrichmentInput(value: unknown): value is EnrichmentInput {
@@ -20,6 +24,10 @@ export function isEnrichmentInput(value: unknown): value is EnrichmentInput {
   if (!Array.isArray(input.vendorOuis) || !input.vendorOuis.every((item) => typeof item === 'string')) return false
   if (!Array.isArray(input.serviceUuids) || !input.serviceUuids.every((item) => typeof item === 'string')) return false
   if (input.wifiStandard != null && typeof input.wifiStandard !== 'string') return false
+  if (input.capabilities != null && typeof input.capabilities !== 'string') return false
+  if (input.security != null && typeof input.security !== 'string') return false
+  if (input.channelWidthMhz != null && typeof input.channelWidthMhz !== 'number') return false
+  if (input.stationCount != null && typeof input.stationCount !== 'number') return false
   return input.addressType == null || input.addressType === 'public' || input.addressType === 'random'
 }
 
@@ -64,6 +72,10 @@ export function inputForNetwork(record: NetworkRecord): EnrichmentInput | null {
     serviceUuids: [],
     wifiStandard: record.wifiStandard?.trim().slice(0, 64) || null,
     addressType: null,
+    capabilities: record.capabilities?.trim().slice(0, 200) || null,
+    security: record.security?.trim().slice(0, 32) || null,
+    channelWidthMhz: Number.isFinite(record.channelWidthMhz) ? record.channelWidthMhz : null,
+    stationCount: record.stationCount == null || !Number.isFinite(record.stationCount) ? null : record.stationCount,
   }
 }
 
@@ -88,6 +100,10 @@ export function canonicalInput(input: EnrichmentInput): string {
     serviceUuids: [...input.serviceUuids].sort(),
     wifiStandard: input.wifiStandard?.toLowerCase() ?? null,
     addressType: input.addressType,
+    capabilities: input.capabilities?.toLowerCase() ?? null,
+    security: input.security?.toLowerCase() ?? null,
+    channelWidthMhz: input.channelWidthMhz ?? null,
+    stationCount: input.stationCount ?? null,
   })
 }
 

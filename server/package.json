@@ -4,18 +4,20 @@
   "type": "module",
   "scripts": {
     "dev": "tsx src/index.ts",
-    "test": "tsx src/legal.test.ts && tsx src/comp.test.ts && tsx src/logic.test.ts && tsx src/volume.test.ts && tsx src/score.test.ts && tsx src/accessPoints.test.ts && tsx src/sites.test.ts && tsx src/ownedDiff.test.ts && tsx src/presence.test.ts && tsx src/siteReport.test.ts && tsx src/auth.test.ts && tsx src/billing.test.ts && tsx src/alerts.test.ts && tsx src/evidence.test.ts && tsx src/accounts.test.ts && tsx src/scope.test.ts && tsx src/enrichment.test.ts && tsx src/ownedNetwork.test.ts && tsx src/secureLinks.test.ts && tsx src/connectionCatalog.test.ts && tsx src/processCatalog.test.ts && tsx src/recorders.test.ts && tsx src/labelLayout.test.ts && tsx src/geo.test.ts && tsx src/hostScan.test.ts && tsx src/macSecurity.test.ts && tsx src/search.test.ts",
+    "test": "tsx src/legal.test.ts && tsx src/comp.test.ts && tsx src/logic.test.ts && tsx src/volume.test.ts && tsx src/score.test.ts && tsx src/accessPoints.test.ts && tsx src/sites.test.ts && tsx src/ownedDiff.test.ts && tsx src/presence.test.ts && tsx src/siteReport.test.ts && tsx src/destinations.test.ts && tsx src/auth.test.ts && tsx src/billing.test.ts && tsx src/alerts.test.ts && tsx src/evidence.test.ts && tsx src/accounts.test.ts && tsx src/scope.test.ts && tsx src/enrichment.test.ts && tsx src/ownedNetwork.test.ts && tsx src/secureLinks.test.ts && tsx src/connectionCatalog.test.ts && tsx src/processCatalog.test.ts && tsx src/recorders.test.ts && tsx src/labelLayout.test.ts && tsx src/geo.test.ts && tsx src/hostScan.test.ts && tsx src/macSecurity.test.ts && tsx src/search.test.ts",
     "review": "tsx src/review-cron.ts"
   },
   "dependencies": {
     "ioredis": "^5.8.2",
     "jose": "^6.2.18",
+    "pdfkit": "^0.17.2",
     "pg": "^8.16.3",
     "stripe": "^23.0.0",
     "tsx": "^4.20.5"
   },
   "devDependencies": {
     "@types/node": "^22.17.2",
+    "@types/pdfkit": "^0.13.9",
     "@types/pg": "^8.15.5"
   }
 }
