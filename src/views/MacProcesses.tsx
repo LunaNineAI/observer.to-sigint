@@ -10,7 +10,9 @@ import {
   type ProcessSnapshot,
   type SignatureStatus,
 } from '../../shared/processCatalog'
+import { liveProcessSearchId, processSearchId } from '../../shared/search'
 import { macProcesses } from '../native/drive'
+import { useScrollToSearch } from '../searchFocus'
 
 const SIGNATURE_LABEL: Record<SignatureStatus, string> = {
   apple: 'Apple',
@@ -30,7 +32,8 @@ const STANDING_LABEL = {
   outlier: 'Outlier',
 } as const
 
-export function MacProcesses() {
+export function MacProcesses({ focusId = null }: { focusId?: string | null }) {
+  useScrollToSearch(focusId)
   const [snapshot, setSnapshot] = useState<ProcessSnapshot | null>(null)
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
@@ -245,7 +248,7 @@ function LiveTable({ rows, byPath, names, seededAt }: { rows: LiveProcess[]; byP
           {rows.map((row) => {
             const entry = byPath.get(row.path)
             return (
-              <tr key={row.pid} className={attention(entry, names, seededAt) ? 'host-flagged' : undefined}>
+              <tr key={row.pid} className={attention(entry, names, seededAt) ? 'host-flagged' : undefined} data-search-id={liveProcessSearchId(row.pid)}>
                 <td>{row.pid}</td>
                 <td>{row.user}</td>
                 <td>{row.state}</td>
@@ -299,7 +302,7 @@ function CatalogTable({
             const standing = processStanding(entry, names)
             const flagged = attention(entry, names, seededAt)
             return (
-              <tr key={entry.path} className={flagged ? 'host-flagged' : undefined}>
+              <tr key={entry.path} className={flagged ? 'host-flagged' : undefined} data-search-id={processSearchId(entry.path)}>
                 <td>{entry.name}</td>
                 <td title={entry.path}>{entry.path}</td>
                 <td>{SIGNATURE_LABEL[entry.signature.status]}</td>

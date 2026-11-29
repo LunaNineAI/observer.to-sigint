@@ -1,5 +1,8 @@
 import { useState } from 'react'
 import type { CheckResult, CheckStatus, Finding, HostScanReport } from '../../shared/hostScan'
+import { findingSearchId, hostCheckSearchId } from '../../shared/search'
+import { useScrollToSearch } from '../searchFocus'
+import { lastHostScan, rememberHostScan } from '../searchMemory'
 
 const STATUS_LABEL: Record<CheckStatus, string> = {
   clear: 'Clear',
@@ -7,8 +10,9 @@ const STATUS_LABEL: Record<CheckStatus, string> = {
   unavailable: 'Could not run',
 }
 
-export function HostScan() {
-  const [report, setReport] = useState<HostScanReport | null>(null)
+export function HostScan({ focusId = null }: { focusId?: string | null }) {
+  const [report, setReport] = useState<HostScanReport | null>(() => lastHostScan())
+  useScrollToSearch(focusId)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -21,7 +25,9 @@ export function HostScan() {
     setBusy(true)
     setError('')
     try {
-      setReport(await run())
+      const next = await run()
+      rememberHostScan(next)
+      setReport(next)
     } catch (reason: unknown) {
       const raw = reason instanceof Error ? reason.message : 'The scan could not finish.'
       setError(raw.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, ''))
@@ -46,7 +52,7 @@ export function HostScan() {
       {error && <p className="warn">{error}</p>}
       {report && (
         <>
-          <p>Scanned {new Date(report.scannedAt).toLocaleString()} on {report.hostname}.</p>
+          <p data-search-id="host-scan">Scanned {new Date(report.scannedAt).toLocaleString()} on {report.hostname}.</p>
           <h3>Suspicious</h3>
           {suspicious.length === 0 ? <p>No suspicious startup items or extensions were found.</p> : <FindingList items={suspicious} />}
           <h3>Review</h3>
@@ -76,7 +82,7 @@ function FindingList({ items }: { items: Finding[] }) {
   return (
     <ul className="diff-list">
       {items.map((item) => (
-        <li key={item.id}>
+        <li key={item.id} data-search-id={findingSearchId(item.id)}>
           <strong>{item.path}</strong>
           <p>{item.reason}</p>
         </li>
@@ -87,7 +93,7 @@ function FindingList({ items }: { items: Finding[] }) {
 
 function CheckRow({ check }: { check: CheckResult }) {
   return (
-    <li>
+    <li data-search-id={hostCheckSearchId(check.id)}>
       <strong>{check.label}</strong>
       <span> {STATUS_LABEL[check.status]}</span>
       <p>{check.detail}</p>

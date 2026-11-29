@@ -1,17 +1,29 @@
 import { useEffect, useState } from 'react'
 import type { Disposition, DispositionKind, DispositionStatus } from '../../shared/disposition'
 import type { ReviewRadio, WeeklyReview } from '../../shared/review'
+import {
+  changeEventSearchId,
+  changeFindingSearchId,
+  changeOpenSearchId,
+  changeOwnedSearchId,
+  changeRadioSearchId,
+  changeRiskSearchId,
+  changeWalkSearchId,
+} from '../../shared/search'
 import { api } from '../api'
+import { useScrollToSearch } from '../searchFocus'
 import { isDemoMode } from '../demo'
 import { demoReview } from '../demoData'
 import { DispositionControl } from '../DispositionControl'
 import { sessionToken } from '../session'
 
 export function ChangesView({
+  focusId = null,
   dispositions,
   onDisposition,
   onOpen,
 }: {
+  focusId?: string | null
   dispositions: Disposition[]
   onDisposition: (kind: DispositionKind, id: string, status: DispositionStatus | null, note: string) => Promise<void>
   onOpen: (radio: ReviewRadio) => void
@@ -24,6 +36,7 @@ export function ChangesView({
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const signedIn = Boolean(sessionToken())
+  useScrollToSearch(focusId)
 
   async function load(id?: string) {
     const [review, reviews] = await Promise.all([api.review(id), api.reviews()])
@@ -93,11 +106,14 @@ export function ChangesView({
       {error && <p className="warn">{error}</p>}
       {digest && (
         <>
-          <ReviewList title="Open networks" rows={digest.openNetworks.map((row) => `${row.name} (${row.security})`)} />
+          <ReviewList title="Open networks" rows={digest.openNetworks.map((row) => ({
+            id: changeOpenSearchId(row.name, row.security),
+            text: `${row.name} (${row.security})`,
+          }))} />
           <h2>High risk from public research</h2>
           {digest.highRisk.length === 0 && <p className="empty">None</p>}
           {digest.highRisk.map((row) => (
-            <div key={`${row.kind}:${row.id}:${row.name}`}>
+            <div key={`${row.kind}:${row.id}:${row.name}`} data-search-id={changeRiskSearchId(row.kind, row.id, row.name)}>
               <p>{row.name}: {row.reason}{row.status === 'verified' ? ' (verified)' : ''}</p>
               {row.kind && row.id && (
                 <DispositionControl
@@ -116,16 +132,28 @@ export function ChangesView({
             <li>Towers: {digest.newCells}</li>
           </ul>
           {(digest.newRadios ?? []).map((radio) => (
-            <p key={`${radio.kind}:${radio.id}`}>
+            <p key={`${radio.kind}:${radio.id}`} data-search-id={changeRadioSearchId(radio.kind, radio.id)}>
               <button type="button" onClick={() => onOpen(radio)}>{radio.label}</button>
               {' '}{radio.kind} · first seen {new Date(radio.firstSeen).toLocaleString()}
             </p>
           ))}
           {(digest.newRadioRemainder ?? 0) > 0 && <p className="note">{digest.newRadioRemainder} more new radios are in the download.</p>}
-          <ReviewList title="Walks due" rows={(digest.overdueWalks ?? []).map((row) => `${row.site} due ${new Date(row.dueAt).toLocaleDateString()}`)} />
-          <ReviewList title="Site findings" rows={(digest.siteFindings ?? []).map((row) => `${row.site}: ${row.label}`)} />
-          <ReviewList title="Site events" rows={(digest.siteEvents ?? []).map((row) => `${row.site}: ${row.label}`)} />
-          <ReviewList title="Owned-network changes" rows={(digest.ownedChanges ?? []).map((row) => row.text)} />
+          <ReviewList title="Walks due" rows={(digest.overdueWalks ?? []).map((row) => ({
+            id: changeWalkSearchId(row.site, row.dueAt),
+            text: `${row.site} due ${new Date(row.dueAt).toLocaleDateString()}`,
+          }))} />
+          <ReviewList title="Site findings" rows={(digest.siteFindings ?? []).map((row) => ({
+            id: changeFindingSearchId(row.site, row.label),
+            text: `${row.site}: ${row.label}`,
+          }))} />
+          <ReviewList title="Site events" rows={(digest.siteEvents ?? []).map((row) => ({
+            id: changeEventSearchId(row.site, row.label, row.at),
+            text: `${row.site}: ${row.label}`,
+          }))} />
+          <ReviewList title="Owned-network changes" rows={(digest.ownedChanges ?? []).map((row, index) => ({
+            id: changeOwnedSearchId(row.text, index),
+            text: row.text,
+          }))} />
         </>
       )}
     </section>
@@ -142,12 +170,12 @@ async function download(id: string, kind: 'md' | 'csv') {
   URL.revokeObjectURL(url)
 }
 
-function ReviewList({ title, rows }: { title: string; rows: string[] }) {
+function ReviewList({ title, rows }: { title: string; rows: { id: string; text: string }[] }) {
   return (
     <div>
       <h2>{title}</h2>
       {rows.length === 0 ? <p className="empty">None</p> : (
-        <ul className="diff-list">{rows.map((row) => <li key={row}>{row}</li>)}</ul>
+        <ul className="diff-list">{rows.map((row) => <li key={row.id} data-search-id={row.id}>{row.text}</li>)}</ul>
       )}
     </div>
   )

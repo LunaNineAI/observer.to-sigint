@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { securitySearchId } from '../../shared/search'
 import {
   SECURITY_CHECKS,
   checkFor,
@@ -6,9 +7,12 @@ import {
   type MacSecurityApplyResult,
   type SecurityReading,
 } from '../../shared/macSecurity'
+import { useScrollToSearch } from '../searchFocus'
+import { rememberSecurityReadings } from '../searchMemory'
 
-export function MacSecurity() {
+export function MacSecurity({ focusId = null }: { focusId?: string | null }) {
   const [readings, setReadings] = useState<SecurityReading[] | null>(null)
+  useScrollToSearch(focusId)
   const [report, setReport] = useState<MacSecurityApplyResult['report'] | null>(null)
   const [adminNote, setAdminNote] = useState('')
   const [busy, setBusy] = useState(false)
@@ -17,7 +21,9 @@ export function MacSecurity() {
   useEffect(() => {
     let stop = false
     void readChecklist().then((rows) => {
-      if (!stop) setReadings(rows)
+      if (stop) return
+      rememberSecurityReadings(rows)
+      setReadings(rows)
     }).catch((reason: unknown) => {
       if (!stop) setError(plainError(reason, 'The checklist could not be read.'))
     })
@@ -37,6 +43,7 @@ export function MacSecurity() {
     setAdminNote('')
     try {
       const result = await run()
+      rememberSecurityReadings(result.readings)
       setReadings(result.readings)
       setReport(result.report)
       setAdminNote(result.adminNote ?? '')
@@ -126,7 +133,7 @@ function CheckRow({ id, reading }: { id: SecurityReading['id']; reading: Securit
   const check = checkFor(id)
   const current = reading ?? { id, secure: null, strictness: null, value: 'Could not read' }
   return (
-    <li>
+    <li data-search-id={securitySearchId(id)}>
       <strong>{check.title}</strong>
       <span> {statusLabel(check.privilege, current)}</span>
       <p>{check.detail}</p>

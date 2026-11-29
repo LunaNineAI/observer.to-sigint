@@ -3,6 +3,7 @@ import cytoscape, { type Core } from 'cytoscape'
 import { labelIds, onlyHeard } from '../../shared/accessPoints'
 import { channelLoadText } from '../../shared/qbss'
 import { SIGNAL_COLORS, type SignalRow } from '../../shared/sources'
+import { useScrollToSearch } from '../searchFocus'
 import { SignalLegend, SignalStack } from '../SignalStack'
 import {
   SECURITY_COLORS,
@@ -43,6 +44,7 @@ function addressTypeLabel(addressType: DeviceRecord['addressType']): string {
 }
 
 export function RangeGraph({
+  focusId = null,
   heard,
   devices,
   accessPoints,
@@ -52,6 +54,7 @@ export function RangeGraph({
   draftFor,
   rename,
 }: {
+  focusId?: string | null
   heard: NetworkRecord[]
   devices: DeviceRecord[]
   accessPoints: AccessPoint[]
@@ -66,6 +69,22 @@ export function RangeGraph({
   const [selected, setSelected] = useState<Selection | null>(null)
   const heardAps = useMemo(() => onlyHeard(accessPoints, heard.map((network) => network.bssid)), [accessPoints, heard])
   const heardGroups = useMemo(() => onlyHeard(advertisers, devices.map((device) => device.address)), [advertisers, devices])
+  useScrollToSearch(focusId)
+
+  useEffect(() => {
+    if (!focusId) return
+    if (focusId.startsWith('bluetooth:')) {
+      const id = focusId.slice('bluetooth:'.length)
+      if (!heardGroups.some((group) => group.id === id)) return
+      setSelected({ kind: 'bluetooth', id })
+    } else if (heardAps.some((ap) => ap.id === focusId)) {
+      setSelected({ kind: 'wifi', id: focusId })
+    } else {
+      return
+    }
+    const node = graph.current?.getElementById(focusId)
+    if (node && node.nonempty()) graph.current?.center(node)
+  }, [focusId, heardAps, heardGroups])
 
   useEffect(() => {
     if (!host.current) return
@@ -176,7 +195,7 @@ export function RangeGraph({
         ))}
       </ul>
       {wifi && (
-        <article className="card">
+        <article className="card" data-search-id={wifi.id}>
           <SignalStack
             id={wifi.id}
             fallback={wifiTitle}
@@ -214,7 +233,7 @@ export function RangeGraph({
         </article>
       )}
       {bluetooth && (
-        <article className="card">
+        <article className="card" data-search-id={`bluetooth:${bluetooth.id}`}>
           <SignalStack
             id={bluetooth.id}
             fallback={nameForGroup(labelIds(bluetooth), bluetooth.label)}

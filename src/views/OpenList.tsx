@@ -1,32 +1,37 @@
 import { postalLabel } from '../../shared/postal'
+import { openRowId } from '../../shared/search'
 import type { SignalRow } from '../../shared/sources'
+import { useScrollToSearch } from '../searchFocus'
 import { SignalLegend, SignalStack } from '../SignalStack'
 import type { OpenRow } from '../types'
 
 export function OpenList({
+  focusId = null,
   rows,
   onShow,
   nameFor,
   draftFor,
   rename,
 }: {
+  focusId?: string | null
   rows: OpenRow[]
   onShow: (row: OpenRow) => void
   nameFor: (id: string, fallback: string) => string
   draftFor: (id: string, fallback: string) => string
   rename: (id: string, value: string) => void
 }) {
+  useScrollToSearch(focusId)
   if (rows.length === 0) return <p className="empty">No open or Enhanced Open networks saved yet.</p>
   return (
     <div className="panel">
       <SignalLegend />
       <ul className="open-list">
         {rows.map((row) => {
-          const id = row.hidden ? row.bssids[0] : `ssid:${row.ssid}`
+          const id = openRowId(row)
           const signals: SignalRow[] = [{ kind: 'wifi', title: row.label, detail: `${row.bestRssi} dBm · ${row.bssidCount} radio${row.bssidCount === 1 ? '' : 's'}` }]
           if (row.lat != null && row.lon != null) signals.push({ kind: 'gps', title: 'Fix', detail: `${row.lat.toFixed(5)}, ${row.lon.toFixed(5)}` })
           return (
-            <li key={id}>
+            <li key={id} data-search-id={id}>
               <SignalStack id={id} fallback={row.label} signals={signals} draftFor={draftFor} rename={rename} />
               <p>{row.security === 'owe' ? 'Enhanced Open' : 'Open'} · channels {row.channels.join(', ') || 'unknown'}</p>
               <p>{row.address ?? 'Open a place card on the map to save an address.'}</p>

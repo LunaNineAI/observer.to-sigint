@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { accessPointByBssid } from '../../shared/accessPoints'
 import { siteEventId, type Disposition, type DispositionKind, type DispositionStatus } from '../../shared/disposition'
+import { claimSearchId, eventSearchId, parseSiteSearchId, siteSearchId } from '../../shared/search'
 import {
   SECURITY_LABELS,
   asSiteDraft,
@@ -26,14 +27,17 @@ import { demoSite } from '../demoData'
 import { DispositionControl } from '../DispositionControl'
 import { sessionToken } from '../session'
 import { Wardrive } from '../native/drive'
+import { useScrollToSearch } from '../searchFocus'
 import type { AccessPoint, Fix } from '../types'
 
 export function SitesView({
+  focusId = null,
   phone,
   accessPoints,
   dispositions,
   onDisposition,
 }: {
+  focusId?: string | null
   phone: Fix | null
   accessPoints: AccessPoint[]
   dispositions: Disposition[]
@@ -56,6 +60,15 @@ export function SitesView({
     setSites(next)
     setSelected((current) => current && next.some((item) => item.id === current) ? current : next[0]?.id ?? null)
   }
+
+  useEffect(() => {
+    if (!focusId) return
+    const parsed = parseSiteSearchId(focusId)
+    if (!parsed || !sites.some((item) => item.id === parsed.siteId)) return
+    setSelected(parsed.siteId)
+  }, [focusId, sites])
+
+  useScrollToSearch(focusId)
 
   useEffect(() => {
     if (demo || !signedIn) return
@@ -143,7 +156,7 @@ export function SitesView({
       {sites.length === 0 && <p className="empty">No sites yet.</p>}
       <div className="actions">
         {sites.map((item) => (
-          <button key={item.id} type="button" className={item.id === site?.id ? 'active' : ''} onClick={() => setSelected(item.id)}>
+          <button key={item.id} type="button" className={item.id === site?.id ? 'active' : ''} data-search-id={siteSearchId(item.id)} onClick={() => setSelected(item.id)}>
             {item.name}
           </button>
         ))}
@@ -324,7 +337,7 @@ function SiteDetail({
             const first = radio?.firstSeen ?? event.at
             const last = radio?.lastSeen ?? event.at
             return (
-              <li key={`${event.kind}:${event.bssid}:${event.episode}`} className={event.severity === 'critical' ? 'warn' : undefined}>
+              <li key={`${event.kind}:${event.bssid}:${event.episode}`} className={event.severity === 'critical' ? 'warn' : undefined} data-search-id={eventSearchId(site.id, event.kind, event.bssid, event.episode)}>
                 {event.detail} ({event.bssid}). First seen {new Date(first).toLocaleString()}. Last seen {new Date(last).toLocaleString()}.
                 <DispositionControl
                   kind="site_event"
@@ -364,14 +377,14 @@ function SiteDetail({
                 </select>
               </label>
               {group.ssid && (
-                <label>
+                <label data-search-id={claimSearchId(site.id, null, group.ssid)}>
                   <input type="checkbox" checked={nameClaimed} disabled={readOnly} onChange={() => toggleName(group.ssid, baseline)} />
                   Expect this name
                 </label>
               )}
             </div>
             {group.beacons.map((beacon) => (
-              <label key={beacon.bssid}>
+              <label key={beacon.bssid} data-search-id={claimSearchId(site.id, beacon.bssid, beacon.ssid)}>
                 <input type="checkbox" checked={claimedBssid(beacon.bssid)} disabled={readOnly} onChange={() => toggleBssid(beacon, baseline)} />
                 {beacon.bssid} ({beacon.security}). Claim this BSSID to arm evil-twin and channel checks.
               </label>

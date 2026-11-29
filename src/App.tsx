@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { heardPresence, newlyHeard, presenceKey, type PresenceHit } from '../shared/presence'
 import type { Disposition, DispositionKind, DispositionStatus } from '../shared/disposition'
 import { useLabels } from './labels'
@@ -7,7 +7,11 @@ import { AccountBar, UpgradeBanner, alertLabel, useAccount } from './AccountBar'
 import { isDemoMode, leaveDemo } from './demo'
 import { sessionToken } from './session'
 import { loadView, type RefreshMode } from './localCatalog'
+import { groupSearchHits, searchNeedle, type SearchHit, type SearchTab } from '../shared/search'
 import { AskBox, type AskDataset } from './AskBox'
+import { SearchBar } from './SearchBar'
+import { catalogSearchHits, loadAccountHits, loadMacHits } from './searchIndex'
+import { subscribeSearchMemory } from './searchMemory'
 import { onDevice, onMacApp, promptLocation, Wardrive } from './native/drive'
 import { clearOwnedPrefs } from './ownedPrefs'
 import type { EnrichmentQueueStatus, MapState, OpenRow, RangeSnapshot } from './types'
@@ -23,7 +27,7 @@ import { HostScan } from './views/HostScan'
 import { MacProcesses } from './views/MacProcesses'
 import { MacSecurity } from './views/MacSecurity'
 
-type Tab = 'range' | 'map' | 'open' | 'log' | 'sites' | 'changes' | 'owned' | 'mac' | 'processes' | 'connections'
+type Tab = SearchTab
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'range', label: 'In range' },
@@ -34,6 +38,9 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'changes', label: 'Changes' },
   { id: 'owned', label: 'Network you own' },
 ]
+
+const WEB_SEARCH_TABS: Tab[] = TABS.map((item) => item.id)
+const MAC_SEARCH_TABS: Tab[] = [...WEB_SEARCH_TABS, 'mac', 'processes', 'connections']
 
 const ASK_CONTEXT: Record<Tab, { dataset: AskDataset; scope: string; source: string }> = {
   range: { dataset: 'account', scope: 'this account', source: 'In range' },
@@ -91,6 +98,13 @@ export function App() {
   const [enrichmentStatus, setEnrichmentStatus] = useState<EnrichmentQueueStatus | null>(null)
   const [focus, setFocus] = useState<{ lat: number; lon: number; label: string } | null>(null)
   const [logQuery, setLogQuery] = useState('')
+  const [searchQuery, setSearchQuery] = useState('')
+  const [searchFocus, setSearchFocus] = useState<SearchHit | null>(null)
+  const [remoteHits, setRemoteHits] = useState<SearchHit[]>([])
+  const remoteTicket = useRef(0)
+  const remoteLoaded = useRef(false)
+  const searchQueryRef = useRef(searchQuery)
+  searchQueryRef.current = searchQuery
   const [eraseStep, setEraseStep] = useState<0 | 1 | 2>(0)
   const [erasing, setErasing] = useState(false)
   const [ownedReset, setOwnedReset] = useState(0)
@@ -104,9 +118,56 @@ export function App() {
   const ask = ASK_CONTEXT[tab]
   const { nameFor, nameForGroup, draftFor, rename, clear } = useLabels()
   const account = useAccount()
+  const catalogHits = useMemo(() => catalogSearchHits({
+    heard: range?.heard ?? [],
+    heardDevices: range?.heardDevices ?? [],
+    accessPoints: map?.accessPoints ?? [],
+    advertisers: map?.advertisers ?? [],
+    networks: map?.networks ?? [],
+    devices: map?.devices ?? [],
+    cells: map?.cells ?? [],
+    rooms: map?.rooms ?? [],
+    movers: map?.movers ?? [],
+    phone: map?.phone ?? range?.phone ?? null,
+    openRows,
+    history: range?.history ?? [],
+    nameFor,
+    nameForGroup,
+  }), [range, map, openRows, nameFor, nameForGroup])
+  const groups = useMemo(
+    () => groupSearchHits([...catalogHits, ...remoteHits], searchQuery, macApp ? MAC_SEARCH_TABS : WEB_SEARCH_TABS),
+    [catalogHits, remoteHits, searchQuery, macApp],
+  )
+  const focusId = searchFocus?.tab === tab ? searchFocus.id : null
   const demo = isDemoMode()
   const queue = useRef(Promise.resolve())
   const billing = new URLSearchParams(window.location.search).get('billing')
+
+  const refreshRemote = useCallback(() => {
+    const ticket = ++remoteTicket.current
+    void Promise.all([loadAccountHits(), loadMacHits()]).then(([accountHits, macHits]) => {
+      if (ticket !== remoteTicket.current) return
+      setRemoteHits([...accountHits, ...macHits])
+    })
+  }, [])
+
+  useEffect(() => {
+    if (!searchNeedle(searchQuery) || remoteLoaded.current) return
+    remoteLoaded.current = true
+    refreshRemote()
+  }, [searchQuery, refreshRemote])
+
+  useEffect(() => subscribeSearchMemory(() => {
+    if (remoteLoaded.current) refreshRemote()
+  }), [refreshRemote])
+
+  useEffect(() => {
+    remoteLoaded.current = false
+    setRemoteHits([])
+    if (!searchNeedle(searchQueryRef.current)) return
+    remoteLoaded.current = true
+    refreshRemote()
+  }, [ownedReset, account?.id, refreshRemote])
 
   useEffect(() => {
     if (isDemoMode() || !sessionToken()) {
@@ -275,6 +336,15 @@ export function App() {
     setNote(status.message)
   }
 
+  function chooseHit(hit: SearchHit) {
+    setTab(hit.tab)
+    setSearchFocus(hit)
+    if (hit.tab === 'log') setLogQuery('')
+    if (hit.tab === 'map' && hit.lat != null && hit.lon != null) {
+      setFocus({ lat: hit.lat, lon: hit.lon, label: hit.title })
+    }
+  }
+
   async function eraseAll() {
     setErasing(true)
     setError('')
@@ -419,6 +489,13 @@ export function App() {
           <button type="button" onClick={() => setArrivals([])}>Dismiss</button>
         </div>
       )}
+      <SearchBar
+        query={searchQuery}
+        groups={groups}
+        onQuery={setSearchQuery}
+        onChoose={chooseHit}
+        onRefresh={refreshRemote}
+      />
       <nav>
         {tabs.map((item) => (
           <button
@@ -437,6 +514,7 @@ export function App() {
       <div className="stage">
       {tab === 'range' && (
         <RangeGraph
+          focusId={focusId}
           heard={range?.heard ?? NO_HEARD}
           devices={range?.heardDevices ?? NO_DEVICES}
           accessPoints={map?.accessPoints ?? NO_ACCESS_POINTS}
@@ -451,6 +529,7 @@ export function App() {
         <DriveMap
           map={map}
           focus={focus}
+          focusId={focusId}
           onPlaceSaved={() => void refresh(running ? 'pull' : 'sync')}
           subscribed={account?.alerts.status === 'active'}
           nameFor={nameFor}
@@ -461,6 +540,7 @@ export function App() {
       )}
       {tab === 'open' && (
         <OpenList
+          focusId={focusId}
           rows={openRows}
           nameFor={nameFor}
           draftFor={draftFor}
@@ -474,6 +554,7 @@ export function App() {
       )}
       {tab === 'log' && (
         <LogView
+          focusId={focusId}
           count={count}
           openCount={openRows.length}
           networks={map?.networks ?? []}
@@ -497,6 +578,7 @@ export function App() {
       )}
       {tab === 'sites' && (
         <SitesView
+          focusId={focusId}
           phone={range?.phone ?? null}
           accessPoints={map?.accessPoints ?? []}
           dispositions={dispositions}
@@ -505,14 +587,15 @@ export function App() {
       )}
       {tab === 'mac' && (
         <>
-          <HostScan />
-          <MacSecurity />
+          <HostScan focusId={focusId} />
+          <MacSecurity focusId={focusId} />
         </>
       )}
-      {tab === 'processes' && <MacProcesses />}
-      {tab === 'connections' && <SecureLinks resetToken={ownedReset} />}
+      {tab === 'processes' && <MacProcesses focusId={focusId} />}
+      {tab === 'connections' && <SecureLinks resetToken={ownedReset} focusId={focusId} />}
       {tab === 'changes' && (
         <ChangesView
+          focusId={focusId}
           dispositions={dispositions}
           onDisposition={saveDisposition}
           onOpen={(radio) => {
@@ -528,6 +611,7 @@ export function App() {
       )}
       {tab === 'owned' && (
         <OwnedNetwork
+          focusId={focusId}
           active={onDevice()}
           resetToken={ownedReset}
           phone={range?.phone ?? null}

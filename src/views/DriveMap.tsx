@@ -11,6 +11,7 @@ import { AskBox } from '../AskBox'
 import { isDemoMode } from '../demo'
 import { onMacApp } from '../native/drive'
 import { floorLabel, gpsGround, plottedHeight } from '../height'
+import { useScrollToSearch } from '../searchFocus'
 import { SignalLegend, SignalStack } from '../SignalStack'
 import { streetTiles } from '../tiles'
 import type { MapState, NetworkRecord, PlaceInfo, Room } from '../types'
@@ -220,6 +221,7 @@ function attachLabel(marker: L.CircleMarker, text: string, key: string, group: L
 export function DriveMap({
   map,
   focus,
+  focusId = null,
   onPlaceSaved,
   subscribed,
   nameFor,
@@ -229,6 +231,7 @@ export function DriveMap({
 }: {
   map: MapState | null
   focus: { lat: number; lon: number; label: string } | null
+  focusId?: string | null
   onPlaceSaved?: () => void
   subscribed: boolean
   nameFor: (id: string, fallback: string) => string
@@ -454,6 +457,18 @@ export function DriveMap({
     if (!focus || !leaflet.current) return
     leaflet.current.flyTo([focus.lat, focus.lon], 17)
   }, [focus])
+
+  useEffect(() => {
+    if (!focusId || !map) return
+    setPickedKey(focusId)
+    const ap = map.accessPoints.find((item) => item.id === focusId)
+    if (!ap) return
+    const title = nameForGroup(labelIds(ap), ap.label)
+    const target = pinForCard(map, focusId)
+    if (target) void openCard(title, target)
+  }, [focusId, map, nameForGroup])
+
+  useScrollToSearch(focusId)
 
   async function openCard(title: string, target: PinTarget) {
     const generation = ++lookupGeneration.current
@@ -688,7 +703,7 @@ export function DriveMap({
       <SignalLegend />
       <div ref={host} className="map" />
       {pickedSignals.length > 0 && (
-        <article className="card">
+        <article className="card" data-search-id={pickedKey ?? undefined}>
           <SignalStack id={pickedId} fallback={pickedFallback} signals={pickedSignals} draftFor={draftFor} rename={rename} />
           {pickedSignals.some((signal) => signal.kind === 'wifi') && <p>{pickedLoad ?? 'Not reported by this radio.'}</p>}
         </article>

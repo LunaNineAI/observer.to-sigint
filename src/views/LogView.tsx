@@ -5,6 +5,7 @@ import { enrichmentSearchText } from '../../shared/enrichment'
 import { findRotatingAddresses, type RotationGroup } from '../../shared/rotation'
 import { SIGNAL_COLORS, SIGNAL_KINDS, SIGNAL_NAMES, stackSignals, type SignalKind, type StackedDevice } from '../../shared/sources'
 import { api } from '../api'
+import { useScrollToSearch } from '../searchFocus'
 import { isDemoMode } from '../demo'
 import { DispositionControl } from '../DispositionControl'
 import { SignalStack } from '../SignalStack'
@@ -33,6 +34,7 @@ function rotationNote(chains: RotationGroup[]): string {
 }
 
 export function LogView({
+  focusId = null,
   count,
   openCount,
   networks,
@@ -53,6 +55,7 @@ export function LogView({
   draftFor,
   rename,
 }: {
+  focusId?: string | null
   count: number
   openCount: number
   networks: NetworkRecord[]
@@ -143,7 +146,23 @@ export function LogView({
   const allKinds = kinds.size === SIGNAL_KINDS.length
   const visibleRotations = showAllRotations ? rotations : rotations.slice(0, 3)
   const notable = shown.filter((source) => source.enrichments.some((item) => item.confidence === 'medium' || item.confidence === 'high'))
-  const listed = showAllDevices ? shown : notable
+  let listed = showAllDevices ? shown : notable
+  if (focusId && !listed.some((source) => source.id === focusId)) {
+    const visible = shown.find((source) => source.id === focusId)
+    const source = sources.find((item) => item.id === focusId)
+    if (visible) listed = [...listed, visible]
+    else if (source) {
+      const chains = rotationsFor(source)
+      const signals = source.signals.filter((signal) => kinds.has(signal.kind))
+      listed = [...listed, {
+        ...source,
+        signals: signals.length > 0 ? signals : source.signals,
+        note: rotationNote(chains),
+        title: nameForGroup(source.labelIds, source.label),
+      }]
+    }
+  }
+  useScrollToSearch(focusId)
 
   function toggleKind(kind: SignalKind) {
     setKinds((current) => {
@@ -286,7 +305,7 @@ export function LogView({
         )}
         {sources.length === 0 && <p className="empty">No signals saved yet.</p>}
         {sources.length > 0 && shown.length === 0 && <p className="empty">No datasources match this filter.</p>}
-        {sources.length > 0 && shown.length > 0 && !showAllDevices && notable.length === 0 && (
+        {sources.length > 0 && shown.length > 0 && !showAllDevices && notable.length === 0 && !listed.some((source) => source.id === focusId) && (
           <p className="empty">No medium or high confidence devices in this filter.</p>
         )}
         {listed.length > 0 && (
@@ -304,7 +323,7 @@ export function LogView({
                 ? dispositions.find((item) => item.kind === kind && item.id === subjectId) ?? null
                 : null
               return (
-                <li key={source.id}>
+                <li key={source.id} data-search-id={source.id}>
                   <SignalStack
                     id={source.id}
                     fallback={source.title}

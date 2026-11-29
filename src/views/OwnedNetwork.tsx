@@ -10,6 +10,7 @@ import { DispositionControl } from '../DispositionControl'
 import { sessionToken } from '../session'
 import { Wardrive } from '../native/drive'
 import { EMPTY_OWNED, resolveOwnedPrefs, saveOwnedChoice, writeOwnedPrefs, type OwnedPrefs } from '../ownedPrefs'
+import { useScrollToSearch } from '../searchFocus'
 import {
   OWNED_NETWORK_DISCLAIMER,
   allowOwned,
@@ -24,15 +25,18 @@ import {
   type SubnetHost,
 } from '../../shared/ownedNetwork'
 import { classifyRecorder } from '../../shared/recorders'
+import { hostSearchId, ownedChangeSearchId, OWNED_DEVICE_SEARCH_ID } from '../../shared/search'
 import { ownedChangeText, type OwnedChange } from '../../shared/ownedDiff'
 
 export function OwnedNetwork({
+  focusId = null,
   active,
   resetToken,
   phone,
   dispositions,
   onDisposition,
 }: {
+  focusId?: string | null
   active: boolean
   resetToken: number
   phone: Fix | null
@@ -110,6 +114,23 @@ export function OwnedNetwork({
       detailsLife.current += 1
     }
   }, [active, resetToken])
+
+  useEffect(() => {
+    if (!focusId?.startsWith('host:')) return
+    let ip = ''
+    try {
+      ip = decodeURIComponent(focusId.slice('host:'.length))
+    } catch {
+      return
+    }
+    const hosts = isDemoMode() ? demoSubnet().hosts : (prefs.catalog?.hosts ?? [])
+    const host = hosts.find((item) => item.ip === ip)
+    if (!host) return
+    const listed = hosts.filter((item) => showAll || item.present || classifyRecorder(item) != null)
+    if (!listed.some((item) => item.ip === host.ip)) setShowAll(true)
+  }, [focusId, prefs.catalog, showAll])
+
+  useScrollToSearch(focusId)
 
   async function runCatalog(ticket?: number) {
     const current = ticket ?? ++catalogLife.current
@@ -255,7 +276,7 @@ export function OwnedNetwork({
         <p className="owned-help">This inventory is sample data. Nothing is saved.</p>
         <h2>Changes since the previous inventory</h2>
         <ul className="diff-list">
-          <li>{ownedChangeText(change)}</li>
+          <li data-search-id={ownedChangeSearchId(change.kind, change.ip, change.name)}>{ownedChangeText(change)}</li>
         </ul>
         <p className="owned-help" aria-live="polite">{catalogStatus(catalog)}</p>
         <p className="owned-help">Present means the address answered a ping, announced a camera service, accepted a camera port, or this device has its hardware address.</p>
@@ -274,7 +295,11 @@ export function OwnedNetwork({
           <>
             <h2>Changes since the previous inventory</h2>
             <ul className="diff-list">
-              {changes.map((change) => <li key={`${change.kind}:${change.ip}:${change.name ?? ''}`}>{ownedChangeText(change)}</li>)}
+              {changes.map((change) => (
+                <li key={`${change.kind}:${change.ip}:${change.name ?? ''}`} data-search-id={ownedChangeSearchId(change.kind, change.ip, change.name)}>
+                  {ownedChangeText(change)}
+                </li>
+              ))}
             </ul>
           </>
         )}
@@ -356,7 +381,11 @@ export function OwnedNetwork({
         <>
           <h2>Changes since the previous inventory</h2>
           <ul className="diff-list">
-            {changes.map((change) => <li key={`${change.kind}:${change.ip}:${change.name ?? ''}`}>{ownedChangeText(change)}</li>)}
+            {changes.map((change) => (
+              <li key={`${change.kind}:${change.ip}:${change.name ?? ''}`} data-search-id={ownedChangeSearchId(change.kind, change.ip, change.name)}>
+                {ownedChangeText(change)}
+              </li>
+            ))}
           </ul>
         </>
       )}
@@ -376,7 +405,7 @@ export function OwnedNetwork({
         </>
       )}
       {prefs.device && (
-        <dl className="meta">
+        <dl className="meta" data-search-id={OWNED_DEVICE_SEARCH_ID}>
           <div>
             <dt>Name</dt>
             <dd>{prefs.device.hostname}</dd>
@@ -453,7 +482,7 @@ function HostTable({
         </thead>
         <tbody>
           {rows.map(({ host, flag }) => (
-            <tr key={host.ip} className={flag ? 'host-flagged' : undefined}>
+            <tr key={host.ip} className={flag ? 'host-flagged' : undefined} data-search-id={hostSearchId(host.ip)}>
               <td>{host.ip}</td>
               <td>{roleLabel(host.role)}</td>
               <td>{host.present ? 'Yes' : 'No'}</td>

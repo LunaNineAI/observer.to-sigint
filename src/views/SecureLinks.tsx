@@ -14,14 +14,17 @@ import {
   type SocketEndpoint,
   type VpnRoute,
 } from '../../shared/secureLinks'
+import { connectionSearchId, socketSearchId } from '../../shared/search'
 import { onMacApp, Wardrive } from '../native/drive'
+import { useScrollToSearch } from '../searchFocus'
 import { loadSecureChoice, rememberSecureChoice } from '../secureLinksPrefs'
 
 const REFRESH_MS = 5000
 
 type ShownSocket = ClassifiedSocket & { fresh: boolean }
 
-export function SecureLinks({ resetToken = 0 }: { resetToken?: number }) {
+export function SecureLinks({ resetToken = 0, focusId = null }: { resetToken?: number; focusId?: string | null }) {
+  useScrollToSearch(focusId)
   const mac = onMacApp()
   const [loaded, setLoaded] = useState(false)
   const [allowed, setAllowed] = useState(false)
@@ -265,7 +268,7 @@ function ConnectionTable({ rows }: { rows: ShownSocket[] }) {
         </thead>
         <tbody>
           {rows.map((row) => (
-            <tr key={`${row.pid}:${socketKey(row)}`} className={row.fresh ? 'host-flagged' : undefined}>
+            <tr key={`${row.pid}:${socketKey(row)}`} className={row.fresh ? 'host-flagged' : undefined} data-search-id={socketSearchId(socketKey(row))}>
               <td>
                 {row.fresh && <span className="host-notice">New</span>}
                 <span>{row.flags.map((flag) => flagLabel(flag)).join(', ')}</span>
@@ -304,7 +307,7 @@ function CatalogTable({ entries }: { entries: ConnectionEntry[] }) {
         </thead>
         <tbody>
           {ordered.map((entry) => (
-            <tr key={entryKey(entry)} className={entry.openCount > 0 ? 'connection-open' : undefined}>
+            <tr key={entryKey(entry)} className={entry.openCount > 0 ? 'connection-open' : undefined} data-search-id={connectionSearchId(entry.process, entry.protocol, entry.listen, entry.destination.host, entry.destination.port)}>
               <td>{entry.flags.map((flag) => flagLabel(flag)).join(', ')}</td>
               <td>{entry.process}</td>
               <td>{entry.pid}</td>
