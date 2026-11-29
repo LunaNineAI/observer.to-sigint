@@ -9,7 +9,6 @@ import { isDemoMode, isEmbedMode, leaveDemo } from './demo'
 import { sessionToken } from './session'
 import { loadView, type RefreshMode } from './localCatalog'
 import { groupSearchHits, searchNeedle, type SearchHit, type SearchTab } from '../shared/search'
-import { AskBox, type AskDataset } from './AskBox'
 import { SearchBar } from './SearchBar'
 import { catalogSearchHits, loadAccountHits, loadMacHits } from './searchIndex'
 import { subscribeSearchMemory } from './searchMemory'
@@ -20,13 +19,11 @@ import { DriveMap } from './views/DriveMap'
 import { FieldView } from './views/FieldView'
 import { LogView } from './views/LogView'
 import { OwnedNetwork } from './views/OwnedNetwork'
-import { SecureLinks } from './views/SecureLinks'
 import { OpenList } from './views/OpenList'
 import { RangeGraph } from './views/RangeGraph'
 import { SitesView } from './views/SitesView'
 import { ChangesView } from './views/ChangesView'
 import { HostScan } from './views/HostScan'
-import { MacProcesses } from './views/MacProcesses'
 import { MacSecurity } from './views/MacSecurity'
 
 type Tab = SearchTab
@@ -43,21 +40,7 @@ const TABS: { id: Tab; label: string }[] = [
 ]
 
 const WEB_SEARCH_TABS: Tab[] = TABS.map((item) => item.id)
-const MAC_SEARCH_TABS: Tab[] = [...WEB_SEARCH_TABS, 'mac', 'processes', 'connections']
-
-const ASK_CONTEXT: Record<Tab, { dataset: AskDataset; scope: string; source: string }> = {
-  range: { dataset: 'account', scope: 'this account', source: 'In range' },
-  map: { dataset: 'account', scope: 'this account', source: 'Map' },
-  field: { dataset: 'account', scope: 'this account', source: 'Field' },
-  open: { dataset: 'account', scope: 'this account', source: 'Open' },
-  log: { dataset: 'account', scope: 'this account', source: 'Catalog' },
-  sites: { dataset: 'account', scope: 'this account', source: 'Sites' },
-  changes: { dataset: 'account', scope: 'this account', source: 'Changes' },
-  owned: { dataset: 'account', scope: 'this account', source: 'Network you own' },
-  mac: { dataset: 'account', scope: 'this Mac', source: 'This Mac' },
-  processes: { dataset: 'account', scope: 'this Mac', source: 'Mac Processes' },
-  connections: { dataset: 'account', scope: 'this Mac', source: 'Connections on this Mac' },
-}
+const MAC_SEARCH_TABS: Tab[] = [...WEB_SEARCH_TABS, 'mac']
 
 const NO_HEARD: RangeSnapshot['heard'] = []
 const NO_DEVICES: RangeSnapshot['heardDevices'] = []
@@ -118,9 +101,8 @@ export function App() {
   const knownPresence = useRef<Set<string> | null>(null)
   const macApp = onMacApp()
   const tabs: { id: Tab; label: string }[] = macApp
-    ? [...TABS, { id: 'mac', label: 'This Mac' }, { id: 'processes', label: 'Mac Processes' }, { id: 'connections', label: 'Connections on this Mac' }]
+    ? [...TABS, { id: 'mac', label: 'This Mac' }]
     : TABS
-  const ask = ASK_CONTEXT[tab]
   const { nameFor, nameForGroup, draftFor, rename, clear } = useLabels()
   const account = useAccount()
   const [keepSensing, setKeepSensing] = useState(false)
@@ -522,7 +504,7 @@ export function App() {
         </div>
       ) : note && <p className="note">{note}</p>}
       {error && <p className="warn">{error}</p>}
-      {!embed && !macApp && arrivals.length > 0 && (
+      {!embed && arrivals.length > 0 && (
         <div className="prompt presence-dialog" role="dialog" aria-labelledby="presence-title">
           <div>
             <h3 id="presence-title">New in range</h3>
@@ -646,8 +628,6 @@ export function App() {
           <MacSecurity focusId={focusId} />
         </>
       )}
-      {tab === 'processes' && <MacProcesses focusId={focusId} />}
-      {tab === 'connections' && <SecureLinks resetToken={ownedReset} focusId={focusId} />}
       {tab === 'changes' && (
         <ChangesView
           focusId={focusId}
@@ -675,17 +655,6 @@ export function App() {
         />
       )}
       </div>
-      {macApp && !demo && (
-        <AskBox
-          layout="rail"
-          dataset={ask.dataset}
-          scope={ask.scope}
-          source={ask.source}
-          subscribed={account?.alerts.status === 'active'}
-          arrivals={arrivals}
-          onDismissArrivals={() => setArrivals([])}
-        />
-      )}
       </div>
     </main>
   )

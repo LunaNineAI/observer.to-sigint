@@ -1,5 +1,4 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
-import type { ProcessSnapshot } from '../shared/processCatalog.js'
 
 contextBridge.exposeInMainWorld('wifiMapping', {
   security: {
@@ -24,12 +23,6 @@ contextBridge.exposeInMainWorld('wifiMapping', {
     getOwnedPrefs: () => ipcRenderer.invoke('wardrive:owned-get'),
     setOwnedPrefs: (options: { addresses: boolean; details: boolean }) => ipcRenderer.invoke('wardrive:owned-set', options),
     clearOwnedPrefs: () => ipcRenderer.invoke('wardrive:owned-clear'),
-    getSecureLinks: () => ipcRenderer.invoke('wardrive:secure-get'),
-    setSecureLinks: (options: { allowed: boolean }) => ipcRenderer.invoke('wardrive:secure-set', options),
-    listConnections: (options: { consent: boolean }) => ipcRenderer.invoke('wardrive:connections', options),
-    getConnectionCatalog: () => ipcRenderer.invoke('wardrive:connections-catalog'),
-    reviewConnectionCatalog: () => ipcRenderer.invoke('wardrive:connections-review'),
-    clearConnectionCatalog: () => ipcRenderer.invoke('wardrive:connections-clear'),
     apiOrigin: () => ipcRenderer.invoke('wardrive:api-origin'),
     promptLocation: () => ipcRenderer.invoke('wardrive:prompt-location'),
     addListener: (eventName: 'scanQueued' | 'scansSynced', listener: (event?: { count?: number }) => void) => {
@@ -39,24 +32,6 @@ contextBridge.exposeInMainWorld('wifiMapping', {
       return Promise.resolve({
         remove: () => {
           ipcRenderer.removeListener(channel, wrapped)
-          return Promise.resolve()
-        },
-      })
-    },
-  },
-  processes: {
-    get: () => ipcRenderer.invoke('processes:get'),
-    setAllowed: (options: { allowed: boolean }) => ipcRenderer.invoke('processes:set-allowed', options),
-    saveAllowlist: (options: { text: string }) => ipcRenderer.invoke('processes:allow-set', options),
-    allowName: (options: { name: string }) => ipcRenderer.invoke('processes:allow-name', options),
-    dismiss: (options: { path: string; fingerprint: string }) => ipcRenderer.invoke('processes:dismiss', options),
-    clear: () => ipcRenderer.invoke('processes:clear'),
-    onSnapshot: (listener: (snapshot: ProcessSnapshot) => void) => {
-      const wrapped = (_event: IpcRendererEvent, snapshot: ProcessSnapshot) => listener(snapshot)
-      ipcRenderer.on('processes:snapshot', wrapped)
-      return Promise.resolve({
-        remove: () => {
-          ipcRenderer.removeListener('processes:snapshot', wrapped)
           return Promise.resolve()
         },
       })

@@ -36,12 +36,6 @@ interface MacWardriveBridge {
   getOwnedPrefs(): Promise<{ addresses: boolean; details: boolean } | null>
   setOwnedPrefs(options: { addresses: boolean; details: boolean }): Promise<{ addresses: boolean; details: boolean }>
   clearOwnedPrefs(): Promise<void>
-  getSecureLinks(): Promise<{ allowed: boolean }>
-  setSecureLinks(options: { allowed: boolean }): Promise<{ allowed: boolean }>
-  listConnections(options: { consent: boolean }): Promise<import('../shared/connectionCatalog').ConnectionSnapshot>
-  getConnectionCatalog(): Promise<import('../shared/connectionCatalog').ConnectionCatalog>
-  reviewConnectionCatalog(): Promise<import('../shared/connectionCatalog').ConnectionCatalog>
-  clearConnectionCatalog(): Promise<import('../shared/connectionCatalog').ConnectionCatalog>
   promptLocation(): Promise<void>
   addListener(eventName: 'scanQueued' | 'scansSynced', listener: (event?: { count?: number }) => void): Promise<{ remove: () => Promise<void> }>
 }
@@ -52,20 +46,9 @@ interface MacSecurityBridge {
   apply(): Promise<import('../shared/macSecurity').MacSecurityApplyResult>
 }
 
-interface MacProcessesBridge {
-  get(): Promise<import('../shared/processCatalog').ProcessSnapshot>
-  setAllowed(options: { allowed: boolean }): Promise<{ allowed: boolean }>
-  saveAllowlist(options: { text: string }): Promise<{ text: string }>
-  allowName(options: { name: string }): Promise<{ text: string }>
-  dismiss(options: { path: string; fingerprint: string }): Promise<import('../shared/processCatalog').ProcessCatalog>
-  clear(): Promise<import('../shared/processCatalog').ProcessCatalog>
-  onSnapshot(listener: (snapshot: import('../shared/processCatalog').ProcessSnapshot) => void): Promise<{ remove: () => Promise<void> }>
-}
-
 interface Window {
   wifiMapping?: {
     wardrive: MacWardriveBridge
     security?: MacSecurityBridge
-    processes?: MacProcessesBridge
   }
 }

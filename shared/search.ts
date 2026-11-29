@@ -8,8 +8,6 @@ export const SEARCH_TABS = [
   'changes',
   'owned',
   'mac',
-  'processes',
-  'connections',
 ] as const
 
 export type SearchTab = (typeof SEARCH_TABS)[number]
@@ -24,8 +22,6 @@ export const SEARCH_TAB_LABEL: Record<SearchTab, string> = {
   changes: 'Changes',
   owned: 'Network you own',
   mac: 'This Mac',
-  processes: 'Mac Processes',
-  connections: 'Connections on this Mac',
 }
 
 export const SEARCH_GROUP_LIMIT = 8
@@ -181,22 +177,6 @@ export function hostSearchId(ip: string): string {
 
 export function ownedChangeSearchId(kind: string, ip: string, name: string | null): string {
   return encodedSearchId('owned-change', `${kind}\n${ip}\n${name ?? ''}`)
-}
-
-export function processSearchId(path: string): string {
-  return encodedSearchId('process', path)
-}
-
-export function liveProcessSearchId(pid: number): string {
-  return `live:${pid}`
-}
-
-export function connectionSearchId(processName: string, protocol: string, listen: boolean, host: string, port: number | null): string {
-  return encodedSearchId('conn', [processName, protocol, listen ? 'listen' : 'remote', host, port ?? ''].join('\n'))
-}
-
-export function socketSearchId(key: string): string {
-  return encodedSearchId('socket', key)
 }
 
 export function findingSearchId(id: string): string {

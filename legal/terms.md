@@ -1,7 +1,7 @@
 # Terms of Service
 
 Last updated: 28 November 2026
-Version: 2026-11-28.1
+Version: 2026-11-29.1
 
 These terms are a contract between you and Observer.to. They cover the Mac app, the Android app, the website, and the account API. If you do not agree, do not create an account, do not use the apps, and do not view stored data.
 
@@ -63,8 +63,6 @@ You decide when a drive runs and when an owned-network check runs. You confirm t
 Public beacons do not prove who owns a device, which firmware is installed, or that a vulnerability applies. Enrichment is public research about a name or advertisement. It is not an instruction to attack a device. A passive scan cannot see the installed firmware. You may record a model and firmware you verified. That record replaces the "potentially applicable" line. It does not by itself clear a high-risk finding. An assignee and a due date on a disposition are a name and a date you type. They are not another login, and they do not send mail.
 
 On a Mac, the This Mac checklist reads security settings on the Mac where the app is running. Apply secure settings changes only the listed settings on that Mac. A setting that is already stricter is left alone. macOS asks for the administrator password for the privileged settings, and Observer.to does not receive that password. The button does not turn FileVault on or off, does not change System Integrity Protection, and does not turn Wi-Fi or Bluetooth off. You can change the settings back in System Settings. The app does not promise that macOS will accept every change.
-
-On a Mac, Mac Processes reads the process list on the Mac where the app is running. It stores a catalog and a baseline file on that Mac, and it can show a notification when a process is outside the allowlist and that baseline. It does not stop processes, and it does not upload the catalog, the baseline, or the allowlist. Command lines are shown live and are not saved.
 
 ## 7. Deletion
 

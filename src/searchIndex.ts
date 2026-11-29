@@ -1,11 +1,9 @@
 import { labelIds, onlyHeard } from '../shared/accessPoints'
-import { parseAllowlist } from '../shared/allowlist'
 import { enrichmentSearchText } from '../shared/enrichment'
 import { SECURITY_CHECKS, type SecurityReading } from '../shared/macSecurity'
 import { ownedChangeText, type OwnedChange } from '../shared/ownedDiff'
 import { roleLabel, type DeviceDetails, type SubnetCatalog, type SubnetHost } from '../shared/ownedNetwork'
 import { postalLabel } from '../shared/postal'
-import { processStanding, type LiveProcess, type ProcessEntry, type ProcessSnapshot, type SignatureStatus } from '../shared/processCatalog'
 import { classifyRecorder } from '../shared/recorders'
 import { findRotatingAddresses } from '../shared/rotation'
 import type { WeeklyReview } from '../shared/review'
@@ -19,33 +17,26 @@ import {
   changeRiskSearchId,
   changeWalkSearchId,
   claimSearchId,
-  connectionSearchId,
   eventSearchId,
   findingSearchId,
   hostCheckSearchId,
   hostSearchId,
-  liveProcessSearchId,
   openRowId,
   ownedChangeSearchId,
   OWNED_DEVICE_SEARCH_ID,
-  processSearchId,
   securitySearchId,
   siteSearchId,
-  socketSearchId,
   type SearchHit,
 } from '../shared/search'
-import { flagLabel, socketKey, type ClassifiedSocket } from '../shared/secureLinks'
 import { stackSignals } from '../shared/sources'
-import type { ConnectionCatalog, ConnectionEntry } from '../shared/connectionCatalog'
 import type { HostScanReport } from '../shared/hostScan'
 import type { DeviceEnrichment } from '../shared/types'
 import { api } from './api'
 import { demoOwnedChange, demoReview, demoSite, demoSubnet } from './demoData'
 import { isDemoMode } from './demo'
-import { macProcesses, onMacApp, Wardrive } from './native/drive'
+import { onMacApp } from './native/drive'
 import { resolveOwnedPrefs } from './ownedPrefs'
 import { lastHostScan, lastSecurityReadings } from './searchMemory'
-import { loadSecureChoice } from './secureLinksPrefs'
 import { sessionToken } from './session'
 import type {
   AccessPoint,
@@ -59,24 +50,6 @@ import type {
   Room,
   ScenePing,
 } from './types'
-
-const SIGNATURE_LABEL: Record<SignatureStatus, string> = {
-  apple: 'Apple',
-  developer: 'Developer ID',
-  adhoc: 'Ad hoc',
-  unsigned: 'Unsigned',
-  invalid: 'Invalid',
-  unreadable: 'Unreadable',
-  platform: 'Platform',
-  pending: 'Checking',
-}
-
-const STANDING_LABEL = {
-  checking: 'Checking',
-  allowed: 'Allowed',
-  baseline: 'Baseline',
-  outlier: 'Outlier',
-} as const
 
 export interface CatalogSearchInput {
   heard: NetworkRecord[]
@@ -136,21 +109,10 @@ export async function loadAccountHits(): Promise<SearchHit[]> {
 export async function loadMacHits(): Promise<SearchHit[]> {
   if (!onMacApp()) return []
   try {
-    const processes = macProcesses()
-    const [snapshot, catalog, allowed, readings] = await Promise.all([
-      processes ? processes.get().catch(() => null) : Promise.resolve(null),
-      Wardrive.getConnectionCatalog().catch(() => null),
-      loadSecureChoice().catch(() => false),
-      readSecurity().catch(() => lastSecurityReadings()),
-    ])
-    const sockets = allowed
-      ? await Wardrive.listConnections({ consent: true }).catch(() => null)
-      : null
+    const readings = await readSecurity().catch(() => lastSecurityReadings())
     return [
       ...securityHits(readings),
       ...hostScanHits(lastHostScan()),
-      ...processHits(snapshot),
-      ...connectionHits(catalog, sockets?.sockets ?? []),
     ]
   } catch {
     return []
@@ -426,36 +388,6 @@ function hostScanHits(report: HostScanReport | null): SearchHit[] {
   ]
 }
 
-function processHits(snapshot: ProcessSnapshot | null): SearchHit[] {
-  if (!snapshot) return []
-  const names = parseAllowlist(snapshot.allowlistText)
-  return [
-    ...snapshot.live.map((row) => liveHit(row)),
-    ...snapshot.catalog.entries.map((entry) => catalogProcessHit(entry, names)),
-  ]
-}
-
-function connectionHits(catalog: ConnectionCatalog | null, sockets: ClassifiedSocket[]): SearchHit[] {
-  return [
-    ...sockets.map((row) => makeHit({
-      tab: 'connections',
-      id: socketSearchId(socketKey(row)),
-      title: row.process,
-      detail: [row.protocol.toUpperCase(), endpointLabel(row.remote ?? row.local, row.remote == null), row.flags.map(flagLabel).join(', ')].filter(Boolean).join(' · '),
-      text: textOf([
-        row.process,
-        String(row.pid),
-        row.protocol,
-        row.state,
-        endpointLabel(row.local, false),
-        row.remote ? endpointLabel(row.remote, false) : '',
-        ...row.flags.map(flagLabel),
-      ]),
-    })),
-    ...(catalog?.entries ?? []).map((entry) => connectionHit(entry)),
-  ]
-}
-
 function radioHit(
   tab: 'range' | 'map',
   ap: AccessPoint,
@@ -560,66 +492,10 @@ function hostHit(host: SubnetHost): SearchHit {
   })
 }
 
-function liveHit(row: LiveProcess): SearchHit {
-  const command = row.command.trim() || baseName(row.path)
-  return makeHit({
-    tab: 'processes',
-    id: liveProcessSearchId(row.pid),
-    title: clip(command),
-    detail: `${row.pid} · ${row.user}`,
-    text: textOf([command, row.path, row.user, String(row.pid), row.state, 'running']),
-  })
-}
-
-function catalogProcessHit(entry: ProcessEntry, names: string[]): SearchHit {
-  const standing = processStanding(entry, names)
-  return makeHit({
-    tab: 'processes',
-    id: processSearchId(entry.path),
-    title: entry.name,
-    detail: [entry.path, SIGNATURE_LABEL[entry.signature.status], STANDING_LABEL[standing]].join(' · '),
-    text: textOf([
-      entry.name,
-      entry.path,
-      entry.user,
-      SIGNATURE_LABEL[entry.signature.status],
-      entry.signature.status,
-      entry.signature.identifier,
-      entry.signature.authority,
-      STANDING_LABEL[standing],
-      standing,
-    ]),
-  })
-}
-
-function connectionHit(entry: ConnectionEntry): SearchHit {
-  return makeHit({
-    tab: 'connections',
-    id: connectionSearchId(entry.process, entry.protocol, entry.listen, entry.destination.host, entry.destination.port),
-    title: entry.process,
-    detail: [entry.protocol.toUpperCase(), endpointLabel(entry.destination, entry.listen), entry.flags.map(flagLabel).join(', ')].filter(Boolean).join(' · '),
-    text: textOf([
-      entry.process,
-      String(entry.pid),
-      entry.protocol,
-      entry.state,
-      endpointLabel(entry.destination, entry.listen),
-      endpointLabel(entry.local, false),
-      ...entry.flags.map(flagLabel),
-    ]),
-  })
-}
-
 async function readSecurity(): Promise<SecurityReading[] | null> {
   const read = window.wifiMapping?.security?.read
   if (!read) return lastSecurityReadings()
   return read()
-}
-
-function endpointLabel(endpoint: { host: string; port: number | null }, listen: boolean): string {
-  const host = endpoint.host.includes(':') && !endpoint.host.startsWith('[') ? `[${endpoint.host}]` : endpoint.host
-  const text = endpoint.port == null ? host : `${host}:${endpoint.port}`
-  return listen ? `listen ${text}` : text
 }
 
 function coordsOf(items: { bestLat: number | null; bestLon: number | null }[]): { lat: number | null; lon: number | null } {
@@ -629,17 +505,6 @@ function coordsOf(items: { bestLat: number | null; bestLon: number | null }[]): 
 
 function enrichmentText(items: ReadonlyArray<{ enrichment?: DeviceEnrichment | null }>): string {
   return items.flatMap((item) => (item.enrichment ? [enrichmentSearchText(item.enrichment)] : [])).join(' ')
-}
-
-function baseName(path: string): string {
-  const parts = path.split('/')
-  return parts[parts.length - 1] || path
-}
-
-function clip(value: string, max = 80): string {
-  const trimmed = value.trim()
-  if (trimmed.length <= max) return trimmed
-  return `${trimmed.slice(0, max - 1)}...`
 }
 
 function textOf(parts: Array<string | number | null | undefined>): string {
