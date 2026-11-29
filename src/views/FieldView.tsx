@@ -4,15 +4,19 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { labelIds } from '../../shared/accessPoints'
 import type { AccountScore } from '../../shared/score'
 import type { TrackFix } from '../../shared/replay'
-import { layoutVolume, type VolumeLayout, type VolumeRadio, type VolumeSegment } from '../../shared/volume'
+import { SECURITY_LABELS } from '../../shared/sites'
+import { layoutVolume, type VolumeLayout, type VolumeRadio, type VolumeSegment, type VolumeSphere } from '../../shared/volume'
 import type { TravelKind, TravelSample } from '../../shared/travel'
+import type { SecurityLabel, ScenePing } from '../../shared/types'
 import { api } from '../api'
 import { isDemoMode } from '../demo'
 import { sessionToken } from '../session'
 import { SECURITY_COLORS, type MapState } from '../types'
-import type { ScenePing } from '../../shared/types'
 
 const NO_HISTORY: ScenePing[] = []
+const CORE_MIN_M = 1.2
+const CORE_MAX_M = 2.5
+const LABEL_GAP_PX = 8
 
 const TRAVEL_COLOR: Record<TravelKind, string> = {
   still: '#989ca3',
@@ -21,7 +25,12 @@ const TRAVEL_COLOR: Record<TravelKind, string> = {
   fly: '#8b6cf0',
 }
 
-const CORE_M = 2
+interface ViewToggles {
+  hidden: Set<SecurityLabel>
+  showReach: boolean
+  hovered: string | null
+  selected: string | null
+}
 
 function radiosFrom(map: MapState | null): VolumeRadio[] {
   if (!map) return []
@@ -100,25 +109,30 @@ function markerMeters(layout: VolumeLayout): number {
     for (const point of segment.points) take(point.x, point.z)
   }
   const span = Number.isFinite(minX) ? Math.max(maxX - minX, maxZ - minZ, 20) : 20
-  return Math.min(6, Math.max(CORE_M, span * 0.08))
+  return Math.min(CORE_MAX_M, Math.max(CORE_MIN_M, span * 0.04))
 }
 
-function frameCamera(camera: THREE.PerspectiveCamera, controls: OrbitControls, layout: VolumeLayout, markerM: number) {
+function contentBox(layout: VolumeLayout, markerM: number): THREE.Box3 {
   const box = new THREE.Box3()
   const include = (x: number, y: number, z: number, radius = 0) => {
     box.expandByPoint(new THREE.Vector3(x - radius, y - radius, z - radius))
     box.expandByPoint(new THREE.Vector3(x + radius, y + radius, z + radius))
   }
-  for (const sphere of layout.spheres) include(sphere.x, sphere.y, sphere.z, Math.max(sphere.radiusM, markerM))
+  for (const sphere of layout.spheres) include(sphere.x, sphere.y, sphere.z, markerM)
   for (const room of layout.rooms) include(room.x, room.y, room.z, Math.max(room.widthM, room.depthM) / 2)
   for (const segment of layout.path) {
     for (const point of segment.points) include(point.x, point.y, point.z)
   }
-  if (layout.phone) include(layout.phone.x, layout.phone.y, layout.phone.z, CORE_M)
+  if (layout.phone) include(layout.phone.x, layout.phone.y, layout.phone.z, markerM)
+  return box
+}
+
+function frameCamera(camera: THREE.PerspectiveCamera, controls: OrbitControls, layout: VolumeLayout, markerM: number) {
+  const box = contentBox(layout, markerM)
   if (box.isEmpty()) return
   const center = box.getCenter(new THREE.Vector3())
   const size = box.getSize(new THREE.Vector3())
-  const radius = Math.max(size.length() / 2, 12)
+  const radius = Math.max(size.length() / 2, 8)
   camera.near = 0.1
   camera.far = Math.max(2000, radius * 40)
   camera.position.set(center.x + radius * 0.8, center.y + radius * 0.7, center.z + radius)
@@ -128,11 +142,11 @@ function frameCamera(camera: THREE.PerspectiveCamera, controls: OrbitControls, l
   controls.update()
 }
 
-function paintSpheres(mesh: THREE.InstancedMesh, layout: VolumeLayout, radiusOf: (index: number) => number) {
+function paintSpheres(mesh: THREE.InstancedMesh, layout: VolumeLayout, radiusOf: (sphere: VolumeSphere) => number) {
   const dummy = new THREE.Object3D()
   layout.spheres.forEach((sphere, index) => {
     dummy.position.set(sphere.x, sphere.y, sphere.z)
-    dummy.scale.setScalar(radiusOf(index))
+    dummy.scale.setScalar(radiusOf(sphere))
     dummy.updateMatrix()
     mesh.setMatrixAt(index, dummy.matrix)
     mesh.setColorAt(index, new THREE.Color(SECURITY_COLORS[sphere.security]))
@@ -152,6 +166,91 @@ function addPath(scene: THREE.Scene, segments: VolumeSegment[], bins: { geometry
   }
 }
 
+function syncLabels(layer: HTMLElement, layout: VolumeLayout, titles: Map<string, string>) {
+  const existing = new Map<string, HTMLElement>()
+  for (const child of [...layer.children]) {
+    if (!(child instanceof HTMLElement) || !child.dataset.id) {
+      child.remove()
+      continue
+    }
+    existing.set(child.dataset.id, child)
+  }
+  const ids = new Set(layout.spheres.map((sphere) => sphere.id))
+  for (const [id, el] of existing) {
+    if (!ids.has(id)) el.remove()
+  }
+  for (const sphere of layout.spheres) {
+    let el = existing.get(sphere.id)
+    if (!el) {
+      el = document.createElement('span')
+      el.className = 'field-label'
+      el.dataset.id = sphere.id
+      layer.appendChild(el)
+    }
+    const name = titles.get(sphere.id) ?? sphere.label
+    if (el.textContent !== name) el.textContent = name
+  }
+}
+
+function placeLabels(
+  layer: HTMLElement,
+  camera: THREE.Camera,
+  layout: VolumeLayout,
+  hidden: Set<SecurityLabel>,
+  hovered: string | null,
+  selected: string | null,
+  width: number,
+  height: number,
+) {
+  const byId = new Map<string, HTMLElement>()
+  for (const child of layer.children) {
+    if (child instanceof HTMLElement && child.dataset.id) byId.set(child.dataset.id, child)
+  }
+  const projected = new THREE.Vector3()
+  const candidates: { x: number; y: number; rssi: number; pinned: boolean; el: HTMLElement }[] = []
+  for (const sphere of layout.spheres) {
+    const el = byId.get(sphere.id)
+    if (!el) continue
+    if (hidden.has(sphere.security)) {
+      el.classList.remove('is-placed', 'is-hot')
+      continue
+    }
+    projected.set(sphere.x, sphere.y, sphere.z).project(camera)
+    const x = (projected.x * 0.5 + 0.5) * width
+    const y = (-projected.y * 0.5 + 0.5) * height
+    const onScreen = projected.z >= -1 && projected.z <= 1 && x >= 0 && y >= 0 && x <= width && y <= height
+    if (!onScreen) {
+      el.classList.remove('is-placed', 'is-hot')
+      continue
+    }
+    candidates.push({
+      x,
+      y,
+      rssi: sphere.rssi,
+      pinned: sphere.id === hovered || sphere.id === selected,
+      el,
+    })
+  }
+  candidates.sort((left, right) => Number(right.pinned) - Number(left.pinned) || right.rssi - left.rssi)
+  const kept: { x: number; y: number; w: number; h: number }[] = []
+  for (const candidate of candidates) {
+    candidate.el.style.transform = `translate(${candidate.x}px, ${candidate.y}px) translate(-50%, calc(-100% - 6px))`
+    const w = candidate.el.offsetWidth || 72
+    const h = candidate.el.offsetHeight || 20
+    const overlaps = kept.some((other) =>
+      Math.abs(other.x - candidate.x) < (other.w + w) / 2 + LABEL_GAP_PX
+      && Math.abs(other.y - candidate.y) < (other.h + h) / 2 + LABEL_GAP_PX,
+    )
+    if (overlaps && !candidate.pinned) {
+      candidate.el.classList.remove('is-placed', 'is-hot')
+      continue
+    }
+    candidate.el.classList.add('is-placed')
+    candidate.el.classList.toggle('is-hot', candidate.pinned)
+    kept.push({ x: candidate.x, y: candidate.y, w, h })
+  }
+}
+
 export function FieldView({
   map,
   history,
@@ -164,7 +263,12 @@ export function FieldView({
   const samples = history ?? NO_HISTORY
   const demo = isDemoMode()
   const host = useRef<HTMLDivElement>(null)
+  const labelLayer = useRef<HTMLDivElement>(null)
+  const viewState = useRef<ViewToggles>({ hidden: new Set(), showReach: true, hovered: null, selected: null })
   const [selected, setSelected] = useState<string | null>(null)
+  const [hovered, setHovered] = useState<string | null>(null)
+  const [hidden, setHidden] = useState<Set<SecurityLabel>>(() => new Set())
+  const [showReach, setShowReach] = useState(true)
   const [track, setTrack] = useState<TrackFix[]>([])
   const [score, setScore] = useState<AccountScore | null>(null)
   const [scoreNote, setScoreNote] = useState('')
@@ -181,7 +285,25 @@ export function FieldView({
     })),
     track: track.length > 0 ? trackFromFixes(track) : trackFromHistory(samples),
   }), [map, samples, track])
-  const picked = layout.spheres.find((sphere) => sphere.id === selected) ?? null
+  viewState.current = { hidden, showReach, hovered, selected }
+  const titles = useMemo(() => {
+    const names = new Map<string, string>()
+    for (const sphere of layout.spheres) {
+      const ap = map?.accessPoints.find((item) => item.id === sphere.id)
+      names.set(sphere.id, ap ? nameForGroup(labelIds(ap), ap.label) : sphere.label)
+    }
+    return names
+  }, [layout, map, nameForGroup])
+  const titlesRef = useRef(titles)
+  titlesRef.current = titles
+  const securityCounts = useMemo(() => {
+    const counts = new Map<SecurityLabel, number>()
+    for (const sphere of layout.spheres) counts.set(sphere.security, (counts.get(sphere.security) ?? 0) + 1)
+    return counts
+  }, [layout])
+  const presentSecurities = SECURITY_LABELS.filter((label) => (securityCounts.get(label) ?? 0) > 0)
+  const matched = layout.spheres.some((sphere) => !hidden.has(sphere.security))
+  const picked = layout.spheres.find((sphere) => sphere.id === selected && !hidden.has(sphere.security)) ?? null
   const pickedAp = map?.accessPoints.find((ap) => ap.id === picked?.id) ?? null
   const title = pickedAp ? nameForGroup(labelIds(pickedAp), pickedAp.label) : picked?.label ?? ''
 
@@ -224,13 +346,16 @@ export function FieldView({
     controls.target.set(0, 0, 0)
     const disposed: { geometry: THREE.BufferGeometry; material: THREE.Material }[] = []
     const sphereGeometry = new THREE.SphereGeometry(1, 20, 16)
-    const reachMaterial = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.28, depthWrite: false })
-    const coreMaterial = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.95 })
+    const reachMaterial = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.08, depthWrite: false })
+    const coreMaterial = new THREE.MeshBasicMaterial()
     disposed.push({ geometry: sphereGeometry, material: reachMaterial }, { geometry: sphereGeometry, material: coreMaterial })
     const reach = new THREE.InstancedMesh(sphereGeometry, reachMaterial, layout.spheres.length)
     const core = new THREE.InstancedMesh(sphereGeometry, coreMaterial, layout.spheres.length)
+    reach.frustumCulled = false
+    core.frustumCulled = false
     const marker = markerMeters(layout)
-    paintSpheres(reach, layout, (index) => Math.max(layout.spheres[index]?.radiusM ?? marker, 0.3))
+    const dummy = new THREE.Object3D()
+    paintSpheres(reach, layout, (sphere) => Math.max(sphere.radiusM, 0.3))
     paintSpheres(core, layout, () => marker)
     scene.add(reach)
     scene.add(core)
@@ -245,7 +370,7 @@ export function FieldView({
       scene.add(lines)
     }
     if (layout.phone) {
-      const geometry = new THREE.SphereGeometry(Math.max(marker * 0.45, 1), 16, 12)
+      const geometry = new THREE.SphereGeometry(Math.max(marker * 0.7, 0.8), 16, 12)
       const material = new THREE.MeshBasicMaterial({ color: 0xf1f1f2 })
       disposed.push({ geometry, material })
       const phoneMark = new THREE.Mesh(geometry, material)
@@ -262,35 +387,50 @@ export function FieldView({
     }
     resize()
     frameCamera(camera, controls, layout, marker)
-    const span = new THREE.Box3().setFromObject(scene).getSize(new THREE.Vector3())
-    const gridSize = Math.max(40, Math.ceil(Math.max(span.x, span.z) / 10) * 10)
+    const box = contentBox(layout, marker)
+    const span = box.getSize(new THREE.Vector3())
+    const gridSize = Math.max(40, Math.ceil(Math.max(span.x, span.z, 20) / 10) * 10)
     const grid = new THREE.GridHelper(gridSize, Math.min(40, Math.max(4, Math.round(gridSize / 10))), 0x3d4046, 0x25272b)
-    const center = new THREE.Box3().setFromObject(scene).getCenter(new THREE.Vector3())
+    const center = box.getCenter(new THREE.Vector3())
     grid.position.set(center.x, 0, center.z)
     scene.add(grid)
+    const applyVisibility = () => {
+      const toggles = viewState.current
+      reach.visible = toggles.showReach
+      layout.spheres.forEach((sphere, index) => {
+        const visible = !toggles.hidden.has(sphere.security)
+        dummy.position.set(sphere.x, sphere.y, sphere.z)
+        dummy.scale.setScalar(visible ? Math.max(sphere.radiusM, 0.3) : 0)
+        dummy.updateMatrix()
+        reach.setMatrixAt(index, dummy.matrix)
+        dummy.scale.setScalar(visible ? marker : 0)
+        dummy.updateMatrix()
+        core.setMatrixAt(index, dummy.matrix)
+      })
+      reach.instanceMatrix.needsUpdate = true
+      core.instanceMatrix.needsUpdate = true
+    }
     const raycaster = new THREE.Raycaster()
     const pointer = new THREE.Vector2()
+    const projected = new THREE.Vector3()
     let downX = 0
     let downY = 0
-    const onDown = (event: PointerEvent) => {
-      downX = event.clientX
-      downY = event.clientY
-    }
-    const onUp = (event: PointerEvent) => {
-      if (Math.hypot(event.clientX - downX, event.clientY - downY) > 4) return
+    const pickId = (event: PointerEvent): string | null => {
       const rect = renderer.domElement.getBoundingClientRect()
-      if (rect.width < 1 || rect.height < 1) return
+      if (rect.width < 1 || rect.height < 1) return null
       pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1
       pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1
       raycaster.setFromCamera(pointer, camera)
-      const hit = raycaster.intersectObjects([core, reach], false)[0]
-      if (hit?.instanceId != null) {
-        setSelected(layout.spheres[hit.instanceId]?.id ?? null)
-        return
+      const hiddenNow = viewState.current.hidden
+      const hits = raycaster.intersectObjects([core, reach], false)
+      for (const hit of hits) {
+        if (hit.instanceId == null) continue
+        const sphere = layout.spheres[hit.instanceId]
+        if (sphere && !hiddenNow.has(sphere.security)) return sphere.id
       }
-      const projected = new THREE.Vector3()
       let nearest: { id: string; distance: number } | null = null
       for (const sphere of layout.spheres) {
+        if (hiddenNow.has(sphere.security)) continue
         projected.set(sphere.x, sphere.y, sphere.z).project(camera)
         if (projected.z < -1 || projected.z > 1) continue
         const sx = (projected.x * 0.5 + 0.5) * rect.width
@@ -298,17 +438,54 @@ export function FieldView({
         const distance = Math.hypot(event.clientX - rect.left - sx, event.clientY - rect.top - sy)
         if (!nearest || distance < nearest.distance) nearest = { id: sphere.id, distance }
       }
-      setSelected(nearest && nearest.distance <= 40 ? nearest.id : null)
+      return nearest && nearest.distance <= 40 ? nearest.id : null
+    }
+    const remember = (patch: Partial<ViewToggles>) => {
+      viewState.current = { ...viewState.current, ...patch }
+    }
+    const onDown = (event: PointerEvent) => {
+      downX = event.clientX
+      downY = event.clientY
+    }
+    const onMove = (event: PointerEvent) => {
+      if (event.buttons !== 0) return
+      const id = pickId(event)
+      if (id === viewState.current.hovered) return
+      remember({ hovered: id })
+      setHovered(id)
+    }
+    const onUp = (event: PointerEvent) => {
+      if (Math.hypot(event.clientX - downX, event.clientY - downY) > 4) return
+      const id = pickId(event)
+      if (id === viewState.current.selected) return
+      remember({ selected: id })
+      setSelected(id)
+    }
+    const onLeave = (event: PointerEvent) => {
+      if (event.buttons !== 0) return
+      if (viewState.current.hovered == null) return
+      remember({ hovered: null })
+      setHovered(null)
     }
     renderer.domElement.addEventListener('pointerdown', onDown)
+    renderer.domElement.addEventListener('pointermove', onMove)
     renderer.domElement.addEventListener('pointerup', onUp)
+    renderer.domElement.addEventListener('pointerleave', onLeave)
     const observer = new ResizeObserver(resize)
     observer.observe(canvasHost)
     let frame = 0
     let stopped = false
     const tick = () => {
       if (stopped) return
+      applyVisibility()
       controls.update()
+      const layer = labelLayer.current
+      const rect = renderer.domElement.getBoundingClientRect()
+      if (layer && rect.width > 1 && rect.height > 1) {
+        const toggles = viewState.current
+        syncLabels(layer, layout, titlesRef.current)
+        placeLabels(layer, camera, layout, toggles.hidden, toggles.hovered, toggles.selected, rect.width, rect.height)
+      }
       renderer.render(scene, camera)
       frame = window.requestAnimationFrame(tick)
     }
@@ -318,7 +495,9 @@ export function FieldView({
       window.cancelAnimationFrame(frame)
       observer.disconnect()
       renderer.domElement.removeEventListener('pointerdown', onDown)
+      renderer.domElement.removeEventListener('pointermove', onMove)
       renderer.domElement.removeEventListener('pointerup', onUp)
+      renderer.domElement.removeEventListener('pointerleave', onLeave)
       controls.dispose()
       reach.dispose()
       core.dispose()
@@ -329,8 +508,18 @@ export function FieldView({
       }
       renderer.dispose()
       canvasHost.replaceChildren()
+      labelLayer.current?.replaceChildren()
     }
   }, [layout])
+
+  function toggleSecurity(label: SecurityLabel) {
+    setHidden((current) => {
+      const next = new Set(current)
+      if (next.has(label)) next.delete(label)
+      else next.add(label)
+      return next
+    })
+  }
 
   return (
     <div className="panel fill-view">
@@ -338,16 +527,39 @@ export function FieldView({
       {layout.spheres.length === 0 ? (
         <p className="note">No located access points yet.</p>
       ) : (
-        <div className="field-stage">
-          <div className="field-canvas-host" ref={host} />
-          {picked && (
-            <aside className="field-card">
-              <h3>{title}</h3>
-              <p>{picked.security} · {picked.rssi} dBm</p>
-              <p>{picked.radiusM.toFixed(1)} m reach</p>
-            </aside>
-          )}
-        </div>
+        <>
+          <div className="field-toolbar">
+            <button type="button" className={showReach ? 'active' : ''} aria-pressed={showReach} onClick={() => setShowReach((current) => !current)}>Reach</button>
+            {presentSecurities.map((label) => {
+              const on = !hidden.has(label)
+              return (
+                <button
+                  key={label}
+                  type="button"
+                  className={on ? 'filter-chip active' : 'filter-chip'}
+                  aria-pressed={on}
+                  onClick={() => toggleSecurity(label)}
+                >
+                  <i style={{ background: SECURITY_COLORS[label] }} />
+                  {label}
+                  <span>{securityCounts.get(label)}</span>
+                </button>
+              )
+            })}
+          </div>
+          <div className="field-stage">
+            <div className="field-canvas-host" ref={host} />
+            <div className="field-labels" ref={labelLayer} aria-hidden="true" />
+            {!matched && <p className="note field-filter-note">No access points match this filter.</p>}
+            {picked && (
+              <aside className="field-card">
+                <h3>{title}</h3>
+                <p>{picked.security} · {picked.rssi} dBm</p>
+                <p>{picked.radiusM.toFixed(1)} m reach</p>
+              </aside>
+            )}
+          </div>
+        </>
       )}
       <ul className="legend">
         <li><i style={{ background: TRAVEL_COLOR.walk }} />Walk</li>
