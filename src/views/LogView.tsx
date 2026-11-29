@@ -5,6 +5,7 @@ import { enrichmentSearchText } from '../../shared/enrichment'
 import { findRotatingAddresses, type RotationGroup } from '../../shared/rotation'
 import { SIGNAL_COLORS, SIGNAL_KINDS, SIGNAL_NAMES, stackSignals, type SignalKind, type StackedDevice } from '../../shared/sources'
 import { api } from '../api'
+import { track } from '../analytics'
 import { useScrollToSearch } from '../searchFocus'
 import { isDemoMode } from '../demo'
 import { DispositionControl } from '../DispositionControl'
@@ -190,6 +191,7 @@ export function LogView({
       blob = new Blob([catalogBundleCsv(networks, { devices, cells, rooms })], { type: 'text/csv; charset=utf-8' })
     }
     saveBlob(blob, 'wifi-networks.csv')
+    track('csv_exported')
   }
 
   async function downloadReport() {
@@ -202,6 +204,7 @@ export function LogView({
       blob = new Blob([markdown], { type: 'text/markdown; charset=utf-8' })
     }
     saveBlob(blob, 'digital-forensics.md')
+    track('markdown_exported')
   }
 
   return (

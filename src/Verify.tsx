@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Capacitor } from '@capacitor/core'
 import { api } from './api'
+import { observerClient, page, track } from './analytics'
 import { clearDemo } from './demo'
 import { setSession } from './session'
 import { BrandMark } from './BrandMark'
@@ -26,6 +27,7 @@ export function Verify() {
   const [message, setMessage] = useState('Signing in…')
 
   useEffect(() => {
+    page('/auth/verify', 'Verify')
     const token = new URLSearchParams(window.location.search).get('token') ?? ''
     if (!token) {
       setMessage('This sign-in link is missing a token.')
@@ -36,6 +38,7 @@ export function Verify() {
       if (stop) return
       setSession(session.token)
       clearDemo()
+      track('magic_link_verified', { client: observerClient() })
       window.location.assign('/app')
     }).catch(() => {
       if (!stop) setMessage('This sign-in link is invalid or expired.')

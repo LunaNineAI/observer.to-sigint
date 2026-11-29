@@ -3,6 +3,16 @@ import { createReadStream, statSync } from 'node:fs'
 import { createServer, request as httpRequest } from 'node:http'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import {
+  ANALYTICS_COOKIE,
+  ANALYTICS_MAX_AGE,
+  analyticsHost,
+  cookieWithout,
+  publicAnalyticsPath,
+  readCookie,
+  signAnalyticsCookie,
+  verifyAnalyticsCookie,
+} from './analytics-gate.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const publicPort = Number(process.env.PORT || 3000)
@@ -109,6 +119,117 @@ function serveDmg(req, res) {
   stream.pipe(res)
 }
 
+function upstreamParts() {
+  const raw = process.env.UMAMI_UPSTREAM || ''
+  const split = raw.lastIndexOf(':')
+  if (split <= 0) return null
+  const hostname = raw.slice(0, split)
+  const port = Number(raw.slice(split + 1))
+  if (!hostname || !Number.isInteger(port)) return null
+  return { hostname, port }
+}
+
+function proxyUmami(req, res) {
+  const upstream = upstreamParts()
+  if (!upstream) {
+    text(res, 503, 'Analytics is not configured.')
+    return
+  }
+  const headers = { ...req.headers, host: `${upstream.hostname}:${upstream.port}` }
+  const cookies = cookieWithout(header(req, 'cookie'), ANALYTICS_COOKIE)
+  if (cookies) headers.cookie = cookies
+  else delete headers.cookie
+  delete headers['transfer-encoding']
+  delete headers.connection
+  const upstreamReq = httpRequest({
+    hostname: upstream.hostname,
+    port: upstream.port,
+    method: req.method,
+    path: req.url,
+    headers,
+  }, (response) => {
+    const outgoing = { ...response.headers }
+    delete outgoing['transfer-encoding']
+    delete outgoing.connection
+    if (!outgoing['strict-transport-security']) outgoing['strict-transport-security'] = hsts
+    res.writeHead(response.statusCode || 502, outgoing)
+    response.pipe(res)
+  })
+  upstreamReq.on('error', () => {
+    if (res.headersSent) {
+      res.end()
+      return
+    }
+    text(res, 502, 'Analytics is unavailable.')
+  })
+  req.pipe(upstreamReq)
+}
+
+function redeemAnalyticsCode(code) {
+  return new Promise((resolvePromise) => {
+    const body = JSON.stringify({ code })
+    const redeem = httpRequest({
+      hostname: '127.0.0.1',
+      port: apiPort,
+      method: 'POST',
+      path: '/api/analytics/redeem',
+      headers: {
+        'Content-Type': 'application/json',
+        'Content-Length': Buffer.byteLength(body),
+      },
+    }, (response) => {
+      const chunks = []
+      response.on('data', (chunk) => chunks.push(chunk))
+      response.on('end', () => {
+        if (response.statusCode !== 200) {
+          resolvePromise(null)
+          return
+        }
+        try {
+          const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+          resolvePromise(typeof parsed.userId === 'string' ? parsed.userId : null)
+        } catch {
+          resolvePromise(null)
+        }
+      })
+    })
+    redeem.on('error', () => resolvePromise(null))
+    redeem.end(body)
+  })
+}
+
+async function handleAnalytics(req, res) {
+  const url = new URL(req.url || '/', 'http://127.0.0.1')
+  if (publicAnalyticsPath(req.method, url.pathname)) {
+    proxyUmami(req, res)
+    return
+  }
+  if ((req.method || 'GET') === 'GET' && url.pathname === '/enter') {
+    const secret = process.env.JWT_SECRET || ''
+    const userId = secret ? await redeemAnalyticsCode(url.searchParams.get('code') || '') : null
+    if (!userId) {
+      text(res, 403, 'Analytics sign-in was refused.')
+      return
+    }
+    const cookie = signAnalyticsCookie(userId, secret)
+    res.writeHead(302, {
+      Location: 'https://analytics.observer.to/',
+      'Set-Cookie': `${ANALYTICS_COOKIE}=${cookie}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${ANALYTICS_MAX_AGE}`,
+      'Strict-Transport-Security': hsts,
+      'Cache-Control': 'no-store',
+    })
+    res.end()
+    return
+  }
+  const secret = process.env.JWT_SECRET || ''
+  const allowed = verifyAnalyticsCookie(readCookie(header(req, 'cookie'), ANALYTICS_COOKIE), secret)
+  if (!allowed) {
+    text(res, 403, 'Analytics sign-in was refused.')
+    return
+  }
+  proxyUmami(req, res)
+}
+
 function handleRequest(req, res) {
   if (forwardedProto(req) === 'http') {
     const host = header(req, 'x-forwarded-host') || header(req, 'host') || 'observer.to'
@@ -117,6 +238,11 @@ function handleRequest(req, res) {
       'Strict-Transport-Security': hsts,
     })
     res.end()
+    return
+  }
+  const requestHost = header(req, 'x-forwarded-host') || header(req, 'host') || ''
+  if (analyticsHost(requestHost)) {
+    void handleAnalytics(req, res)
     return
   }
   const url = new URL(req.url || '/', 'http://127.0.0.1')

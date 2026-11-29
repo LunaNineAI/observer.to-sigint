@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { Redis } from 'ioredis'
 import pg from 'pg'
@@ -51,17 +51,21 @@ import { lookupPlaceParts, type PlaceParts } from './geocode.js'
 import { awardObservation, readScore } from './scores.js'
 import {
   acceptLegal,
+  adminProfiles,
   consentFor,
   deleteUser,
   ownedConsentFor,
+  profileFor,
   saveDeviceProfile,
   saveOwnedConsent,
+  saveProfile,
   searchWifi,
   upsertBluetoothPlaces,
   upsertWifiPlaces,
   worldPlace,
   wipePersonal,
 } from './personal.js'
+import type { AccountProfile } from '../../shared/profile.js'
 import {
   createSite,
   deleteDisposition,
@@ -1210,6 +1214,30 @@ export class Store {
 
   async acceptLegal(userId: string, bornOn: string, tosVersion: string, privacyVersion: string) {
     return acceptLegal(this.db, userId, bornOn, tosVersion, privacyVersion)
+  }
+
+  async profileFor(userId: string) {
+    return profileFor(this.db, userId)
+  }
+
+  async saveProfile(userId: string, profile: AccountProfile) {
+    return saveProfile(this.db, userId, profile)
+  }
+
+  async adminProfiles() {
+    return adminProfiles(this.db)
+  }
+
+  async issueAnalyticsCode(userId: string): Promise<string> {
+    const code = randomBytes(32).toString('base64url')
+    await this.redis.set(`analytics:code:${code}`, userId, 'EX', 60)
+    return code
+  }
+
+  async redeemAnalyticsCode(code: string): Promise<string | null> {
+    if (!code || code.length > 200) return null
+    const userId = await this.redis.getdel(`analytics:code:${code}`)
+    return userId || null
   }
 
   async deleteAccount(userId: string): Promise<void> {

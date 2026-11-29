@@ -1,15 +1,21 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { api, type LegalDocuments } from './api'
+import { api, type Account, type LegalDocuments } from './api'
+import { page, tagDemo, track } from './analytics'
+import { AccountProfileForm } from './AccountProfileForm'
 import { enterDemo, isDemoMode } from './demo'
 import { SignInForm } from './SignInForm'
 import { BrandMark } from './BrandMark'
 import { clearSession, sessionToken } from './session'
 import { isAdult } from '../shared/legal'
+import { profileUnlocksApp } from '../shared/profile'
+import type { AccountProfile } from '../shared/profile'
 
 export function LegalGate({ children }: { children: ReactNode }) {
   const [documents, setDocuments] = useState<LegalDocuments | null>(null)
   const [demo, setDemo] = useState(isDemoMode)
   const [accepted, setAccepted] = useState<boolean | null>(sessionToken() ? null : false)
+  const [profileCompleted, setProfileCompleted] = useState<boolean | null>(sessionToken() ? null : true)
+  const [account, setAccount] = useState<Account | null>(null)
   const [storedBornOn, setStoredBornOn] = useState<string | null>(null)
   const [bornOn, setBornOn] = useState('')
   const [error, setError] = useState('')
@@ -19,13 +25,18 @@ export function LegalGate({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!sessionToken()) return
     let stop = false
-    void api.me().then((account) => {
+    void api.me().then((next) => {
       if (stop) return
-      setAccepted(account.consent.accepted)
-      setStoredBornOn(account.consent.bornOn)
-      if (account.consent.bornOn) setBornOn(account.consent.bornOn)
+      setAccount(next)
+      setAccepted(next.consent.accepted)
+      setProfileCompleted(next.profileCompleted)
+      setStoredBornOn(next.consent.bornOn)
+      if (next.consent.bornOn) setBornOn(next.consent.bornOn)
     }).catch(() => {
-      if (!stop) setAccepted(false)
+      if (!stop) {
+        setAccepted(false)
+        setProfileCompleted(false)
+      }
     })
     return () => { stop = true }
   }, [])
@@ -41,7 +52,14 @@ export function LegalGate({ children }: { children: ReactNode }) {
     return () => { stop = true }
   }, [accepted])
 
-  if (demo || accepted) return children
+  useEffect(() => {
+    if (demo) return
+    if (!sessionToken()) page('/app/sign-in', 'Sign in')
+    else if (accepted === false) page('/app/legal', 'Legal')
+    else if (accepted && profileCompleted === false) page('/app/survey', 'Profile')
+  }, [accepted, demo, profileCompleted])
+
+  if (demo || profileUnlocksApp(accepted, profileCompleted)) return children
   if (!sessionToken() || refused) {
     return (
       <main className="legal-gate">
@@ -63,6 +81,7 @@ export function LegalGate({ children }: { children: ReactNode }) {
             action="Email me a link"
             onDemo={() => {
               enterDemo()
+              tagDemo()
               setDemo(true)
             }}
           />
@@ -70,8 +89,26 @@ export function LegalGate({ children }: { children: ReactNode }) {
       </main>
     )
   }
-  if (accepted === null) {
+  if (accepted === null || (accepted && profileCompleted === null)) {
     return <main><p className="note">Checking this account.</p></main>
+  }
+  if (accepted && account && profileCompleted === false) {
+    return (
+      <main className="legal-gate">
+        <header>
+          <BrandMark eyebrow="Legal purple team" />
+        </header>
+        <p className="lede">Tell us who you are, the business, and how you plan to use Observer.</p>
+        <AccountProfileForm
+          account={account}
+          initial={account.profile}
+          onSaved={(saved: AccountProfile) => {
+            setAccount({ ...account, profile: saved, profileCompleted: true })
+            setProfileCompleted(true)
+          }}
+        />
+      </main>
+    )
   }
 
   const knownAdult = Boolean(storedBornOn && isAdult(storedBornOn))
@@ -89,7 +126,12 @@ export function LegalGate({ children }: { children: ReactNode }) {
         tosVersion: documents.tosVersion,
         privacyVersion: documents.privacyVersion,
       })
-      setAccepted(true)
+      track('legal_accepted')
+      const next = await api.me()
+      setAccount(next)
+      setAccepted(next.consent.accepted)
+      setProfileCompleted(next.profileCompleted)
+      setStoredBornOn(next.consent.bornOn)
     } catch (reason: unknown) {
       const message = reason instanceof Error ? reason.message : 'The acceptance could not be saved'
       if (message === 'age restricted') {

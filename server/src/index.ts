@@ -19,6 +19,8 @@ import { EnrichmentWorker } from './enrichment/worker.js'
 import { lookupPlace } from './geocode.js'
 import { ApiError } from './http.js'
 import { isPaidPlan, isTeamPlan } from '../../shared/plans.js'
+import { asAccountProfile } from '../../shared/profile.js'
+import { requireOperatingAccount } from './access.js'
 import { createApiToken, handleReadApi } from './readApi.js'
 import { siteReportFor, siteReportPdfFor } from './siteReportData.js'
 import { Store, type ScanInput } from './store.js'
@@ -281,6 +283,13 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     send(res, 200, await verifyLogin(store, body.token, sessionClient((body as { client?: unknown }).client)))
     return
   }
+  if (req.method === 'POST' && url.pathname === '/api/analytics/redeem') {
+    const body = JSON.parse(await readBody(req)) as { code?: unknown }
+    const userId = typeof body.code === 'string' ? await store.redeemAnalyticsCode(body.code) : null
+    if (!userId) throw new ApiError(403, 'analytics sign-in was refused')
+    send(res, 200, { userId })
+    return
+  }
   if (req.method === 'GET' && url.pathname === '/api/legal') {
     send(res, 200, legalDocuments())
     return
@@ -317,6 +326,7 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     if (url.pathname === '/api/me') await store.touchSession(session.sid)
     const consent = await store.consentFor(user.id)
     const alerts = await store.subscriptionFor(user.id)
+    const profile = await store.profileFor(user.id)
     send(res, 200, {
       id: user.id,
       email: user.email,
@@ -337,7 +347,26 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
         currentPrivacyVersion: PRIVACY_VERSION,
       },
       owned: await store.ownedConsentFor(user.id),
+      profile: profile.profile,
+      profileCompleted: profile.completed,
     })
+    return
+  }
+  if (req.method === 'POST' && url.pathname === '/api/profile') {
+    const profile = asAccountProfile(JSON.parse(await readBody(req)))
+    if (!profile) throw new ApiError(400, 'profile is invalid')
+    send(res, 200, await store.saveProfile(user.id, profile))
+    return
+  }
+  if (req.method === 'GET' && url.pathname === '/api/analytics/open') {
+    requireOperatingAccount(user.email, 'analytics is limited to operating accounts')
+    const code = await store.issueAnalyticsCode(user.id)
+    send(res, 200, { url: `https://analytics.observer.to/enter?code=${encodeURIComponent(code)}` })
+    return
+  }
+  if (req.method === 'GET' && url.pathname === '/api/admin/profiles') {
+    requireOperatingAccount(user.email, 'profiles are limited to operating accounts')
+    send(res, 200, { profiles: await store.adminProfiles() })
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/billing/checkout') {

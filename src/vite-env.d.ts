@@ -2,6 +2,8 @@
 
 interface ImportMetaEnv {
   readonly VITE_DEVICE_API_URL?: string
+  readonly VITE_UMAMI_HOST?: string
+  readonly VITE_UMAMI_WEBSITE_ID?: string
 }
 
 interface MacWardriveBridge {

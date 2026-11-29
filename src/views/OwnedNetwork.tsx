@@ -4,6 +4,7 @@ import { pointInSite, type SiteRecord } from '../../shared/sites'
 import type { Disposition, DispositionKind, DispositionStatus } from '../../shared/disposition'
 import type { Fix } from '../types'
 import { api } from '../api'
+import { track } from '../analytics'
 import { isDemoMode } from '../demo'
 import { demoOwnedChange, demoSubnet } from '../demoData'
 import { DispositionControl } from '../DispositionControl'
@@ -160,6 +161,7 @@ export function OwnedNetwork({
           }
           const chosen = chooseLanSite(listed.map((site) => site.id), siteId || null, inside)
           const saved = await api.saveLan({ ...catalog, siteId: chosen })
+          track('lan_inventory_saved')
           if (current === catalogLife.current) {
             setChanges(saved.changes)
             setInventories(await api.lanInventories(chosen))
@@ -261,7 +263,9 @@ export function OwnedNetwork({
     choiceRef.current = next
     setPrefs(next)
     writeOwnedPrefs(next)
-    void saveOwnedChoice({ addresses: next.addresses, details: next.details }).catch(() => {
+    void saveOwnedChoice({ addresses: next.addresses, details: next.details }).then(() => {
+      if (next.addresses) track('owned_check_enabled')
+    }).catch(() => {
       setError('Saved on this device. The account copy could not be updated.')
     })
   }

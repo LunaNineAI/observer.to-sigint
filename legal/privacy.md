@@ -1,7 +1,7 @@
 # Privacy Policy
 
-Last updated: 28 November 2026
-Version: 2026-11-29.1
+Last updated: 29 November 2026
+Version: 2026-11-29.2
 
 This policy explains what Observer.to stores, who can see it, and how to delete it. It covers the Mac app, the Android app, the website, and the account API. Read it with the Terms of Service. You must accept the current version of both before an app opens your data or the website shows stored data.
 
@@ -20,6 +20,7 @@ The public marketing pages and the Terms and Privacy Policy can be read without 
 - The versions of the Terms and Privacy Policy you accepted, and the time you accepted them.
 - Billing identifiers from Stripe if you start a subscription. Observer.to does not store a full card number.
 - A session row for each sign-in: a client label such as Web, Mac, or Android, and the time it was created and last used. You can revoke a session. Sign-out everywhere rejects tokens issued before that moment.
+- An account-owner profile, completed once for that login, including an account invited into a workspace. It asks for first name, last name, and title. It shows the email and date of birth already stored, and those two values are not written again. It asks for the company, an optional company website, the industry, and the company size. It asks how you plan to use Observer: the primary use, whose places, how many places in the next year, and an optional written plan of at most 500 characters. LinkedIn and X are optional. You can open the profile again from the account bar to correct the business or the plan.
 
 ## 3. Information collected from the device you use
 
@@ -55,7 +56,7 @@ Place text is about the location of a public beacon your account heard. It is no
 
 The database is Postgres. Each row is tied to your account. The database disks and their backups are encrypted at rest. Observer.to also encrypts account fields with a server key before writing them.
 
-The email address is stored as a keyed hash, so sign-in can find the account, and as ciphertext. Date of birth is ciphertext. Scan catalogs, archived scans, device details, local network inventories, Wi-Fi place fields, Bluetooth place fields, named sites, site walks, dispositions, labels, stored questions, and stored reviews are ciphertext. A keyed hash records that a critical site finding was emailed, so the same finding is not emailed twice. That hash is not the hardware address. The server decrypts a field only to answer the signed-in account, including a map filter or a paid question. Time stays indexed so your own rows can be ordered. Hardware-address lookups use a keyed hash, not the address in the clear.
+The email address is stored as a keyed hash, so sign-in can find the account, and as ciphertext. Date of birth is ciphertext. The account-owner profile is one encrypted JSON value, with the same server key, plus a clear timestamp that the profile was completed. Scan catalogs, archived scans, device details, local network inventories, Wi-Fi place fields, Bluetooth place fields, named sites, site walks, dispositions, labels, stored questions, and stored reviews are ciphertext. A keyed hash records that a critical site finding was emailed, so the same finding is not emailed twice. That hash is not the hardware address. The server decrypts a field only to answer the signed-in account, including a map filter or a paid question. Time stays indexed so your own rows can be ordered. Hardware-address lookups use a keyed hash, not the address in the clear.
 
 A short-lived Redis copy uses the same server key. The Mac and Android apps also keep a local catalog so a drive can continue while the server is unreachable. Protect those devices.
 
@@ -65,7 +66,9 @@ Hardware addresses are not used to follow a person. The catalog row for a Blueto
 
 You can, when you are signed in and you have accepted the current documents. A member of a workspace can see the sites, scans, and findings in that workspace, according to their role. A viewer can read and download the PCI PDF. An operator can walk, edit claims, and set dispositions. The owner manages billing, invites, and deletion.
 
-People who operate the service can access the database to run and protect it. They do not use one account's records to answer another account.
+People who operate the service can access the database to run and protect it. They do not use one account's records to answer another account. The analytics dashboard, and the list of account profiles, are limited to the three operating accounts. That list is the profile: the email, the plan, when the account was created, and the profile fields. It is not another account's scans, sites, radios, or questions.
+
+Observer.to runs its own cookieless analytics at analytics.observer.to. That service is first-party infrastructure on Observer.to. It is not an additional processor.
 
 These processors receive only what they need:
 
@@ -108,6 +111,10 @@ No method of storage is perfect. You should protect the devices where the local 
 ## 11. Cookies and local storage
 
 The website and apps store the session token in local storage on the device. That token is what proves the session. The server also stores a session row so you can revoke that device. Observer.to does not use a third-party advertising cookie. A dismissed upgrade note may be stored on the device so the banner stays closed. Custom names may remain in local storage until the account copy replaces them.
+
+The analytics tracker does not set a cookie. It records the browser, operating system, device, screen, language, country, region, city, referrer, session length, the page or tab, Core Web Vitals, and JavaScript errors. Query strings and URL fragments are removed before they are stored, so a magic-link token or an invite is not kept. A homepage demo embedded in the marketing page is not recorded as a second visit.
+
+After you accept the current Terms and Privacy Policy, a signed-in session carries an internal account id and category choices only: plan, client (web, Mac, or Android), workspace role, primary use, industry, company size, whose places, and how many places. Names, email, date of birth, title, company, website, LinkedIn, X, the written plan, radio identifiers, site names, coordinates, and question text are not sent there. The analytics dashboard is limited to the three operating accounts.
 
 ## 12. Changes
 

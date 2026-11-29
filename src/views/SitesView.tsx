@@ -24,6 +24,7 @@ import {
 } from '../../shared/sites'
 import { ActivityRow, shortWhen } from '../ActivityRow'
 import { api } from '../api'
+import { track } from '../analytics'
 import { isDemoMode } from '../demo'
 import { demoSite } from '../demoData'
 import { DispositionControl } from '../DispositionControl'
@@ -101,6 +102,7 @@ export function SitesView({
       const draft = asSiteDraft({ name, boundary: nextBoundary, claims: [] })
       if (!draft) throw new Error('Name the site and choose a radius or a walk')
       const created = await api.createSite(draft)
+      track('site_created')
       setName('')
       setBoundary(null)
       setCreating(false)
@@ -188,6 +190,7 @@ export function SitesView({
           }}
           onDelete={async () => {
             await api.deleteSite(site.id)
+            track('site_deleted')
             await load()
           }}
         />
@@ -282,6 +285,7 @@ function SiteDetail({
     }
     try {
       const saved = await api.updateSite(site.id, draft)
+      track('site_updated')
       await onChange(saved)
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : 'The interval could not be saved')
@@ -294,6 +298,7 @@ function SiteDetail({
     try {
       const draft: SiteDraft = { name: site.name, boundary: site.boundary, claims }
       const saved = await api.updateSite(site.id, draft)
+      track('site_updated')
       await onChange(saved)
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : 'The claims could not be saved')
@@ -315,6 +320,7 @@ function SiteDetail({
       link.download = 'pci-dss-11-2-1.pdf'
       link.click()
       URL.revokeObjectURL(url)
+      track('pci_pdf_downloaded')
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : 'The PDF could not be downloaded')
     }

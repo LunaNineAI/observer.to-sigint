@@ -11,6 +11,7 @@ import {
   changeWalkSearchId,
 } from '../../shared/search'
 import { api } from '../api'
+import { track } from '../analytics'
 import { ActivityRow, shortWhen } from '../ActivityRow'
 import { useScrollToSearch } from '../searchFocus'
 import { isDemoMode } from '../demo'
@@ -45,6 +46,7 @@ export function ChangesView({
     setReviewId(review.id ?? id ?? reviews[0]?.id ?? null)
     setBuiltAt(review.builtAt)
     setDigest(review.digest)
+    if (review.digest) track('review_opened')
   }
 
   useEffect(() => {
@@ -62,6 +64,7 @@ export function ChangesView({
       setReviewId(review.id)
       setBuiltAt(review.builtAt)
       setDigest(review.digest)
+      track('review_built')
       setHistory(await api.reviews())
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : 'The review could not be built')
@@ -275,6 +278,7 @@ async function download(id: string, kind: 'md' | 'csv') {
   link.download = kind === 'md' ? 'review.md' : 'review.csv'
   link.click()
   URL.revokeObjectURL(url)
+  track('review_downloaded', { kind })
 }
 
 function ReviewList({ title, rows }: { title: string; rows: { id: string; text: string }[] }) {

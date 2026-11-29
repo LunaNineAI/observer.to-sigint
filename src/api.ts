@@ -1,10 +1,12 @@
 import { clearSession, sessionToken } from './session'
+import { track } from './analytics'
 import type { Disposition, DispositionKind, DispositionStatus } from '../shared/disposition'
 import type { OwnedChange } from '../shared/ownedDiff'
 import type { WeeklyReview } from '../shared/review'
 import type { SiteDraft, SiteRecord } from '../shared/sites'
 import type { AccountScore } from '../shared/score'
 import type { TrackFix } from '../shared/replay'
+import type { AccountProfile } from '../shared/profile'
 import type { EnrichmentQueueStatus, MapState, NetworkRecord, OpenRow, PlaceInfo, RangeSnapshot } from './types'
 
 export interface Workspace {
@@ -37,6 +39,8 @@ export interface Account {
     addresses: boolean
     details: boolean
   }
+  profile: AccountProfile | null
+  profileCompleted: boolean
 }
 
 export interface LegalDocuments {
@@ -75,6 +79,7 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
     clearSession()
   }
   if (!response.ok) {
+    track('api_failed', { route: routeGroup(path), status: response.status })
     let message = response.statusText
     try {
       const body = await response.json() as { error?: string }
@@ -87,8 +92,26 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
   return response
 }
 
+function routeGroup(path: string): string {
+  const parts = path.split('?')[0].split('/').filter(Boolean)
+  const name = parts[0] === 'api' ? parts[1] : parts[0]
+  return (name || 'request').slice(0, 40)
+}
+
 export const api = {
   me: async (): Promise<Account> => request('/api/me').then((response) => response.json()),
+  saveProfile: async (body: AccountProfile): Promise<Account['profile']> => {
+    const saved = await request('/api/profile', { method: 'POST', body: JSON.stringify(body) }).then((response) => response.json() as Promise<{ profile: Account['profile'] }>)
+    return saved.profile
+  },
+  openAnalytics: async (): Promise<string> => {
+    const body = await request('/api/analytics/open').then((response) => response.json() as Promise<{ url: string }>)
+    return body.url
+  },
+  adminProfiles: async (): Promise<{ id: string; email: string; createdAt: string; plan: string; status: string; profile: Account['profile'] }[]> => {
+    const body = await request('/api/admin/profiles').then((response) => response.json() as Promise<{ profiles: { id: string; email: string; createdAt: string; plan: string; status: string; profile: Account['profile'] }[] }>)
+    return body.profiles
+  },
   requestLink: (email: string, client?: 'mac'): Promise<void> =>
     request('/api/auth/request', {
       method: 'POST',

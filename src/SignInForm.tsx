@@ -1,5 +1,6 @@
 import { FormEvent, useState } from 'react'
 import { api } from './api'
+import { observerClient, track } from './analytics'
 
 function macApp(): boolean {
   return typeof window !== 'undefined' && window.wifiMapping != null
@@ -17,6 +18,7 @@ export function SignInForm({ action = 'Start free', onDemo }: { action?: string;
     setError('')
     try {
       await api.requestLink(email, macApp() ? 'mac' : undefined)
+      track('magic_link_requested', { client: macApp() ? 'mac' : observerClient() })
       setSent(true)
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : 'The sign-in email could not be sent')

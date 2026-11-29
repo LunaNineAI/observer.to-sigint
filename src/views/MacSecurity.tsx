@@ -9,6 +9,7 @@ import {
 } from '../../shared/macSecurity'
 import { useScrollToSearch } from '../searchFocus'
 import { rememberSecurityReadings } from '../searchMemory'
+import { track } from '../analytics'
 
 export function MacSecurity({ focusId = null }: { focusId?: string | null }) {
   const [readings, setReadings] = useState<SecurityReading[] | null>(null)
@@ -47,6 +48,7 @@ export function MacSecurity({ focusId = null }: { focusId?: string | null }) {
       setReadings(result.readings)
       setReport(result.report)
       setAdminNote(result.adminNote ?? '')
+      track('mac_check_run')
     } catch (reason: unknown) {
       setError(plainError(reason, 'The settings could not be applied.'))
     } finally {

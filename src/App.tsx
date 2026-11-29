@@ -5,6 +5,7 @@ import { arrivalNotice, pointInSite, type SiteRecord, type SiteWalk } from '../s
 import type { Disposition, DispositionKind, DispositionStatus } from '../shared/disposition'
 import { useLabels } from './labels'
 import { api } from './api'
+import { identifyAccount, observerClient, page, track } from './analytics'
 import { AccountBar, UpgradeBanner, alertLabel, paidAccount, useAccount } from './AccountBar'
 import { BrandMark } from './BrandMark'
 import { isDemoMode, isEmbedMode, leaveDemo } from './demo'
@@ -119,6 +120,22 @@ export function App() {
   const account = useAccount()
   const [keepSensing, setKeepSensing] = useState(false)
   useEffect(() => {
+    page(`/app/${tab}`, tab)
+  }, [tab])
+  useEffect(() => {
+    if (!account?.consent.accepted) return
+    identifyAccount(account)
+  }, [account])
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    const billing = params.get('billing')
+    if (billing !== 'success' && billing !== 'cancel') return
+    track('billing_returned', { status: billing })
+    params.delete('billing')
+    const search = params.toString()
+    window.history.replaceState(null, '', `${window.location.pathname}${search ? `?${search}` : ''}${window.location.hash}`)
+  }, [])
+  useEffect(() => {
     if (!macApp) return
     void Wardrive.keepStatus().then((status) => setKeepSensing(status.keep)).catch(() => undefined)
   }, [macApp])
@@ -128,6 +145,7 @@ export function App() {
     const invite = params.get('invite')
     if (!invite) return
     void api.acceptInvite(invite).then(() => {
+      track('invite_accepted')
       params.delete('invite')
       const search = params.toString()
       window.history.replaceState(null, '', `${window.location.pathname}${search ? `?${search}` : ''}${window.location.hash}`)
@@ -310,8 +328,13 @@ export function App() {
       })
       return
     }
-    if (status == null) await api.clearDisposition({ kind, id })
-    else await api.saveDisposition({ kind, id, status, note, ...extra })
+    if (status == null) {
+      await api.clearDisposition({ kind, id })
+      track('disposition_cleared', { kind })
+    } else {
+      await api.saveDisposition({ kind, id, status, note, ...extra })
+      track('disposition_saved', { kind, status })
+    }
     setDispositions(await api.dispositions())
   }
 
@@ -405,6 +428,7 @@ export function App() {
     setError('')
     if (running) {
       await Wardrive.stopDrive()
+      track('drive_stopped')
       setRunning(false)
       setNote('Drive stopped.')
       await refresh('sync')
@@ -421,6 +445,7 @@ export function App() {
       : window.location.origin
     try {
       await Wardrive.startDrive({ apiUrl, token })
+      track('drive_started', { client: observerClient() })
       if (macApp && keepSensing && token) await Wardrive.setKeep({ keep: true, apiUrl, token })
     } catch (reason: unknown) {
       setError(driveError(reason))
@@ -482,6 +507,7 @@ export function App() {
     setFocus(null)
     setSyncedCount(0)
     setEraseStep(0)
+    track('account_reset', { server: !serverMissed })
     setNote(serverMissed
       ? sessionToken()
         ? 'Saved data on this device was deleted. The server was not running, so any copy there is still stored.'

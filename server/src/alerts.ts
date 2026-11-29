@@ -215,6 +215,15 @@ function siteEventsFor(
   }).slice(0, 15)
 }
 
+export function observerLink(campaign: 'weekly-review' | 'critical-alert'): string {
+  const params = new URLSearchParams({
+    utm_source: 'email',
+    utm_medium: 'email',
+    utm_campaign: campaign,
+  })
+  return `${appOrigin()}/app?${params}`
+}
+
 export function criticalShouldSend(status: string): boolean {
   return status === 'active'
 }
@@ -237,7 +246,7 @@ export function criticalAlertText(rows: { site: string; detail: string }[]): str
     '',
     ...rows.map((row) => `- ${row.site}: ${row.detail}`),
     '',
-    `Open the observer: ${appOrigin()}/app`,
+    `Open the observer: ${observerLink('critical-alert')}`,
     '',
     'Observer.to records public beacons only. It does not intercept protected Wi-Fi, Bluetooth connections, or cellular calls. It does not capture subscriber identities, transmit, jam, spoof, or track a person.',
   ].join('\n')
@@ -293,7 +302,7 @@ export function alertText(digest: AlertDigest): string {
     'Owned-network changes',
     owned,
     '',
-    `Open the observer: ${appOrigin()}/app`,
+    `Open the observer: ${observerLink('weekly-review')}`,
     '',
     'Observer.to records public beacons only. It does not intercept protected Wi-Fi, Bluetooth connections, or cellular calls. It does not capture subscriber identities, transmit, jam, spoof, or track a person.',
   ].join('\n')

@@ -1,6 +1,8 @@
 import type pg from 'pg'
+import { entitledPlan } from './comp.js'
 import { bssidHmac, decryptJson, encryptJson } from './crypto.js'
 import { consentMatches, isAdult } from '../../shared/legal.js'
+import { asAccountProfile, type AccountProfile } from '../../shared/profile.js'
 import { normalizeOwnedConsent, type OwnedConsent } from '../../shared/ownedNetwork.js'
 import { cleanPostalCode } from '../../shared/postal.js'
 import { indexedPlace, placeMatches, type IndexedPlace, type PlaceQuery, type StoredPlaceFields } from '../../shared/places.js'
@@ -389,3 +391,96 @@ function lines(rows: string[]): string {
   if (rows.length === 0) return 'No records.'
   return rows.join('\n')
 }
+
+export interface StoredProfile {
+  completed: boolean
+  completedAt: string | null
+  profile: AccountProfile | null
+}
+
+export async function profileFor(db: Db, userId: string): Promise<StoredProfile> {
+  const result = await db.query<{
+    profile_payload: Buffer | null
+    profile_nonce: Buffer | null
+    profile_completed_at: Date | null
+  }>(
+    `SELECT profile_payload, profile_nonce, profile_completed_at
+     FROM users WHERE id = $1`,
+    [userId],
+  )
+  const row = result.rows[0]
+  if (!row?.profile_payload || !row.profile_nonce || !row.profile_completed_at) {
+    return { completed: false, completedAt: null, profile: null }
+  }
+  const profile = asAccountProfile(decryptJson<unknown>(row.profile_payload, row.profile_nonce))
+  if (!profile) return { completed: false, completedAt: null, profile: null }
+  return { completed: true, completedAt: row.profile_completed_at.toISOString(), profile }
+}
+
+export async function saveProfile(db: Db, userId: string, profile: AccountProfile): Promise<StoredProfile> {
+  const sealed = encryptJson(profile)
+  const result = await db.query<{ profile_completed_at: Date }>(
+    `UPDATE users
+     SET profile_payload = $2, profile_nonce = $3, profile_completed_at = now()
+     WHERE id = $1
+     RETURNING profile_completed_at`,
+    [userId, sealed.payload, sealed.nonce],
+  )
+  const completedAt = result.rows[0]?.profile_completed_at.toISOString() ?? new Date().toISOString()
+  return { completed: true, completedAt, profile }
+}
+
+export interface AdminProfileRow {
+  id: string
+  email: string
+  createdAt: string
+  plan: string
+  status: string
+  profile: AccountProfile | null
+}
+
+export async function adminProfiles(db: Db): Promise<AdminProfileRow[]> {
+  const result = await db.query<{
+    id: string
+    email_payload: Buffer
+    email_nonce: Buffer
+    profile_payload: Buffer | null
+    profile_nonce: Buffer | null
+    profile_completed_at: Date | null
+    created_at: Date
+    status: string | null
+    plan: string | null
+    seat_quantity: number | null
+  }>(
+    `SELECT users.id,
+            users.email_payload,
+            users.email_nonce,
+            users.profile_payload,
+            users.profile_nonce,
+            users.profile_completed_at,
+            users.created_at,
+            subscriptions.status,
+            subscriptions.plan,
+            subscriptions.seat_quantity
+     FROM users
+     LEFT JOIN subscriptions ON subscriptions.user_id = users.id
+     ORDER BY users.created_at DESC
+     LIMIT 500`,
+  )
+  return result.rows.map((row) => {
+    const email = decryptJson<string>(row.email_payload, row.email_nonce)
+    const entitled = entitledPlan(email, row.status, row.plan, row.seat_quantity)
+    const profile = row.profile_payload && row.profile_nonce && row.profile_completed_at
+      ? asAccountProfile(decryptJson<unknown>(row.profile_payload, row.profile_nonce))
+      : null
+    return {
+      id: row.id,
+      email,
+      createdAt: row.created_at.toISOString(),
+      plan: entitled.plan,
+      status: entitled.status,
+      profile,
+    }
+  })
+}
+

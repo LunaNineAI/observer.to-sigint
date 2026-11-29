@@ -3,6 +3,7 @@ import type { CheckResult, CheckStatus, Finding, HostScanReport } from '../../sh
 import { findingSearchId, hostCheckSearchId } from '../../shared/search'
 import { useScrollToSearch } from '../searchFocus'
 import { lastHostScan, rememberHostScan } from '../searchMemory'
+import { track } from '../analytics'
 
 const STATUS_LABEL: Record<CheckStatus, string> = {
   clear: 'Clear',
@@ -28,6 +29,7 @@ export function HostScan({ focusId = null }: { focusId?: string | null }) {
       const next = await run()
       rememberHostScan(next)
       setReport(next)
+      track('host_scan_run')
     } catch (reason: unknown) {
       const raw = reason instanceof Error ? reason.message : 'The scan could not finish.'
       setError(raw.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, ''))

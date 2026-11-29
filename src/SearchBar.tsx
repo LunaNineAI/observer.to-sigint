@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { groupLabel, type SearchGroup, type SearchHit } from '../shared/search'
+import { track } from './analytics'
 
 export function SearchBar({
   query,
@@ -46,6 +47,7 @@ export function SearchBar({
   }
 
   function choose(hit: SearchHit) {
+    track('search_submitted', { tab: hit.tab })
     onChoose(hit)
     setOpen(false)
   }

@@ -3,11 +3,13 @@ import { createRoot } from 'react-dom/client'
 import 'leaflet/dist/leaflet.css'
 import { App } from './App'
 import { captureDemoQuery } from './demo'
+import { installTracker } from './analytics'
 import { LegalGate } from './LegalGate'
 import { Verify } from './Verify'
 import './styles.css'
 
 captureDemoQuery()
+installTracker()
 
 function Root() {
   const [path, setPath] = useState(window.location.pathname)

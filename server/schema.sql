@@ -99,6 +99,9 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS privacy_version text;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS privacy_accepted_at timestamptz;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS owned_addresses boolean NOT NULL DEFAULT false;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS owned_details boolean NOT NULL DEFAULT false;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_payload bytea;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_nonce bytea;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_completed_at timestamptz;
 
 CREATE TABLE IF NOT EXISTS device_profiles (
   user_id uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,

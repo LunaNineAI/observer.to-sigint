@@ -9,6 +9,7 @@ import { askAccount } from './ask.js'
 import { loginToken } from './auth.js'
 import { emailHmac } from './crypto.js'
 import { Store, type ScanInput } from './store.js'
+import { asAccountProfile } from '../../shared/profile.js'
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 for (const line of readFileSync(resolve(root, '.env'), 'utf8').split('\n')) {
@@ -211,6 +212,43 @@ try {
   assert.equal(await deliverCriticalAlerts(store, async () => {
     throw new Error('free account')
   }, plain.id), 0)
+
+  assert.equal((await store.profileFor(userA.id)).completed, false)
+  const profile = asAccountProfile({
+    firstName: 'Ada',
+    lastName: 'Lovelace',
+    title: 'Operator',
+    company: 'Harbor Annex',
+    website: 'https://harbor.example',
+    industry: 'hospitality',
+    companySize: '11-50',
+    linkedin: 'https://www.linkedin.com/in/ada',
+    x: '@ada_walks',
+    usecase: 'walk',
+    audience: 'organization',
+    placeCount: '2-5',
+    planNote: 'Walk the annex first',
+  })
+  assert.ok(profile)
+  const savedProfile = await store.saveProfile(userA.id, profile)
+  assert.equal(savedProfile.completed, true)
+  assert.equal(savedProfile.profile?.x, 'ada_walks')
+  const loadedProfile = await store.profileFor(userA.id)
+  assert.equal(loadedProfile.completed, true)
+  assert.equal(loadedProfile.profile?.company, 'Harbor Annex')
+  const listed = (await store.adminProfiles()).find((row) => row.id === userA.id)
+  assert.ok(listed)
+  assert.deepEqual(Object.keys(listed).sort(), ['createdAt', 'email', 'id', 'plan', 'profile', 'status'])
+  assert.equal(listed.email, userA.email)
+  assert.equal(listed.profile?.planNote, 'Walk the annex first')
+  const packed = JSON.stringify(listed)
+  assert.equal(packed.includes('Cafe WiFi'), false)
+  assert.equal(packed.includes('aa:bb:cc:dd:ee'), false)
+  assert.equal(packed.includes('"Office"'), false)
+  const code = await store.issueAnalyticsCode(userA.id)
+  assert.equal(await store.redeemAnalyticsCode(code), userA.id)
+  assert.equal(await store.redeemAnalyticsCode(code), null)
+  assert.equal(await store.redeemAnalyticsCode(''), null)
 
   await store.wipe(userA.id)
   const afterWipe = await deliverDueAlerts(store, async (message) => {

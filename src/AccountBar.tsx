@@ -1,10 +1,14 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { AccountScore } from '../shared/score'
 import { api, type Account } from './api'
+import { AccountProfileForm } from './AccountProfileForm'
+import { AccountProfiles } from './AccountProfiles'
+import { track } from './analytics'
 import { isDemoMode } from './demo'
 import { clearSession, sessionToken } from './session'
 import { Wardrive } from './native/drive'
 import { SignInForm } from './SignInForm'
+import { isCompEmail } from '../server/src/comp'
 
 const UPGRADE_DISMISSED = 'observer.upgrade.dismissed'
 
@@ -25,11 +29,20 @@ export function UpgradeBanner({ account }: { account: Account | null }) {
   const [busy, setBusy] = useState<'pro' | 'team' | null>(null)
   const [seats, setSeats] = useState(2)
 
-  if (dismissed || account?.alerts.status === 'active') return null
+  const visible = !dismissed && Boolean(account && account.alerts.status !== 'active')
+  const shown = useRef(false)
+  useEffect(() => {
+    if (!visible || shown.current) return
+    shown.current = true
+    track('upgrade_shown', { plan: account?.alerts.plan ?? 'free' })
+  }, [account, visible])
+
+  if (!visible) return null
 
   function dismiss() {
     localStorage.setItem(UPGRADE_DISMISSED, '1')
     setDismissed(true)
+    track('upgrade_dismissed')
   }
 
   async function upgrade(plan: 'pro' | 'team') {
@@ -39,8 +52,11 @@ export function UpgradeBanner({ account }: { account: Account | null }) {
     }
     setBusy(plan)
     setError('')
+    track('upgrade_clicked', { plan })
     try {
-      window.location.assign(await api.checkout(plan, plan === 'team' ? seats : 1))
+      const url = await api.checkout(plan, plan === 'team' ? seats : 1)
+      track('checkout_started', { plan })
+      window.location.assign(url)
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : 'Billing is unavailable')
       setBusy(null)
@@ -81,7 +97,8 @@ export function UpgradeBanner({ account }: { account: Account | null }) {
   )
 }
 
-export function AccountBar({ account }: { account: Account }) {
+export function AccountBar({ account: incoming }: { account: Account }) {
+  const [account, setAccount] = useState(incoming)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [score, setScore] = useState<AccountScore | null>(null)
@@ -89,12 +106,19 @@ export function AccountBar({ account }: { account: Account }) {
   const [current, setCurrent] = useState<string | null>(null)
   const [observationDays, setObservationDays] = useState(90)
   const [open, setOpen] = useState(false)
+  const [profilesOpen, setProfilesOpen] = useState(false)
+  const [profileOpen, setProfileOpen] = useState(false)
+  const staff = isCompEmail(account.email) && !isDemoMode()
   const canManage = account.alerts.portal
   const plan = account.alerts.status === 'active' && account.alerts.plan === 'team'
     ? 'Team is on.'
     : account.alerts.status === 'active'
       ? 'Pro is on.'
       : alertLabel(account.alerts.status)
+
+  useEffect(() => {
+    setAccount(incoming)
+  }, [incoming])
 
   useEffect(() => {
     if (isDemoMode()) return
@@ -122,6 +146,7 @@ export function AccountBar({ account }: { account: Account }) {
 
   async function revoke(id: string) {
     await api.revokeSession(id)
+    track('session_revoked')
     if (id === current) {
       await signOut()
       return
@@ -133,22 +158,39 @@ export function AccountBar({ account }: { account: Account }) {
 
   async function revokeAll() {
     await api.revokeAllSessions()
+    track('signed_out_everywhere')
     await signOut()
   }
 
   async function saveWindow(days: number) {
     const saved = await api.setRetention(days)
     setObservationDays(saved.observationDays)
+    track('retention_changed', { days: saved.observationDays })
   }
 
   async function openPortal() {
     setBusy(true)
     setError('')
     try {
-      window.location.assign(await api.portal())
+      const url = await api.portal()
+      track('portal_opened')
+      window.location.assign(url)
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : 'Billing is unavailable')
       setBusy(false)
+    }
+  }
+
+  async function openAnalytics() {
+    setError('')
+    try {
+      const url = await api.openAnalytics()
+      const opened = window.open(url, '_blank')
+      if (opened) opened.opener = null
+      else window.location.assign(url)
+    } catch (reason: unknown) {
+      setError(reason instanceof Error ? reason.message : 'Analytics could not be opened')
+      setOpen(true)
     }
   }
 
@@ -164,6 +206,9 @@ export function AccountBar({ account }: { account: Account }) {
         <span>{account.email}</span>
         <span>{plan}</span>
         {score && !isDemoMode() && <span>{score.points} points · {score.title}</span>}
+        {staff && <button type="button" onClick={() => void openAnalytics()}>Analytics</button>}
+        {staff && <button type="button" onClick={() => setProfilesOpen(true)}>Accounts</button>}
+        {!isDemoMode() && <button type="button" onClick={() => setProfileOpen((value) => !value)}>Profile</button>}
         <button type="button" aria-expanded={open} aria-controls="account-panel" onClick={() => setOpen((value) => !value)}>Account</button>
         <button type="button" onClick={() => void signOut()}>Sign out</button>
       </div>
@@ -198,6 +243,23 @@ export function AccountBar({ account }: { account: Account }) {
           {error && <p className="warn">{error}</p>}
         </div>
       )}
+      {profileOpen && (
+        <section className="account-profiles" aria-label="Your profile">
+          <div className="log-head">
+            <h2>Your profile</h2>
+            <button type="button" onClick={() => setProfileOpen(false)}>Close</button>
+          </div>
+          <AccountProfileForm
+            account={account}
+            initial={account.profile}
+            onSaved={(saved) => {
+              setAccount((current) => ({ ...current, profile: saved, profileCompleted: true }))
+              setProfileOpen(false)
+            }}
+          />
+        </section>
+      )}
+      {profilesOpen && <AccountProfiles onClose={() => setProfilesOpen(false)} />}
     </div>
   )
 }
@@ -246,6 +308,7 @@ function WorkspaceControls({ account }: { account: Account }) {
     setError('')
     try {
       await api.inviteMember(email, role)
+      track('invite_sent', { role })
       setEmail('')
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : 'The invite could not be sent')
@@ -256,6 +319,7 @@ function WorkspaceControls({ account }: { account: Account }) {
     setError('')
     try {
       await api.addClientWorkspace(clientName)
+      track('client_workspace_created')
       setClientName('')
       window.location.reload()
     } catch (reason: unknown) {
@@ -268,6 +332,7 @@ function WorkspaceControls({ account }: { account: Account }) {
     setSecret('')
     try {
       const saved = await api.addDestination(kind, target)
+      track('destination_added', { kind })
       setTarget('')
       if (saved.secret) setSecret(saved.secret)
       setDestinations(await api.destinations())
@@ -280,6 +345,7 @@ function WorkspaceControls({ account }: { account: Account }) {
     setError('')
     try {
       const saved = await api.createApiToken(label)
+      track('api_token_created')
       setToken(saved.token)
       setTokens(await api.apiTokens())
     } catch (reason: unknown) {
@@ -349,7 +415,10 @@ function WorkspaceControls({ account }: { account: Account }) {
               {destinations.map((row) => (
                 <li key={row.id}>
                   {row.kind}{row.lastError ? ` · ${row.lastError}` : ''}
-                  <button type="button" onClick={() => void api.removeDestination(row.id).then(() => api.destinations().then(setDestinations))}>Remove</button>
+                  <button type="button" onClick={() => void api.removeDestination(row.id).then(() => {
+                    track('destination_removed', { kind: row.kind })
+                    return api.destinations().then(setDestinations)
+                  })}>Remove</button>
                 </li>
               ))}
             </ul>

@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { api } from './api'
+import { track } from './analytics'
 
 export type AskDataset = 'wifi' | 'account'
 
@@ -21,6 +22,7 @@ export function AskBox({
     setError('')
     try {
       const reply = await api.ask(dataset, question)
+      track('ask_submitted', { dataset })
       setAnswer(reply.answer)
     } catch (reason: unknown) {
       setAnswer('')

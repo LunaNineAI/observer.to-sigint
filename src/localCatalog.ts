@@ -1,4 +1,5 @@
 import { api } from './api'
+import { countBand, track } from './analytics'
 import { isDemoMode } from './demo'
 import { demoScans } from './demoData'
 import { Wardrive } from './native/drive'
@@ -78,6 +79,7 @@ async function uploadPending(journal: JournalScan[]): Promise<{ journal: Journal
   const uploadedIds: string[] = []
   const bssids: string[] = []
   let stopped = false
+  let applied = false
   for (const scan of journal) {
     if (stopped || scan.uploaded) {
       next.push(scan)
@@ -85,7 +87,8 @@ async function uploadPending(journal: JournalScan[]): Promise<{ journal: Journal
     }
     try {
       const body = { ...scan, uploaded: undefined }
-      await api.scan(body)
+      const saved = await api.scan(body)
+      if (saved.applied) applied = true
       next.push({ ...scan, uploaded: true })
       uploadedIds.push(scan.scanId)
       for (const network of scan.networks) {
@@ -96,7 +99,10 @@ async function uploadPending(journal: JournalScan[]): Promise<{ journal: Journal
       stopped = true
     }
   }
-  if (uploadedIds.length > 0) await Wardrive.markUploaded({ scanIds: JSON.stringify(uploadedIds) })
+  if (uploadedIds.length > 0) {
+    await Wardrive.markUploaded({ scanIds: JSON.stringify(uploadedIds) })
+    track('scan_uploaded', { applied, count: countBand(uploadedIds.length) })
+  }
   return { journal: next, bssids, uploadedCount: uploadedIds.length }
 }
 
