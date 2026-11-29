@@ -7,7 +7,7 @@ import { estimateLabelSize, labelEdgeTowardAnchor, leaderIsClear, spreadLabels }
 import { channelLoadText } from '../../shared/qbss'
 import { placeCovers, postalCellKey, postalLabel, samePostalCell, unionPostalCodes } from '../../shared/postal'
 import type { CompactScan } from '../../shared/replay'
-import { roomSignals, SIGNAL_COLORS, stackFor, stackSignals, type SignalRow } from '../../shared/sources'
+import { roomSignals, SIGNAL_COLORS, SIGNAL_KINDS, stackFor, stackSignals, type SignalKind, type SignalRow } from '../../shared/sources'
 import { api, type WifiPlace } from '../api'
 import { AskBox } from '../AskBox'
 import { isDemoMode } from '../demo'
@@ -107,6 +107,14 @@ function pinForCard(map: MapState, pinKey: string): PinTarget | null {
     bestRssi: ap.best.bestRssi,
     lastSeen: ap.networks.map((network) => network.lastSeen).sort().at(-1) ?? null,
   }
+}
+
+function pinKind(map: MapState, key: string): SignalKind | null {
+  if (key === 'phone') return map.phone.lat != null && map.phone.lon != null ? 'gps' : null
+  if (map.accessPoints.some((item) => item.id === key)) return 'wifi'
+  if (map.advertisers.some((item) => item.id === key)) return 'bluetooth'
+  if ((map.cells ?? []).some((item) => item.key === key)) return 'cell'
+  return map.rooms.find((item) => item.id === key)?.originKind ?? null
 }
 
 function withRooms(signals: SignalRow[], rooms: Room[]): SignalRow[] {
@@ -243,6 +251,7 @@ export function DriveMap({
 }) {
   const demo = isDemoMode()
   const [areas, setAreas] = useState<{ label: string; area: RadioArea }[]>([])
+  const [kinds, setKinds] = useState<Set<SignalKind>>(() => new Set(SIGNAL_KINDS))
   const host = useRef<HTMLDivElement>(null)
   const leaflet = useRef<L.Map | null>(null)
   const layer = useRef<L.LayerGroup | null>(null)
@@ -328,7 +337,7 @@ export function DriveMap({
       return pin
     }
     const circleBssids = new Set(map.circle.map((network) => network.bssid))
-    if (map.phone.lat != null && map.phone.lon != null) {
+    if (kinds.has('gps') && map.phone.lat != null && map.phone.lon != null) {
       L.circle([map.phone.lat, map.phone.lon], {
         radius: map.radiusM,
         color: '#7dcea0',
@@ -349,7 +358,7 @@ export function DriveMap({
         if (target) void openCard(title, target)
       })
     }
-    for (const ap of map.accessPoints) {
+    if (kinds.has('wifi')) for (const ap of map.accessPoints) {
       const spot = located(ap.networks)
       if (!spot) continue
       const marker = L.circleMarker([spot.bestLat, spot.bestLon], {
@@ -366,7 +375,7 @@ export function DriveMap({
         if (target) void openCard(title, target)
       })
     }
-    for (const advertiser of map.advertisers) {
+    if (kinds.has('bluetooth')) for (const advertiser of map.advertisers) {
       const spot = located(advertiser.devices)
       if (!spot) continue
       const marker = L.circleMarker([spot.bestLat, spot.bestLon], {
@@ -381,7 +390,7 @@ export function DriveMap({
     }
     const folded = new Set([...roomsByAp.values()].flat())
     for (const room of map.rooms) {
-      if (room.lat == null || room.lon == null || folded.has(room)) continue
+      if (room.lat == null || room.lon == null || folded.has(room) || !kinds.has(room.originKind)) continue
       const marker = L.circleMarker([room.lat, room.lon], {
         radius: 6,
         color: SIGNAL_COLORS[room.originKind],
@@ -391,7 +400,7 @@ export function DriveMap({
       track(marker, nameFor(room.id, room.originLabel), room.id)
       marker.on('click', () => setPickedKey(room.id))
     }
-    for (const cell of map.cells ?? []) {
+    if (kinds.has('cell')) for (const cell of map.cells ?? []) {
       const serving = cell.role === 'serving'
       const color = SIGNAL_COLORS.cell
       const label = serving ? 'Serving tower' : 'Remote tower'
@@ -455,7 +464,7 @@ export function DriveMap({
       mapView.off('resize', layout)
       pins.current = []
     }
-  }, [map, roomsByAp, nameFor, nameForGroup, demo, areas])
+  }, [map, roomsByAp, nameFor, nameForGroup, demo, areas, kinds])
 
   useEffect(() => {
     if (demo || !sessionToken()) {
@@ -484,8 +493,14 @@ export function DriveMap({
     leaflet.current.flyTo([focus.lat, focus.lon], 17)
   }, [focus])
 
+  const revealedFocus = useRef<string | null>(null)
   useEffect(() => {
     if (!focusId || !map) return
+    const kind = pinKind(map, focusId)
+    if (kind && revealedFocus.current !== focusId) {
+      revealedFocus.current = focusId
+      setKinds((current) => current.has(kind) ? current : new Set([...current, kind]))
+    }
     setPickedKey(focusId)
     const ap = map.accessPoints.find((item) => item.id === focusId)
     if (!ap) return
@@ -493,6 +508,15 @@ export function DriveMap({
     const target = pinForCard(map, focusId)
     if (target) void openCard(title, target)
   }, [focusId, map, nameForGroup])
+
+  useEffect(() => {
+    if (!map || !pickedKey) return
+    const kind = pinKind(map, pickedKey)
+    if (kind && !kinds.has(kind)) {
+      setPickedKey(null)
+      setCard(null)
+    }
+  }, [map, pickedKey, kinds])
 
   useScrollToSearch(focusId)
 
@@ -726,7 +750,15 @@ export function DriveMap({
         />
       )}
       {!demo && !onMacApp() && <AskBox dataset="account" subscribed={subscribed} />}
-      <SignalLegend />
+      <SignalLegend selected={kinds} onToggle={(kind) => {
+        setKinds((current) => {
+          const next = new Set(current)
+          if (next.has(kind)) next.delete(kind)
+          else next.add(kind)
+          return next
+        })
+      }} />
+      {kinds.size === 0 && <p className="empty">No signal types selected.</p>}
       <div ref={host} className="map" />
       {pickedSignals.length > 0 && (
         <article className="card" data-search-id={pickedKey ?? undefined}>

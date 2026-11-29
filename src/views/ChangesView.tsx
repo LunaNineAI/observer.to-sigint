@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import type { Disposition, DispositionKind, DispositionStatus } from '../../shared/disposition'
-import type { ReviewRadio, WeeklyReview } from '../../shared/review'
+import { dispositionLabel, type Disposition, type DispositionKind, type DispositionStatus } from '../../shared/disposition'
+import type { ReviewOpen, ReviewRadio, ReviewSiteEvent, WeeklyReview } from '../../shared/review'
 import {
   changeEventSearchId,
   changeFindingSearchId,
@@ -11,6 +11,7 @@ import {
   changeWalkSearchId,
 } from '../../shared/search'
 import { api } from '../api'
+import { ActivityRow, shortWhen } from '../ActivityRow'
 import { useScrollToSearch } from '../searchFocus'
 import { isDemoMode } from '../demo'
 import { demoReview } from '../demoData'
@@ -73,6 +74,29 @@ export function ChangesView({
     return <section className="card"><h2>Changes</h2><p>Sign in to see the weekly review.</p></section>
   }
 
+  const events = [...(digest?.siteEvents ?? [])].sort(byAttention)
+  const criticalEvents = events.filter((row) => row.severity === 'critical')
+  const findings = digest?.siteFindings ?? []
+  const walks = digest?.overdueWalks ?? []
+  const openNetworks = digest?.openNetworks ?? []
+  const owned = digest?.ownedChanges ?? []
+  const highRisk = digest?.highRisk ?? []
+  const newRadios = digest?.newRadios ?? []
+  const newRemainder = digest?.newRadioRemainder ?? 0
+  const newTotal = digest
+    ? digest.newAccessPoints + digest.newAdvertisers + digest.newCells
+    : 0
+  const hasNew = newTotal > 0 || newRadios.length > 0 || newRemainder > 0
+  const hasAnything = digest != null && (
+    events.length > 0
+    || highRisk.length > 0
+    || findings.length > 0
+    || walks.length > 0
+    || openNetworks.length > 0
+    || owned.length > 0
+    || hasNew
+  )
+
   return (
     <section className="card">
       <div className="log-head">
@@ -104,60 +128,143 @@ export function ChangesView({
         </label>
       )}
       {error && <p className="warn">{error}</p>}
-      {digest && (
-        <>
-          <ReviewList title="Open networks" rows={digest.openNetworks.map((row) => ({
-            id: changeOpenSearchId(row.name, row.security),
-            text: `${row.name} (${row.security})`,
-          }))} />
-          <h2>High risk from public research</h2>
-          {digest.highRisk.length === 0 && <p className="empty">None</p>}
-          {digest.highRisk.map((row) => (
-            <div key={`${row.kind}:${row.id}:${row.name}`} data-search-id={changeRiskSearchId(row.kind, row.id, row.name)}>
-              <p>{row.name}: {row.reason}{row.status === 'verified' ? ' (verified)' : ''}</p>
-              {row.kind && row.id && (
-                <DispositionControl
-                  kind={row.kind}
-                  id={row.id}
-                  disposition={dispositions.find((item) => item.kind === row.kind && item.id === row.id) ?? null}
-                  onSave={onDisposition}
+      {digest && hasAnything && (
+        <ul className="summary-counts">
+          {criticalEvents.length > 0 && <li>{countLabel(criticalEvents.length, 'critical event')}</li>}
+          {highRisk.length > 0 && <li>{countLabel(highRisk.length, 'high-risk radio')}</li>}
+          {findings.length > 0 && <li>{countLabel(findings.length, 'finding')}</li>}
+          {walks.length > 0 && <li>{countLabel(walks.length, 'walk due', 'walks due')}</li>}
+          {openNetworks.length > 0 && <li>{countLabel(openNetworks.length, 'open network')}</li>}
+          {owned.length > 0 && <li>{countLabel(owned.length, 'owned-network change')}</li>}
+          {(newTotal || newRadios.length + newRemainder) > 0 && (
+            <li>{countLabel(newTotal || newRadios.length + newRemainder, 'new radio')}</li>
+          )}
+        </ul>
+      )}
+      {digest && !hasAnything && <p className="empty">Nothing new in this review.</p>}
+      {digest && events.length > 0 && (
+        <section className="review-section">
+          <h3>Site events</h3>
+          <ul className="activity-list">
+            {events.map((row) => {
+              const id = changeEventSearchId(row.site, row.label, row.at)
+              return (
+                <ActivityRow
+                  key={id}
+                  searchId={id}
+                  text={`${row.site}: ${row.label}`}
+                  when={row.at}
+                  chip={row.severity === 'critical' ? 'Critical' : 'Review'}
+                  critical={row.severity === 'critical'}
+                  forceOpen={focusId === id}
+                  details={<p>{row.bssid}. {new Date(row.at).toLocaleString()}.</p>}
                 />
-              )}
-            </div>
-          ))}
-          <h2>New since the previous review</h2>
+              )
+            })}
+          </ul>
+        </section>
+      )}
+      {digest && highRisk.length > 0 && (
+        <section className="review-section">
+          <h3>High risk from public research</h3>
+          <ul className="activity-list">
+            {highRisk.map((row) => {
+              const id = changeRiskSearchId(row.kind, row.id, row.name)
+              const disposition = row.kind && row.id
+                ? dispositions.find((item) => item.kind === row.kind && item.id === row.id) ?? null
+                : null
+              const status = disposition?.status ?? row.status
+              return (
+                <ActivityRow
+                  key={id}
+                  searchId={id}
+                  text={`${row.name}: ${row.reason}`}
+                  chip={status ? dispositionLabel(status) : 'Open'}
+                  critical
+                  forceOpen={focusId === id}
+                  details={row.kind && row.id ? (
+                    <DispositionControl
+                      compact
+                      kind={row.kind}
+                      id={row.id}
+                      disposition={disposition}
+                      onSave={onDisposition}
+                    />
+                  ) : undefined}
+                />
+              )
+            })}
+          </ul>
+        </section>
+      )}
+      {digest && findings.length > 0 && (
+        <ReviewList title="Site findings" rows={findings.map((row) => ({
+          id: changeFindingSearchId(row.site, row.label),
+          text: `${row.site}: ${row.label}`,
+        }))} />
+      )}
+      {digest && walks.length > 0 && (
+        <ReviewList title="Walks due" rows={walks.map((row) => ({
+          id: changeWalkSearchId(row.site, row.dueAt),
+          text: `${row.site} due ${new Date(row.dueAt).toLocaleDateString()}`,
+        }))} />
+      )}
+      {digest && openNetworks.length > 0 && (
+        <ReviewList title="Open networks" rows={openNetworks.map((row) => ({
+          id: changeOpenSearchId(row.name, row.security),
+          text: openNetworkText(row),
+        }))} />
+      )}
+      {digest && owned.length > 0 && (
+        <ReviewList title="Owned-network changes" rows={owned.map((row, index) => ({
+          id: changeOwnedSearchId(row.text, index),
+          text: row.text,
+        }))} />
+      )}
+      {digest && hasNew && (
+        <section className="review-section">
+          <h3>New since the previous review</h3>
           <ul className="diff-list">
             <li>Access points: {digest.newAccessPoints}</li>
             <li>Bluetooth advertisers: {digest.newAdvertisers}</li>
             <li>Towers: {digest.newCells}</li>
           </ul>
-          {(digest.newRadios ?? []).map((radio) => (
-            <p key={`${radio.kind}:${radio.id}`} data-search-id={changeRadioSearchId(radio.kind, radio.id)}>
-              <button type="button" onClick={() => onOpen(radio)}>{radio.label}</button>
-              {' '}{radio.kind} · first seen {new Date(radio.firstSeen).toLocaleString()}
-            </p>
-          ))}
-          {(digest.newRadioRemainder ?? 0) > 0 && <p className="note">{digest.newRadioRemainder} more new radios are in the download.</p>}
-          <ReviewList title="Walks due" rows={(digest.overdueWalks ?? []).map((row) => ({
-            id: changeWalkSearchId(row.site, row.dueAt),
-            text: `${row.site} due ${new Date(row.dueAt).toLocaleDateString()}`,
-          }))} />
-          <ReviewList title="Site findings" rows={(digest.siteFindings ?? []).map((row) => ({
-            id: changeFindingSearchId(row.site, row.label),
-            text: `${row.site}: ${row.label}`,
-          }))} />
-          <ReviewList title="Site events" rows={(digest.siteEvents ?? []).map((row) => ({
-            id: changeEventSearchId(row.site, row.label, row.at),
-            text: `${row.site}: ${row.label}`,
-          }))} />
-          <ReviewList title="Owned-network changes" rows={(digest.ownedChanges ?? []).map((row, index) => ({
-            id: changeOwnedSearchId(row.text, index),
-            text: row.text,
-          }))} />
-        </>
+          {newRadios.length > 0 && (
+            <ul className="activity-list">
+              {newRadios.map((radio) => {
+                const id = changeRadioSearchId(radio.kind, radio.id)
+                const seen = shortWhen(radio.firstSeen)
+                return (
+                  <li key={id} className="activity-row" data-search-id={id}>
+                    <div className="activity-toggle static">
+                      <button type="button" onClick={() => onOpen(radio)}>{radio.label}</button>
+                      <span className="activity-text">{radio.kind} · first seen</span>
+                      <time dateTime={radio.firstSeen} title={seen.full}>{seen.short}</time>
+                    </div>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+          {newRemainder > 0 && <p className="note">{newRemainder} more new radios are in the download.</p>}
+        </section>
       )}
     </section>
   )
+}
+
+function byAttention(a: ReviewSiteEvent, b: ReviewSiteEvent): number {
+  if (a.severity !== b.severity) return a.severity === 'critical' ? -1 : 1
+  return Date.parse(b.at) - Date.parse(a.at)
+}
+
+function openNetworkText(row: ReviewOpen): string {
+  const place = row.place ? ` at ${row.place}` : ''
+  return `${row.name} (${row.security})${place}`
+}
+
+function countLabel(count: number, singular: string, plural = `${singular}s`): string {
+  return `${count} ${count === 1 ? singular : plural}`
 }
 
 async function download(id: string, kind: 'md' | 'csv') {
@@ -172,11 +279,11 @@ async function download(id: string, kind: 'md' | 'csv') {
 
 function ReviewList({ title, rows }: { title: string; rows: { id: string; text: string }[] }) {
   return (
-    <div>
-      <h2>{title}</h2>
-      {rows.length === 0 ? <p className="empty">None</p> : (
-        <ul className="diff-list">{rows.map((row) => <li key={row.id} data-search-id={row.id}>{row.text}</li>)}</ul>
-      )}
-    </div>
+    <section className="review-section">
+      <h3>{title}</h3>
+      <ul className="activity-list">
+        {rows.map((row) => <ActivityRow key={row.id} searchId={row.id} text={row.text} />)}
+      </ul>
+    </section>
   )
 }

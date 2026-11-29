@@ -15,12 +15,14 @@ import {
   walkDue,
   walkIntervalDays,
   type HeardBeacon,
+  type SiteEvent,
   type SiteWalk,
   type SiteBoundary,
   type SiteClaim,
   type SiteDraft,
   type SiteRecord,
 } from '../../shared/sites'
+import { ActivityRow, shortWhen } from '../ActivityRow'
 import { api } from '../api'
 import { isDemoMode } from '../demo'
 import { demoSite } from '../demoData'
@@ -53,6 +55,7 @@ export function SitesView({
   const [name, setName] = useState('')
   const [radiusM, setRadiusM] = useState(150)
   const [boundary, setBoundary] = useState<SiteBoundary | null>(null)
+  const [creating, setCreating] = useState(false)
   const signedIn = Boolean(sessionToken())
   const site = sites.find((item) => item.id === selected) ?? null
   const points = useMemo(() => new Map(accessPointByBssid(accessPoints)), [accessPoints])
@@ -100,6 +103,7 @@ export function SitesView({
       const created = await api.createSite(draft)
       setName('')
       setBoundary(null)
+      setCreating(false)
       await load()
       setSelected(created.id)
     } catch (reason: unknown) {
@@ -134,27 +138,34 @@ export function SitesView({
       <p>A site is the radius or walk you are responsible for, and the radios you claim there.</p>
       {demo && <p className="owned-help">Sample site. Nothing is saved.</p>}
       {error && <p className="warn">{error}</p>}
-      {!demo && <div className="site-create">
-        <input aria-label="Site name" value={name} placeholder="Site name" maxLength={80} onChange={(event) => setName(event.target.value)} />
-        <label>
-          Radius
-          <input
-            aria-label="Site radius in meters"
-            type="number"
-            min={50}
-            max={2000}
-            value={radiusM}
-            onChange={(event) => {
-              setRadiusM(Number(event.target.value))
-              setBoundary(null)
-            }}
-          />
-        </label>
-        <button type="button" onClick={() => void useDrive()}>Use this drive</button>
-        <button type="button" onClick={() => void createSite()} disabled={busy}>{busy ? 'Saving…' : 'Save site'}</button>
-        {boundary?.kind === 'walk' && <p className="owned-help">{boundaryLabel(boundary)} selected.</p>}
-        {boundary == null && phone?.lat != null && <p className="owned-help">Radius uses the current position.</p>}
-      </div>}
+      {!demo && (
+        creating ? (
+          <div className="site-create">
+            <input aria-label="Site name" value={name} placeholder="Site name" maxLength={80} onChange={(event) => setName(event.target.value)} />
+            <label>
+              Radius
+              <input
+                aria-label="Site radius in meters"
+                type="number"
+                min={50}
+                max={2000}
+                value={radiusM}
+                onChange={(event) => {
+                  setRadiusM(Number(event.target.value))
+                  setBoundary(null)
+                }}
+              />
+            </label>
+            <button type="button" onClick={() => void useDrive()}>Use this drive</button>
+            <button type="button" onClick={() => void createSite()} disabled={busy}>{busy ? 'Saving…' : 'Save site'}</button>
+            <button type="button" onClick={() => setCreating(false)}>Cancel</button>
+            {boundary?.kind === 'walk' && <p className="owned-help">{boundaryLabel(boundary)} selected.</p>}
+            {boundary == null && phone?.lat != null && <p className="owned-help">Radius uses the current position.</p>}
+          </div>
+        ) : (
+          <button type="button" onClick={() => setCreating(true)}>New site</button>
+        )
+      )}
       {sites.length === 0 && <p className="empty">No sites yet.</p>}
       <div className="actions">
         {sites.map((item) => (
@@ -165,6 +176,7 @@ export function SitesView({
       </div>
       {site && (
         <SiteDetail
+          focusId={focusId}
           site={site}
           readOnly={demo}
           paid={paid}
@@ -185,6 +197,7 @@ export function SitesView({
 }
 
 function SiteDetail({
+  focusId = null,
   site,
   readOnly = false,
   paid = false,
@@ -194,6 +207,7 @@ function SiteDetail({
   onChange,
   onDelete,
 }: {
+  focusId?: string | null
   site: SiteRecord
   readOnly?: boolean
   paid?: boolean
@@ -209,10 +223,12 @@ function SiteDetail({
   const [everyDays, setEveryDays] = useState(String(walkIntervalDays(site)))
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [showExpected, setShowExpected] = useState(false)
   const due = walkDue(site)
   useEffect(() => {
     setClaims(site.claims)
     setEveryDays(String(walkIntervalDays(site)))
+    setShowExpected(false)
   }, [site])
   useEffect(() => {
     if (readOnly) {
@@ -334,58 +350,95 @@ function SiteDetail({
           days
         </label>
       )}
-      <h2>Walks</h2>
-      {walks.length === 0 ? <p className="empty">No stored walks in the observation window.</p> : (
-        <ul className="diff-list">
-          {walks.map((walk) => (
-            <li key={`${walk.startedAt}:${walk.walkedAt}`}>{new Date(walk.walkedAt).toLocaleString()} · {walk.heard.length} Wi-Fi · {walk.heardDevices?.length ?? 0} Bluetooth</li>
-          ))}
-        </ul>
-      )}
-      {(site.radios ?? []).some((radio) => radio.area) && (
-        <>
-          <h2>Approximate area</h2>
-          <ul className="diff-list">
-            {(site.radios ?? []).flatMap((radio) => radio.area ? [(
-              <li key={radio.bssid}>
-                {radio.ssid.trim() || radio.bssid}: approximate area from the walks, radius {Math.round(radio.area.radiusM)} m. Transmit power is unknown.
-              </li>
-            )] : [])}
-          </ul>
-        </>
-      )}
-      <h2>Events</h2>
-      {(site.events ?? []).length === 0 ? <p className="empty">None yet. A walk inside this site records arrivals, departures, and critical findings.</p> : (
-        <ul className="diff-list">
-          {[...(site.events ?? [])].reverse().map((event) => {
-            const radio = (site.radios ?? []).find((item) => item.bssid === event.bssid)
-            const first = radio?.firstSeen ?? event.at
-            const last = radio?.lastSeen ?? event.at
-            return (
-              <li key={`${event.kind}:${event.bssid}:${event.episode}`} className={event.severity === 'critical' ? 'warn' : undefined} data-search-id={eventSearchId(site.id, event.kind, event.bssid, event.episode)}>
-                {event.detail} ({event.bssid}). First seen {new Date(first).toLocaleString()}. Last seen {new Date(last).toLocaleString()}.
-                <DispositionControl
-                  kind="site_event"
-                  id={siteEventId(site.id, event)}
-                  disposition={dispositions.find((item) => item.kind === 'site_event' && item.id === siteEventId(site.id, event)) ?? null}
-                  onSave={onDisposition}
+      <section className="review-section">
+        <h3>Now</h3>
+        {diff.heardNotListed.length === 0 && diff.expectedMissing.length === 0 && diff.securityChanges.length === 0 && (
+          <p className="empty">{site.lastWalk ? 'No differences on the last walk.' : 'No walk yet.'}</p>
+        )}
+        {diff.heardNotListed.length > 0 && (
+          <>
+            <h3>Heard and not on the list</h3>
+            <ul className="activity-list">
+              {diff.heardNotListed.map((beacon) => (
+                <ActivityRow
+                  key={beacon.bssid}
+                  text={beacon.ssid || beacon.bssid}
+                  chip={beacon.security}
+                  details={<RowDisposition beacon={beacon} points={points} dispositions={dispositions} onDisposition={onDisposition} />}
                 />
-              </li>
-            )
-          })}
-        </ul>
-      )}
-      <DiffList title="Heard and expected" rows={diff.heardAndExpected.map((beacon) => `${beacon.ssid || beacon.bssid} (${beacon.security})`)} />
-      <DiffList title="Heard and not on the list" rows={diff.heardNotListed.map((beacon) => beacon.ssid || beacon.bssid)} />
-      {diff.heardNotListed.map((beacon) => (
-        <RowDisposition key={beacon.bssid} beacon={beacon} points={points} dispositions={dispositions} onDisposition={onDisposition} />
-      ))}
-      <DiffList title="Expected and missing" rows={diff.expectedMissing.map((claim) => claim.ssid || claim.bssid || 'Claimed radio')} />
-      <DiffList title="Security change" rows={diff.securityChanges.map(securityChangeText)} />
-      {diff.securityChanges.map((change) => (
-        <RowDisposition key={`security-${change.beacon.bssid}`} beacon={change.beacon} points={points} dispositions={dispositions} onDisposition={onDisposition} />
-      ))}
-      <h2>Claims</h2>
+              ))}
+            </ul>
+          </>
+        )}
+        {diff.expectedMissing.length > 0 && (
+          <>
+            <h3>Expected and missing</h3>
+            <ul className="activity-list">
+              {diff.expectedMissing.map((claim) => (
+                <ActivityRow key={claim.bssid ?? claim.ssid} text={claim.ssid || claim.bssid || 'Claimed radio'} />
+              ))}
+            </ul>
+          </>
+        )}
+        {diff.securityChanges.length > 0 && (
+          <>
+            <h3>Weaker security</h3>
+            <ul className="activity-list">
+              {diff.securityChanges.map((change) => (
+                <ActivityRow
+                  key={`security-${change.beacon.bssid}`}
+                  text={securityChangeText(change)}
+                  critical
+                  details={<RowDisposition beacon={change.beacon} points={points} dispositions={dispositions} onDisposition={onDisposition} />}
+                />
+              ))}
+            </ul>
+          </>
+        )}
+        {diff.heardAndExpected.length > 0 && (
+          <>
+            <button type="button" className="view-more" onClick={() => setShowExpected((current) => !current)}>
+              {diff.heardAndExpected.length} claimed radio{diff.heardAndExpected.length === 1 ? '' : 's'} heard
+            </button>
+            {showExpected && (
+              <ul className="activity-list">
+                {diff.heardAndExpected.map((beacon) => (
+                  <ActivityRow key={beacon.bssid} text={`${beacon.ssid || beacon.bssid} (${beacon.security})`} />
+                ))}
+              </ul>
+            )}
+          </>
+        )}
+      </section>
+      <ActivityLog
+        site={site}
+        focusId={focusId}
+        dispositions={dispositions}
+        onDisposition={onDisposition}
+      />
+      <details className="site-history">
+        <summary>History</summary>
+        {walks.length <= 1 ? <p className="empty">No earlier walks.</p> : (
+          <ul className="diff-list">
+            {walks.slice(1).map((walk) => (
+              <li key={`${walk.startedAt}:${walk.walkedAt}`}>{new Date(walk.walkedAt).toLocaleString()} · {walk.heard.length} Wi-Fi · {walk.heardDevices?.length ?? 0} Bluetooth</li>
+            ))}
+          </ul>
+        )}
+        {(site.radios ?? []).some((radio) => radio.area) && (
+          <>
+            <p className="owned-help">Transmit power is unknown. The radius is the spread of the walks.</p>
+            <ul className="diff-list">
+              {(site.radios ?? []).flatMap((radio) => radio.area ? [(
+                <li key={radio.bssid}>
+                  {radio.ssid.trim() || radio.bssid}: approximate area, radius {Math.round(radio.area.radiusM)} m.
+                </li>
+              )] : [])}
+            </ul>
+          </>
+        )}
+      </details>
+      <h3>Claims</h3>
       <p className="owned-help">Claiming a BSSID arms evil-twin and channel checks for that radio.</p>
       {heard.length === 0 && <p className="empty">Walk this site to hear beacons, then claim the ones you are responsible for.</p>}
       {groups.map((group) => {
@@ -411,7 +464,7 @@ function SiteDetail({
             {group.beacons.map((beacon) => (
               <label key={beacon.bssid} data-search-id={claimSearchId(site.id, beacon.bssid, beacon.ssid)}>
                 <input type="checkbox" checked={claimedBssid(beacon.bssid)} disabled={readOnly} onChange={() => toggleBssid(beacon, baseline)} />
-                {beacon.bssid} ({beacon.security}). Claim this BSSID to arm evil-twin and channel checks.
+                {beacon.bssid} ({beacon.security})
               </label>
             ))}
           </div>
@@ -436,19 +489,147 @@ function RowDisposition({
 }) {
   const id = points.get(beacon.bssid)?.id ?? beacon.bssid
   const disposition = dispositions.find((item) => item.kind === 'ap' && item.id === id) ?? null
-  return <DispositionControl kind="ap" id={id} disposition={disposition} onSave={onDisposition} />
+  return <DispositionControl compact kind="ap" id={id} disposition={disposition} onSave={onDisposition} />
 }
 
-function DiffList({ title, rows }: { title: string; rows: string[] }) {
+function ActivityLog({
+  site,
+  focusId,
+  dispositions,
+  onDisposition,
+}: {
+  site: SiteRecord
+  focusId: string | null
+  dispositions: Disposition[]
+  onDisposition: (kind: DispositionKind, id: string, status: DispositionStatus | null, note: string) => Promise<void>
+}) {
+  const [filter, setFilter] = useState<'critical' | 'review' | 'all'>('critical')
+  const [openRadio, setOpenRadio] = useState<string | null>(null)
+  const [openEvent, setOpenEvent] = useState<string | null>(null)
+  const events = site.events ?? []
+  useEffect(() => {
+    if (!focusId) return
+    const match = events.find((event) => eventSearchId(site.id, event.kind, event.bssid, event.episode) === focusId)
+    if (!match) return
+    setFilter(match.severity === 'critical' ? 'critical' : match.severity === 'review' ? 'review' : 'all')
+    setOpenRadio(match.bssid)
+    setOpenEvent(eventKey(match))
+  }, [focusId, site.id, events])
+  const shown = [...events].reverse().filter((event) => filter === 'all' || event.severity === filter)
+  const groups: { bssid: string; events: SiteEvent[] }[] = []
+  for (const event of shown) {
+    const group = groups.find((item) => item.bssid === event.bssid)
+    if (group) group.events.push(event)
+    else groups.push({ bssid: event.bssid, events: [event] })
+  }
   return (
-    <div>
-      <h2>{title}</h2>
-      {rows.length === 0 ? <p className="empty">None</p> : (
-        <ul className="diff-list">
-          {rows.map((row) => <li key={row}>{row}</li>)}
+    <section className="review-section">
+      <h3>Activity</h3>
+      <div className="activity-filters">
+        {(['critical', 'review', 'all'] as const).map((value) => (
+          <button
+            key={value}
+            type="button"
+            className={filter === value ? 'filter-chip active' : 'filter-chip'}
+            aria-pressed={filter === value}
+            onClick={() => setFilter(value)}
+          >
+            {value === 'all' ? 'All' : value === 'critical' ? 'Critical' : 'Review'}
+          </button>
+        ))}
+      </div>
+      {events.length === 0 && <p className="empty">None yet. A walk inside this site records arrivals, departures, and critical findings.</p>}
+      {events.length > 0 && groups.length === 0 && (
+        <p className="empty">{filter === 'critical' ? 'No critical events.' : filter === 'review' ? 'No review events.' : 'No events.'}</p>
+      )}
+      {groups.length > 0 && (
+        <ul className="activity-list">
+          {groups.map((group) => {
+            const [latest, ...earlier] = group.events
+            const radio = (site.radios ?? []).find((item) => item.bssid === group.bssid)
+            const name = latest.ssid.trim() || radio?.ssid.trim() || group.bssid
+            const sentence = activitySentence(name, latest.detail)
+            const open = openRadio === group.bssid
+            const headlineId = eventSearchId(site.id, latest.kind, latest.bssid, latest.episode)
+            return (
+              <li key={group.bssid} className={latest.severity === 'critical' ? 'activity-row critical' : 'activity-row'} data-search-id={headlineId}>
+                <button
+                  type="button"
+                  className="activity-toggle"
+                  aria-expanded={open}
+                  title={shortWhen(latest.at).full}
+                  onClick={() => setOpenRadio(open ? null : group.bssid)}
+                >
+                  <span className="activity-text"><strong>{sentence.name}</strong>{sentence.rest ? ` ${sentence.rest}` : ''}</span>
+                  <span className="activity-chip">{latest.severity === 'critical' ? 'Critical' : 'Review'}</span>
+                  <time dateTime={latest.at}>{shortWhen(latest.at).short}</time>
+                </button>
+                {open && (
+                  <div className="activity-details">
+                    <p>
+                      {group.bssid}. First seen {new Date(radio?.firstSeen ?? latest.at).toLocaleString()}. Last seen {new Date(radio?.lastSeen ?? latest.at).toLocaleString()}.
+                    </p>
+                    <EventDisposition siteId={site.id} event={latest} dispositions={dispositions} onDisposition={onDisposition} />
+                    {earlier.map((event) => {
+                      const id = eventSearchId(site.id, event.kind, event.bssid, event.episode)
+                      const key = eventKey(event)
+                      const expanded = openEvent === key
+                      const when = shortWhen(event.at)
+                      return (
+                        <div key={key} className="earlier-event" data-search-id={id}>
+                          <button type="button" className="activity-toggle" title={when.full} aria-expanded={expanded} onClick={() => setOpenEvent(expanded ? null : key)}>
+                            <span className="activity-text">{event.detail}</span>
+                            <span className="activity-chip">{event.severity === 'critical' ? 'Critical' : 'Review'}</span>
+                            <time dateTime={event.at}>{when.short}</time>
+                          </button>
+                          {expanded && <EventDisposition siteId={site.id} event={event} dispositions={dispositions} onDisposition={onDisposition} />}
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </li>
+            )
+          })}
         </ul>
       )}
-    </div>
+    </section>
+  )
+}
+
+function eventKey(event: SiteEvent): string {
+  return `${event.kind}:${event.bssid}:${event.episode}`
+}
+
+function activitySentence(name: string, detail: string): { name: string; rest: string } {
+  const sentence = detail.trim()
+  const prefix = name.trim()
+  if (prefix && sentence.toLowerCase().startsWith(prefix.toLowerCase())) {
+    return { name: prefix, rest: sentence.slice(prefix.length).trim() }
+  }
+  return { name: prefix, rest: sentence }
+}
+
+function EventDisposition({
+  siteId,
+  event,
+  dispositions,
+  onDisposition,
+}: {
+  siteId: string
+  event: SiteEvent
+  dispositions: Disposition[]
+  onDisposition: (kind: DispositionKind, id: string, status: DispositionStatus | null, note: string) => Promise<void>
+}) {
+  const id = siteEventId(siteId, event)
+  return (
+    <DispositionControl
+      compact
+      kind="site_event"
+      id={id}
+      disposition={dispositions.find((item) => item.kind === 'site_event' && item.id === id) ?? null}
+      onSave={onDisposition}
+    />
   )
 }
 

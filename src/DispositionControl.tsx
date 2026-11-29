@@ -6,6 +6,7 @@ export function DispositionControl({
   id,
   disposition,
   onSave,
+  compact = false,
 }: {
   kind: DispositionKind
   id: string
@@ -17,6 +18,7 @@ export function DispositionControl({
     note: string,
     extra?: { model?: string; firmware?: string; assignee?: string; dueAt?: string | null },
   ) => Promise<void>
+  compact?: boolean
 }) {
   const [status, setStatus] = useState<DispositionStatus | ''>(disposition?.status ?? '')
   const [note, setNote] = useState(disposition?.note ?? '')
@@ -26,6 +28,7 @@ export function DispositionControl({
   const [dueAt, setDueAt] = useState(disposition?.dueAt ?? '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [formOpen, setFormOpen] = useState(!compact)
   useEffect(() => {
     setStatus(disposition?.status ?? '')
     setNote(disposition?.note ?? '')
@@ -50,6 +53,15 @@ export function DispositionControl({
     } finally {
       setBusy(false)
     }
+  }
+
+  const label = disposition?.status ? dispositionLabel(disposition.status) : 'Open'
+  if (compact && !formOpen) {
+    return (
+      <div className="disposition">
+        <button type="button" onClick={() => setFormOpen(true)}>Disposition: {label}</button>
+      </div>
+    )
   }
 
   return (

@@ -1,12 +1,37 @@
 import { useState } from 'react'
 import { shownReasons, type Disposition } from '../shared/disposition'
-import { SIGNAL_COLORS, SIGNAL_NAMES, signalKinds, type SignalRow } from '../shared/sources'
+import { SIGNAL_COLORS, SIGNAL_NAMES, signalKinds, type SignalKind, type SignalRow } from '../shared/sources'
 import type { DeviceEnrichment, EvidenceSource } from './types'
 
-export function SignalLegend() {
+export function SignalLegend({
+  selected,
+  onToggle,
+}: {
+  selected?: ReadonlySet<SignalKind>
+  onToggle?: (kind: SignalKind) => void
+} = {}) {
+  const kinds = ['wifi', 'bluetooth', 'gps', 'cell'] as const
+  if (selected && onToggle) {
+    return (
+      <div className="legend-filters" role="group" aria-label="Signal types">
+        {kinds.map((kind) => (
+          <button
+            key={kind}
+            type="button"
+            className={selected.has(kind) ? 'filter-chip active' : 'filter-chip'}
+            aria-pressed={selected.has(kind)}
+            onClick={() => onToggle(kind)}
+          >
+            <i style={{ background: SIGNAL_COLORS[kind] }} />
+            {SIGNAL_NAMES[kind]}
+          </button>
+        ))}
+      </div>
+    )
+  }
   return (
     <ul className="legend">
-      {(['wifi', 'bluetooth', 'gps', 'cell'] as const).map((kind) => (
+      {kinds.map((kind) => (
         <li key={kind}><i style={{ background: SIGNAL_COLORS[kind] }} />{SIGNAL_NAMES[kind]}</li>
       ))}
     </ul>
