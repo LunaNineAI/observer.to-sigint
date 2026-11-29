@@ -5,7 +5,7 @@ import { Agent } from 'node:https'
 import { hostname } from 'node:os'
 import { join, resolve } from 'node:path'
 import { request as httpsRequest } from 'node:https'
-import { app, BrowserWindow, ipcMain, Notification, powerSaveBlocker } from 'electron'
+import { app, BrowserWindow, ipcMain, nativeImage, Notification, powerSaveBlocker } from 'electron'
 import { CatalogStore, type StoredScan } from './catalog'
 import { bindBaselineFiles, discardBaselineFile } from './baseline'
 import { clearStoredConnections, readSecureConnections, readStoredConnections, reviewStoredConnections } from './connections'
@@ -709,6 +709,13 @@ function registerIpc(): void {
   ipcMain.handle('processes:clear', () => clearStoredProcesses(processFileSet()))
 }
 
+function windowIcon() {
+  const path = join(app.getAppPath(), 'build', 'icon.png')
+  if (!existsSync(path)) return undefined
+  const image = nativeImage.createFromPath(path)
+  return image.isEmpty() ? undefined : image
+}
+
 async function openWindow(): Promise<void> {
   const directory = app.getPath('userData')
   mkdirSync(directory, { recursive: true })
@@ -725,11 +732,14 @@ async function openWindow(): Promise<void> {
   const ui = await listen(join(app.getAppPath(), 'dist'), origin, agent)
   serverClose = ui.close
   uiPort = ui.port
+  const icon = windowIcon()
+  if (icon && process.platform === 'darwin') app.dock?.setIcon(icon)
   window = new BrowserWindow({
     width: 1200,
     height: 800,
     title: 'Observer.to',
     backgroundColor: '#111214',
+    ...(icon ? { icon } : {}),
     webPreferences: {
       preload: join(__dirname, 'preload.cjs'),
       contextIsolation: true,

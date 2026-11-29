@@ -6,7 +6,10 @@ export default function TermsPage() {
   return (
     <main>
       <p className="note">
-        <a href="/">Observer.to</a>
+        <a className="brand" href="/">
+          <img src="/brand/mark.png" alt="" width={28} height={28} />
+          Observer.to
+        </a>
         {" · "}
         <a href="/privacy">Privacy Policy</a>
       </p>

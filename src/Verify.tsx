@@ -3,6 +3,7 @@ import { Capacitor } from '@capacitor/core'
 import { api } from './api'
 import { clearDemo } from './demo'
 import { setSession } from './session'
+import { BrandMark } from './BrandMark'
 
 function clientKind(): 'web' | 'mac' | 'android' {
   if (window.wifiMapping) return 'mac'
@@ -47,10 +48,7 @@ export function Verify() {
   return (
     <main className="home">
       <header>
-        <div>
-          <p className="eyebrow">Legal purple team</p>
-          <h1>Observer.to</h1>
-        </div>
+        <BrandMark eyebrow="Legal purple team" />
       </header>
       <p className="lede">{message}</p>
     </main>

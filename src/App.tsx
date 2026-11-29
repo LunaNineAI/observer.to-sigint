@@ -4,6 +4,7 @@ import type { Disposition, DispositionKind, DispositionStatus } from '../shared/
 import { useLabels } from './labels'
 import { api } from './api'
 import { AccountBar, UpgradeBanner, alertLabel, paidAccount, useAccount } from './AccountBar'
+import { BrandMark } from './BrandMark'
 import { isDemoMode, isEmbedMode, leaveDemo } from './demo'
 import { sessionToken } from './session'
 import { loadView, type RefreshMode } from './localCatalog'
@@ -436,10 +437,7 @@ export function App() {
         <UpgradeBanner account={account} />
       )}
       {!embed && <header>
-        <div>
-          <p className="eyebrow">Omnidirectional range</p>
-          <h1>Observer.to</h1>
-        </div>
+        <BrandMark eyebrow="Omnidirectional range" />
         {account && <AccountBar account={account} />}
         {demo ? (
           <p className="note">This is a sample walk. Drives and deletion are off.</p>

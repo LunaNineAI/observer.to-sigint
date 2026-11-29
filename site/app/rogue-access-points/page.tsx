@@ -9,7 +9,12 @@ export const metadata: Metadata = {
 export default function RoguePage() {
   return (
     <main>
-      <p className="note"><a href="/">Observer.to</a></p>
+      <p className="note">
+        <a className="brand" href="/">
+          <img src="/brand/mark.png" alt="" width={28} height={28} />
+          Observer.to
+        </a>
+      </p>
       <header>
         <div>
           <p className="eyebrow">A place you are responsible for</p>

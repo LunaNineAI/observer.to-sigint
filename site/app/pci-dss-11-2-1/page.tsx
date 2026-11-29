@@ -9,7 +9,12 @@ export const metadata: Metadata = {
 export default function PciPage() {
   return (
     <main>
-      <p className="note"><a href="/">Observer.to</a></p>
+      <p className="note">
+        <a className="brand" href="/">
+          <img src="/brand/mark.png" alt="" width={28} height={28} />
+          Observer.to
+        </a>
+      </p>
       <header>
         <div>
           <p className="eyebrow">PCI DSS 11.2.1</p>

@@ -1,14 +1,12 @@
 import { AccountBar, useAccount } from './AccountBar'
+import { BrandMark } from './BrandMark'
 
 export function Home() {
   const account = useAccount()
   return (
     <main className="home">
       <header>
-        <div>
-          <p className="eyebrow">Legal purple team</p>
-          <h1>Observer.to</h1>
-        </div>
+        <BrandMark eyebrow="Legal purple team" />
         {account && <AccountBar account={account} />}
       </header>
       <p className="lede">

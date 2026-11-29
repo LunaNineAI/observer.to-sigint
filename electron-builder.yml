@@ -19,6 +19,7 @@ extraResources:
     filter:
       - ca.crt
 mac:
+  icon: build/icon.png
   hardenedRuntime: true
   notarize: false
   entitlements: electron/entitlements.mac.plist

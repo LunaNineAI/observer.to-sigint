@@ -13,6 +13,9 @@ export default function Page() {
     <main>
       <header>
         <div>
+          <a className="brand lockup" href="/">
+            <img src="/brand/lockup.png" alt="Observer.to" width={180} height={180} />
+          </a>
           <p className="eyebrow">Quarterly rogue access point evidence</p>
           <h1>Know if someone planted an access point in your office.</h1>
         </div>
