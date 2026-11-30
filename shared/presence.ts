@@ -1,5 +1,22 @@
 import { groupAccessPoints, groupAdvertisers, type DeviceLike, type WifiLike } from './accessPoints.js'
 
+type CatalogAccessPoint = { id: string; networks: readonly { bssid: string }[] }
+
+export function catalogAccessPointId(
+  ap: { id: string; networks: readonly { bssid: string }[] },
+  catalog: readonly CatalogAccessPoint[],
+): string {
+  const byBssid = new Map<string, string>()
+  for (const known of catalog) {
+    for (const network of known.networks) byBssid.set(network.bssid.toLowerCase(), known.id)
+  }
+  for (const network of ap.networks) {
+    const id = byBssid.get(network.bssid.toLowerCase())
+    if (id) return id
+  }
+  return ap.id
+}
+
 export interface PresenceHit {
   kind: 'ap' | 'adv'
   id: string
@@ -22,9 +39,17 @@ export function newlyHeard(known: ReadonlySet<string>, heard: readonly PresenceH
   return fresh
 }
 
-export function heardPresence(networks: WifiLike[], devices: DeviceLike[]): PresenceHit[] {
+export function heardPresence(
+  networks: WifiLike[],
+  devices: DeviceLike[],
+  catalog: readonly CatalogAccessPoint[] = [],
+): PresenceHit[] {
   return [
-    ...groupAccessPoints(networks).map((ap) => ({ kind: 'ap' as const, id: ap.id, label: ap.label })),
+    ...groupAccessPoints(networks).map((ap) => ({
+      kind: 'ap' as const,
+      id: catalogAccessPointId(ap, catalog),
+      label: ap.label,
+    })),
     ...groupAdvertisers(devices).map((group) => ({ kind: 'adv' as const, id: group.id, label: group.label })),
   ]
 }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { groupAccessPoints } from '../shared/accessPoints'
-import { heardPresence, newlyHeard, presenceKey } from '../shared/presence'
+import { catalogAccessPointId, heardPresence, newlyHeard, presenceKey } from '../shared/presence'
 import { arrivalNotice, pointInSite, type SiteRecord, type SiteWalk } from '../shared/sites'
 import type { Disposition, DispositionKind, DispositionStatus } from '../shared/disposition'
 import { useLabels } from './labels'
@@ -283,9 +283,10 @@ export function App() {
   useEffect(() => {
     if (!map || !range) return
     const grouped = groupAccessPoints(range.heard)
-    const heard = heardPresence(range.heard, range.heardDevices ?? [])
+    const accessPoints = map.accessPoints
+    const heard = heardPresence(range.heard, range.heardDevices ?? [], accessPoints)
     const catalog = new Set<string>([
-      ...map.accessPoints.map((ap) => presenceKey({ kind: 'ap', id: ap.id })),
+      ...accessPoints.map((ap) => presenceKey({ kind: 'ap', id: ap.id })),
       ...map.advertisers.map((group) => presenceKey({ kind: 'adv', id: group.id })),
     ])
     if (knownPresence.current == null) {
@@ -302,7 +303,7 @@ export function App() {
     const notices: SiteArrival[] = []
     for (const hit of fresh) {
       if (hit.kind !== 'ap') continue
-      const ap = grouped.find((item) => item.id === hit.id)
+      const ap = grouped.find((item) => catalogAccessPointId(item, accessPoints) === hit.id)
       if (!ap) continue
       const notice = arrivalNotice({
         ssids: ap.ssids,

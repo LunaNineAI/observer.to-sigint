@@ -186,14 +186,14 @@ assert.equal(stayed.radios.find((radio) => radio.bssid === 'aa:bb:cc:dd:ee:01')?
 assert.equal(stayed.radios.find((radio) => radio.bssid === 'aa:bb:cc:dd:ee:01')?.misses, 0)
 
 const stranger = visit(office, 0, [
-  { bssid: 'aa:bb:cc:dd:ee:10', ssid: 'Office', security: 'open', channel: 1 },
+  { bssid: 'b0:11:22:33:44:55', ssid: 'Office', security: 'open', channel: 1 },
   { bssid: 'aa:bb:cc:dd:ee:11', ssid: 'Guest', security: 'wpa2', channel: 11 },
 ])
 const twin = stranger.events.find((event) => event.kind === 'evil_twin')
 assert.equal(twin?.severity, 'critical')
-assert.equal(twin?.bssid, 'aa:bb:cc:dd:ee:10')
+assert.equal(twin?.bssid, 'b0:11:22:33:44:55')
 assert.equal(stranger.events.some((event) => event.kind === 'evil_twin' && event.bssid === 'aa:bb:cc:dd:ee:11'), false)
-assert.equal(stranger.events.some((event) => event.kind === 'open' && event.bssid === 'aa:bb:cc:dd:ee:10'), true)
+assert.equal(stranger.events.some((event) => event.kind === 'open' && event.bssid === 'b0:11:22:33:44:55'), true)
 assert.equal(reviewSiteEvents(stranger, null).some((event) => event.kind === 'arrived' && event.bssid === 'aa:bb:cc:dd:ee:11'), true)
 
 const hidden = visit(office, 0, [{ bssid: 'aa:bb:cc:dd:ee:12', ssid: '', security: 'wpa2' }])
@@ -393,5 +393,98 @@ assert.equal(arrivalNotice({
   lat: 48,
   lon: -122.35,
 }), null)
+
+const rohanClaim: SiteRecord = {
+  ...office,
+  claims: [{ ssid: 'Routers of Rohan', bssid: 'fa:d0:0e:b4:d9:51', baseline: 'wpa3' }],
+}
+const rohan = visit(rohanClaim, 0, [
+  { bssid: 'fa:d0:0e:b4:d9:51', ssid: 'Routers of Rohan', security: 'wpa3', channel: 6 },
+  { bssid: 'fa:d0:0e:bb:d9:52', ssid: 'Routers of Rohan', security: 'owe', channel: 44 },
+])
+assert.equal(rohan.events.some((event) => event.kind === 'evil_twin'), false)
+assert.equal(rohan.events.some((event) => event.kind === 'unclaimed'), false)
+assert.equal(rohan.events.filter((event) => event.kind === 'arrived').length, 1)
+assert.equal(rohan.radios.length, 2)
+assert.equal(rohan.events.some((event) => event.kind === 'channel'), false)
+
+const openBand = visit(rohanClaim, 0, [
+  { bssid: 'fa:d0:0e:bb:d9:52', ssid: 'Routers of Rohan', security: 'open', channel: 44 },
+])
+assert.equal(openBand.events.some((event) => event.kind === 'evil_twin'), false)
+assert.equal(openBand.events.some((event) => event.kind === 'unclaimed'), false)
+assert.equal(openBand.events.some((event) => event.kind === 'open' && event.bssid === 'fa:d0:0e:bb:d9:52'), true)
+
+const both = visit(office, 0, [
+  { bssid: 'fa:d0:0e:b4:d9:51', ssid: 'Neighbor', security: 'wpa2', channel: 6 },
+  { bssid: 'fa:d0:0e:bb:d9:52', ssid: 'Neighbor', security: 'wpa2', channel: 44 },
+])
+assert.equal(both.events.filter((event) => event.kind === 'arrived').length, 1)
+assert.equal(both.events.filter((event) => event.kind === 'unclaimed').length, 1)
+assert.equal(both.radios.length, 2)
+const secondLater = visit(both, 10, [
+  { bssid: 'fa:d0:0e:bb:d9:52', ssid: 'Neighbor', security: 'wpa2', channel: 44 },
+])
+assert.equal(secondLater.events.filter((event) => event.kind === 'arrived').length, 1)
+assert.equal(secondLater.events.filter((event) => event.kind === 'unclaimed').length, 1)
+
+const otherName = visit(rohanClaim, 0, [
+  { bssid: 'f2:d0:0e:b4:d9:51', ssid: 'xfinitywifi', security: 'open', channel: 6 },
+])
+assert.equal(otherName.events.some((event) => event.kind === 'unclaimed' && event.ssid === 'xfinitywifi'), true)
+assert.equal(otherName.events.some((event) => event.kind === 'open_network'), true)
+assert.equal(otherName.events.some((event) => event.kind === 'evil_twin'), false)
+
+let cafeReturn = visit(office, 0, [{ bssid: 'de:ad:be:ef:00:21', ssid: 'Lobby Open', security: 'open', channel: 1 }])
+assert.equal(cafeReturn.events.filter((event) => event.kind === 'open_network').length, 1)
+cafeReturn = visit(cafeReturn, 31, [])
+cafeReturn = visit(cafeReturn, 62, [])
+cafeReturn = visit(cafeReturn, 93, [])
+const cafeBack = visit(cafeReturn, 124, [{ bssid: 'de:ad:be:ef:00:21', ssid: 'Lobby Open', security: 'open', channel: 1 }])
+assert.equal(cafeBack.events.filter((event) => event.kind === 'open_network').length, 1)
+assert.equal(cafeBack.events.some((event) => event.detail === 'Heard again after leaving'), false)
+assert.equal(cafeBack.radios.find((radio) => radio.bssid === 'de:ad:be:ef:00:21')?.departedAt, null)
+const cafeStays = visit(cafeBack, 130, [{ bssid: 'de:ad:be:ef:00:21', ssid: 'Lobby Open', security: 'open', channel: 1 }])
+assert.equal(cafeStays.events.filter((event) => event.kind === 'open_network').length, 1)
+
+const knownNeighbor: SiteRecord = {
+  ...office,
+  radios: [{
+    bssid: 'fa:d0:0e:b4:d9:51',
+    ssid: 'Neighbor',
+    channel: 6,
+    security: 'wpa2',
+    firstSeen: at,
+    lastSeen: at,
+    baselineChannel: 6,
+    misses: 0,
+    departedAt: null,
+    alerts: [],
+  }],
+}
+assert.equal(arrivalNotice({
+  ssids: ['Neighbor'],
+  bssids: ['fa:d0:0e:bb:d9:52'],
+  sites: [knownNeighbor],
+  walksBySite: new Map(),
+  lat: 47.62,
+  lon: -122.35,
+}), null)
+assert.equal(arrivalNotice({
+  ssids: ['Neighbor'],
+  bssids: ['fa:d0:0e:b4:d9:51'],
+  sites: [knownNeighbor],
+  walksBySite: new Map(),
+  lat: 47.62,
+  lon: -122.35,
+}), null)
+assert.equal(arrivalNotice({
+  ssids: ['Office'],
+  bssids: ['b0:11:22:33:44:55'],
+  sites: [knownNeighbor],
+  walksBySite: new Map(),
+  lat: 47.62,
+  lon: -122.35,
+})?.kind, 'evil_twin')
 
 console.log('site checks passed')

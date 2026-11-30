@@ -4,6 +4,7 @@ import {
   groupAdvertisers,
   labelIds,
   onlyHeard,
+  sameRouter,
   UNNAMED_BLUETOOTH,
   type DeviceLike,
   type WifiLike,
@@ -115,6 +116,8 @@ assert.equal(groupAccessPoints([
   radio('a8:70:5d:4a:d5:d7', 'Upstairs'),
   radio('a8:70:5d:5a:d5:d7', 'Downstairs', -70),
 ]).length, 2, 'octet 4 too far apart is a different router')
+assert.equal(sameRouter('fa:d0:0e:b4:d9:51', 'fa:d0:0e:bb:d9:52'), true)
+assert.equal(sameRouter('a8:70:5d:4a:d5:d7', 'a8:70:5d:5a:d5:d7'), false)
 
 const mlo = groupAccessPoints([
   { ...radio('12:00:00:00:00:01', null), apMldMac: '56:00:00:00:00:03' },

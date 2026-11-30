@@ -24,4 +24,16 @@ assert.equal(fresh[0]?.label, 'Cafe')
 assert.equal(fresh[1]?.label, 'Speaker')
 assert.deepEqual(newlyHeard(new Set([...knownIds, ...fresh.map(presenceKey)]), heard), [])
 
+const higherOnly = heardPresence(
+  [{ bssid: 'aa:bb:cc:00:00:02', ssid: 'Office', hidden: false, bestRssi: -50, bestLat: 1, bestLon: 2 }],
+  [],
+  [{
+    id: 'aa:bb:cc:00:00:01',
+    networks: [{ bssid: 'aa:bb:cc:00:00:01' }, { bssid: 'aa:bb:cc:00:00:02' }],
+  }],
+)
+assert.equal(higherOnly[0]?.id, 'aa:bb:cc:00:00:01')
+assert.equal(higherOnly[0]?.label, 'Office')
+assert.deepEqual(newlyHeard(new Set([presenceKey({ kind: 'ap', id: 'aa:bb:cc:00:00:01' })]), higherOnly), [])
+
 console.log('presence checks passed')

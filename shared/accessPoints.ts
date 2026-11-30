@@ -67,6 +67,14 @@ function siblingMacs(a: number[], b: number[]): boolean {
   return octetGap(a[3], b[3]) <= 8 && Math.abs(a[5] - b[5]) <= 15
 }
 
+export function sameRouter(a: string, b: string): boolean {
+  const left = octets(a)
+  const right = octets(b)
+  if (!left || !right) return false
+  if (left.every((part, index) => part === right[index])) return false
+  return siblingMacs(left, right)
+}
+
 function disjointSets(size: number) {
   const parent = Array.from({ length: size }, (_, index) => index)
   const find = (start: number): number => {
