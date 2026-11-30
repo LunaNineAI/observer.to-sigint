@@ -1,11 +1,12 @@
 import { accessPointByBssid, groupAccessPoints, groupAdvertisers } from '../../shared/accessPoints.js'
 import { closedRadioIds, dispositionOpen, shownReasons, siteEventId, type Disposition } from '../../shared/disposition.js'
 import { ownedChangeText, type OwnedChange } from '../../shared/ownedDiff.js'
+import type { OccupantAlert } from '../../shared/occupancy.js'
 import type { WeeklyReview } from '../../shared/review.js'
 import { familiarSsid, pointInSite, reviewSiteEvents, siteFindings, walkDue, type SiteEvent, type SiteFinding, type SiteRecord, type SiteWalk, type SsidWalk } from '../../shared/sites.js'
 import { bssidHmac } from './crypto.js'
 import { appOrigin } from './auth.js'
-import { postDestination } from './destinations.js'
+import { postDestination, type FindingNotice } from './destinations.js'
 import { sendEmail } from './mail.js'
 import type { Store } from './store.js'
 import type { CellRecord, DeviceRecord, NetworkRecord, OpenRow } from './types.js'
@@ -76,6 +77,7 @@ export function digestFromCatalog(input: {
   dispositions?: Disposition[]
   ownedChanges?: OwnedChange[]
   walksBySite?: ReadonlyMap<string, readonly SsidWalk[]>
+  occupantAlerts?: OccupantAlert[]
 }): AlertDigest {
   const openNetworks = input.openRows.slice(0, 15).map((row) => ({
     name: row.label,
@@ -157,6 +159,12 @@ export function digestFromCatalog(input: {
       const due = walkDue(site)
       return due.overdue ? [{ site: site.name, walkedAt: site.lastWalk?.walkedAt ?? null, dueAt: due.dueAt }] : []
     }).slice(0, 15),
+    occupantAlerts: (input.occupantAlerts ?? []).slice(0, 15).map((alert) => ({
+      site: alert.siteName,
+      room: alert.roomName,
+      detail: alert.detail,
+      at: alert.observedAt,
+    })),
   }
 }
 
@@ -302,6 +310,9 @@ export function alertText(digest: AlertDigest): string {
     'Owned-network changes',
     owned,
     '',
+    'Occupant alerts',
+    section((digest.occupantAlerts ?? []).map((row) => `- ${row.site}: ${row.detail}`), '- None in the saved catalog'),
+    '',
     `Open the observer: ${observerLink('weekly-review')}`,
     '',
     'Observer.to records public beacons only. It does not intercept protected Wi-Fi, Bluetooth connections, or cellular calls. It does not capture subscriber identities, transmit, jam, spoof, or track a person.',
@@ -309,7 +320,7 @@ export function alertText(digest: AlertDigest): string {
 }
 
 export async function digestFor(store: Store, userId: string, since: string | null): Promise<AlertDigest> {
-  const [networks, devices, cells, openRows, sites, dispositions, ownedChanges] = await Promise.all([
+  const [networks, devices, cells, openRows, sites, dispositions, ownedChanges, occupantAlerts] = await Promise.all([
     store.catalog(userId),
     store.devices(userId),
     store.cells(userId),
@@ -317,6 +328,7 @@ export async function digestFor(store: Store, userId: string, since: string | nu
     store.sites(userId),
     store.dispositions(userId),
     store.lanChanges(userId),
+    store.occupantAlerts(userId, null, since),
   ])
   const pairs = await Promise.all(sites.map(async (site) => {
     const stored = await store.walks(userId, site.id)
@@ -333,6 +345,7 @@ export async function digestFor(store: Store, userId: string, since: string | nu
     dispositions,
     ownedChanges,
     walksBySite: new Map(pairs),
+    occupantAlerts,
   })
 }
 
@@ -415,7 +428,7 @@ async function deliverCriticalTo(
   const sites = await store.sites(user.id)
   const sentKeys = await store.criticalFindingKeys(user.id)
   const seen = new Set<string>()
-  const pending = sites.flatMap((site) => (site.events ?? []).flatMap((event) => {
+  const pending: (FindingNotice & { hmac: Buffer })[] = sites.flatMap((site) => (site.events ?? []).flatMap((event) => {
     if (event.severity !== 'critical') return []
     const hmac = bssidHmac(findingKey(site.id, event))
     const hex = hmac.toString('hex')
@@ -423,6 +436,21 @@ async function deliverCriticalTo(
     seen.add(hex)
     return [{ site: site.name, detail: event.detail, hmac, kind: event.kind, bssid: event.bssid, at: event.at }]
   }))
+  const occupant = await store.occupantAlerts(user.id, null, null)
+  for (const alert of occupant) {
+    const hmac = bssidHmac(`occupant:${alert.eventId}`)
+    const hex = hmac.toString('hex')
+    if (sentKeys.has(hex) || seen.has(hex)) continue
+    seen.add(hex)
+    pending.push({
+      site: alert.siteName,
+      detail: alert.detail,
+      hmac,
+      kind: 'unexpected_occupant',
+      bssid: '',
+      at: alert.observedAt,
+    })
+  }
   if (pending.length === 0 || !underCriticalCap(await store.criticalMessagesToday(user.id))) return 0
   const claimed = await store.claimCriticalFindings(user.id, pending.map((item) => item.hmac), CRITICAL_DAILY_CAP)
   if (claimed.length === 0) return 0

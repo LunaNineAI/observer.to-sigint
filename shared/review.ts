@@ -40,6 +40,13 @@ export interface ReviewWalk {
   dueAt: string
 }
 
+export interface ReviewOccupant {
+  site: string
+  room: string | null
+  detail: string
+  at: string
+}
+
 export interface WeeklyReview {
   openNetworks: ReviewOpen[]
   highRisk: ReviewRisk[]
@@ -53,6 +60,7 @@ export interface WeeklyReview {
   siteEvents: ReviewSiteEvent[]
   ownedChanges: { text: string }[]
   overdueWalks: ReviewWalk[]
+  occupantAlerts: ReviewOccupant[]
 }
 
 export function emptyReview(): WeeklyReview {
@@ -69,5 +77,6 @@ export function emptyReview(): WeeklyReview {
     siteEvents: [],
     ownedChanges: [],
     overdueWalks: [],
+    occupantAlerts: [],
   }
 }

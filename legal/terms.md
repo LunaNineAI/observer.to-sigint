@@ -1,7 +1,7 @@
 # Terms of Service
 
-Last updated: 28 November 2026
-Version: 2026-11-29.1
+Last updated: 30 November 2026
+Version: 2026-11-30.1
 
 These terms are a contract between you and Observer.to. They cover the Mac app, the Android app, the website, and the account API. If you do not agree, do not create an account, do not use the apps, and do not view stored data.
 
@@ -23,11 +23,13 @@ The free account can run the Mac sensor, review range, the map, the log, named s
 
 Pro is $49 per month. It adds the PCI DSS 11.2.1 PDF, the markdown site report, one weekly email of the Changes review, an immediate email when a site finding is critical, questions about your own records, Slack, Microsoft Teams, PagerDuty, a signed webhook, and a revocable read API. Team is $99 per seat per month. It includes Pro, plus invites, roles, and client workspaces. Checkout quantity is the seat count. The owner counts as a seat. An invite past that quantity asks the owner to add a seat in the billing portal. The quantity does not increase by itself. An owner manages billing, invites, and deletion. An operator can walk, edit claims, and set dispositions. A viewer can read the workspace and download the PCI PDF. Members of a workspace can see the sites and scans in that workspace. A client workspace is visible to members of the firm that created it.
 
-A critical finding is a claimed network heard as open or WEP, your claimed name on a BSSID you did not claim, a claimed BSSID on a different channel, a new SSID inside the site that is not on the claim list when that name has not already been heard on most walks at the site, or an open network that appears inside the boundary and was not a claimed radio going open when that name has not already been heard on most walks at the site. The Android app and the Mac app each show a notification on the device that uploaded the scan when that scan opens an evil twin. That notification is on the free account as well as the paid plans. Payment is handled by Stripe. Taxes are not collected until a tax registration exists. You can cancel in the billing portal. The plan stays off until Stripe reports an active subscription. A subscription that started on the earlier $5 price keeps Pro while it stays active.
+A critical finding is a claimed network heard as open or WEP, your claimed name on a BSSID you did not claim, a claimed BSSID on a different channel, a new SSID inside the site that is not on the claim list when that name has not already been heard on most walks at the site, or an open network that appears inside the boundary and was not a claimed radio going open when that name has not already been heard on most walks at the site. An unexpected occupant is also a critical notice on Pro and Team: a body-motion hypothesis over the room roster, or a drone broadcast or drone radio over the building count, while the Mac is at that site. The free account still shows that notice in the app and in the stored weekly review. The Android app and the Mac app each show a notification on the device that uploaded the scan when that scan opens an evil twin. That notification is on the free account as well as the paid plans. Payment is handled by Stripe. Taxes are not collected until a tax registration exists. You can cancel in the billing portal. The plan stays off until Stripe reports an active subscription. A subscription that started on the earlier $5 price keeps Pro while it stays active.
 
 ## 3. What you may record
 
 You may record public Wi-Fi beacons and public Bluetooth advertisements around a place you are responsible for. You may inventory addresses on a network you own, and you may save details of that device, after you turn those checks on.
+
+You may keep a room roster for a site you are responsible for, and a record of body-motion hypotheses from channel measurements at that site. A node you assign to a room can report motion in that room, including past an interior wall. That record is a hypothesis about motion. It is not a name, a medical measurement, or a recording of traffic. You may record a drone broadcast, including the aircraft id, position, altitude, and speed when the broadcast carries them, and a drone radio heard by this Mac, only while the Mac is at a site on the account. Observer.to does not keep a log of drones heard away from the account's sites.
 
 For the retention window, Observer.to keeps each hearing with the time and this device's position so you can replay a drive. That record is this device's path and the public advertisements heard there. It is not a profile of a person. Observer.to does not follow a hardware address from place to place, and it does not stitch rotating addresses into one person.
 
@@ -50,6 +52,7 @@ You may not:
 - Capture cellular subscriber identities such as IMSI or TMSI.
 - Transmit, jam, or spoof radio signals.
 - Track a person from a hardware address, or try to follow someone across places.
+- Use channel measurements to watch a room, a building, or a drone at a place you are not responsible for.
 - Attempt to read, infer, or extract another account's data, including through a question to the assistant.
 - Probe, scan, or disrupt the service except through the features it offers to your own account.
 - Use the service for stalking, harassment, fraud, or any other unlawful purpose.
@@ -68,7 +71,7 @@ On a Mac, the This Mac checklist reads security settings on the Mac where the ap
 
 Delete all data removes that account's scans, names, device details, and local network inventory from the device and from the server when the server can be reached. It does not delete the account itself or the record that you accepted these terms. If the server is offline, the app tells you that the server copy may remain until a later delete succeeds.
 
-You can also delete one drive, one Wi-Fi radio, or one Bluetooth advertiser. Raw scans, site walks, and owned-network inventory snapshots are kept for 90 days unless you set that window to 7 or 30 days. Stored reviews are kept for 365 days.
+You can also delete one drive, one Wi-Fi radio, or one Bluetooth advertiser. Raw scans, site walks, owned-network inventory snapshots, and occupant alerts are kept for 90 days unless you set that window to 7 or 30 days. Stored reviews are kept for 365 days. Room rosters stay until you delete them or delete the account's data. The raw channel samples used for a body-motion hypothesis stay on the Mac and are not stored on the account.
 
 An acceptance attempt from someone under 18 deletes the new account and its tokens. Those details are not kept.
 

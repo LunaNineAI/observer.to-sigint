@@ -15,8 +15,9 @@ static NSString *JsonString(id object) {
   return [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
 }
 
-static NSDictionary *NetworkJson(CWNetwork *network);
-static void ReadQbss(CWNetwork *network, NSMutableDictionary *json);
+static NSDictionary *NetworkJson(CWNetwork *network, NSMutableArray *remoteHits);
+static void ReadElements(CWNetwork *network, NSMutableDictionary *json, NSMutableArray *remoteHits);
+static NSArray *ByteList(const uint8_t *bytes, NSUInteger length);
 
 static void Emit(NSDictionary *payload) {
   if (!tsfnActive) return;
@@ -101,6 +102,7 @@ static BOOL AsksFor(NSString *status, NSString *permission) {
 @property(nonatomic, strong) CLLocation *location;
 @property(nonatomic, strong) NSNumber *referenceAltitude;
 @property(nonatomic, strong) NSMutableDictionary<NSString *, NSDictionary *> *adverts;
+@property(nonatomic, strong) NSMutableArray *bleRemote;
 @property(nonatomic, strong) dispatch_source_t timer;
 @property(nonatomic, assign) BOOL active;
 @property(nonatomic, assign) BOOL scanning;
@@ -120,6 +122,7 @@ static BOOL AsksFor(NSString *status, NSString *permission) {
   self = [super init];
   if (!self) return nil;
   _adverts = [NSMutableDictionary dictionary];
+  _bleRemote = [NSMutableArray array];
   _periodMs = 30000;
   dispatch_async(dispatch_get_main_queue(), ^{
     self.central = [[CBCentralManager alloc] initWithDelegate:self queue:dispatch_get_main_queue() options:@{
@@ -221,6 +224,8 @@ static BOOL AsksFor(NSString *status, NSString *permission) {
       @"networks": @[],
       @"devices": devices,
       @"cells": @[],
+      @"remoteHits": @[],
+      @"bleRemote": [self takeBleRemote],
       @"message": @"Wi-Fi is off.",
     };
   }
@@ -234,12 +239,15 @@ static BOOL AsksFor(NSString *status, NSString *permission) {
       @"networks": @[],
       @"devices": devices,
       @"cells": @[],
+      @"remoteHits": @[],
+      @"bleRemote": [self takeBleRemote],
       @"message": error.localizedDescription ?: @"Wi-Fi scan failed.",
     };
   }
   NSMutableArray *networks = [NSMutableArray array];
+  NSMutableArray *remoteHits = [NSMutableArray array];
   for (CWNetwork *network in found) {
-    NSDictionary *entry = NetworkJson(network);
+    NSDictionary *entry = NetworkJson(network, remoteHits);
     if (entry) [networks addObject:entry];
   }
   if (networks.count == 0) {
@@ -258,8 +266,16 @@ static BOOL AsksFor(NSString *status, NSString *permission) {
     @"networks": networks,
     @"devices": devices,
     @"cells": @[],
+    @"remoteHits": remoteHits,
+    @"bleRemote": [self takeBleRemote],
     @"message": status,
   } mutableCopy];
+  CWChannel *tuned = iface.wlanChannel;
+  if (tuned) {
+    payload[@"interfaceBand"] = BandName(tuned.channelBand);
+    payload[@"interfaceChannel"] = @(tuned.channelNumber);
+  }
+  if ([iface respondsToSelector:@selector(noiseMeasurement)]) payload[@"interfaceNoise"] = @(iface.noiseMeasurement);
   [self addLocation:payload];
   return payload;
 }
@@ -402,6 +418,15 @@ static BOOL AsksFor(NSString *status, NSString *permission) {
   return devices ?: @[];
 }
 
+- (NSArray *)takeBleRemote {
+  NSArray *rows;
+  @synchronized (self.bleRemote) {
+    rows = [self.bleRemote copy];
+    [self.bleRemote removeAllObjects];
+  }
+  return rows ?: @[];
+}
+
 - (void)centralManagerDidUpdateState:(CBCentralManager *)central {
   if (central.state == CBManagerStatePoweredOn && self.active) {
     [central scanForPeripheralsWithServices:nil options:@{CBCentralManagerScanOptionAllowDuplicatesKey: @YES}];
@@ -431,6 +456,21 @@ static BOOL AsksFor(NSString *status, NSString *permission) {
   @synchronized (self.adverts) {
     self.adverts[address] = device;
   }
+  NSDictionary *serviceData = advertisementData[CBAdvertisementDataServiceDataKey];
+  if (![serviceData isKindOfClass:[NSDictionary class]]) return;
+  for (id key in serviceData) {
+    if (![key isKindOfClass:[CBUUID class]]) continue;
+    NSString *text = ((CBUUID *)key).UUIDString.lowercaseString;
+    if (![text isEqualToString:@"fffa"] && ![text hasPrefix:@"0000fffa"]) continue;
+    id value = serviceData[key];
+    if (![value isKindOfClass:[NSData class]]) continue;
+    NSData *data = value;
+    if (data.length < 25 || data.length > 400) continue;
+    NSArray *bytes = ByteList((const uint8_t *)data.bytes, data.length);
+    @synchronized (self.bleRemote) {
+      if (self.bleRemote.count < 64) [self.bleRemote addObject:bytes];
+    }
+  }
 }
 
 - (void)locationManagerDidChangeAuthorization:(CLLocationManager *)manager {
@@ -457,7 +497,13 @@ static RadioScanner *SharedScanner() {
   return scanner;
 }
 
-static NSDictionary *NetworkJson(CWNetwork *network) {
+static NSArray *ByteList(const uint8_t *bytes, NSUInteger length) {
+  NSMutableArray *out = [NSMutableArray arrayWithCapacity:length];
+  for (NSUInteger index = 0; index < length; index++) [out addObject:@(bytes[index])];
+  return out;
+}
+
+static NSDictionary *NetworkJson(CWNetwork *network, NSMutableArray *remoteHits) {
   NSString *bssid = network.bssid.lowercaseString;
   if (!bssid.length || !MacAddress(bssid)) return nil;
   CWChannel *channel = network.wlanChannel;
@@ -520,12 +566,14 @@ static NSDictionary *NetworkJson(CWNetwork *network) {
     @"channelUtilization": [NSNull null],
     @"admissionCapacity": [NSNull null],
     @"vendorOuis": @[],
+    @"noiseDbm": [NSNull null],
   } mutableCopy];
-  ReadQbss(network, json);
+  if ([network respondsToSelector:@selector(noiseMeasurement)]) json[@"noiseDbm"] = @(network.noiseMeasurement);
+  ReadElements(network, json, remoteHits);
   return json;
 }
 
-static void ReadQbss(CWNetwork *network, NSMutableDictionary *json) {
+static void ReadElements(CWNetwork *network, NSMutableDictionary *json, NSMutableArray *remoteHits) {
   SEL selector = NSSelectorFromString(@"informationElementData");
   if (![network respondsToSelector:selector]) return;
   NSMethodSignature *signature = [network methodSignatureForSelector:selector];
@@ -549,7 +597,17 @@ static void ReadQbss(CWNetwork *network, NSMutableDictionary *json) {
       json[@"stationCount"] = @(stations);
       json[@"channelUtilization"] = @(body[2]);
       json[@"admissionCapacity"] = @((uint16_t)body[3] | ((uint16_t)body[4] << 8));
-      return;
+    } else if (elementId == 221 && length >= 4) {
+      const uint8_t *body = bytes + offset + 2;
+      if (body[0] == 0xFA && body[1] == 0x0B && body[2] == 0xBC && body[3] == 0x0D) {
+        [remoteHits addObject:@{
+          @"band": json[@"band"] ?: @"",
+          @"channel": json[@"channel"] ?: @0,
+          @"widthMhz": json[@"channelWidthMhz"] ?: @20,
+          @"rssi": json[@"rssi"] ?: @0,
+          @"bytes": ByteList(bytes + offset, 2 + length),
+        }];
+      }
     }
     offset += 2 + length;
   }

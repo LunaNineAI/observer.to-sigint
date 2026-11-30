@@ -17,6 +17,7 @@ import {
 import { addDestination, listDestinations, markDestination, readDestinations, removeDestination, type StoredDestination } from './destinations.js'
 import { sealPlaintextColumns } from './atRest.js'
 import { bssidHmac, decryptJson, emailHmac, encryptJson } from './crypto.js'
+import { deleteOccupantRoom, insertOccupantAlerts, listOccupantAlerts, listOccupantRooms, readOccupantSettings, saveOccupantRoom, saveOccupantSettings } from './occupancyStore.js'
 import { circleFor, snapshotFrom } from '../../shared/range.js'
 import type { EvilTwinNotice } from '../../shared/sites.js'
 import { cellKeyOf, collapseCells, collapseDevices, mergeCell, mergeDevice } from '../../shared/radios.js'
@@ -1595,5 +1596,33 @@ export class Store {
 
   async noteDestination(id: string, error: string | null): Promise<void> {
     await markDestination(this.db, id, error)
+  }
+
+  async occupantRooms(userId: string) {
+    return listOccupantRooms(this.db, userId)
+  }
+
+  async saveOccupantRoom(userId: string, value: unknown) {
+    return saveOccupantRoom(this.db, userId, value)
+  }
+
+  async deleteOccupantRoom(userId: string, roomId: string) {
+    return deleteOccupantRoom(this.db, userId, roomId)
+  }
+
+  async occupantAlerts(userId: string, siteId: string | null, since: string | null) {
+    return listOccupantAlerts(this.db, userId, siteId, since)
+  }
+
+  async saveOccupantAlerts(userId: string, value: unknown) {
+    return insertOccupantAlerts(this.db, userId, value)
+  }
+
+  async occupantSettings(userId: string) {
+    return readOccupantSettings(this.db, userId)
+  }
+
+  async saveOccupantSettings(userId: string, value: unknown) {
+    return saveOccupantSettings(this.db, userId, value)
   }
 }

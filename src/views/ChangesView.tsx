@@ -4,6 +4,7 @@ import type { ReviewOpen, ReviewRadio, ReviewSiteEvent, WeeklyReview } from '../
 import {
   changeEventSearchId,
   changeFindingSearchId,
+  changeOccupantSearchId,
   changeOpenSearchId,
   changeOwnedSearchId,
   changeRadioSearchId,
@@ -83,6 +84,7 @@ export function ChangesView({
   const walks = digest?.overdueWalks ?? []
   const openNetworks = digest?.openNetworks ?? []
   const owned = digest?.ownedChanges ?? []
+  const occupants = digest?.occupantAlerts ?? []
   const highRisk = digest?.highRisk ?? []
   const newRadios = digest?.newRadios ?? []
   const newRemainder = digest?.newRadioRemainder ?? 0
@@ -97,6 +99,7 @@ export function ChangesView({
     || walks.length > 0
     || openNetworks.length > 0
     || owned.length > 0
+    || occupants.length > 0
     || hasNew
   )
 
@@ -139,6 +142,7 @@ export function ChangesView({
           {walks.length > 0 && <li>{countLabel(walks.length, 'walk due', 'walks due')}</li>}
           {openNetworks.length > 0 && <li>{countLabel(openNetworks.length, 'open network')}</li>}
           {owned.length > 0 && <li>{countLabel(owned.length, 'owned-network change')}</li>}
+          {occupants.length > 0 && <li>{countLabel(occupants.length, 'occupant alert')}</li>}
           {(newTotal || newRadios.length + newRemainder) > 0 && (
             <li>{countLabel(newTotal || newRadios.length + newRemainder, 'new radio')}</li>
           )}
@@ -222,6 +226,12 @@ export function ChangesView({
         <ReviewList title="Owned-network changes" rows={owned.map((row, index) => ({
           id: changeOwnedSearchId(row.text, index),
           text: row.text,
+        }))} />
+      )}
+      {digest && occupants.length > 0 && (
+        <ReviewList title="Occupant alerts" rows={occupants.map((row) => ({
+          id: changeOccupantSearchId(row.site, row.detail, row.at),
+          text: `${row.site}: ${row.detail}`,
         }))} />
       )}
       {digest && hasNew && (

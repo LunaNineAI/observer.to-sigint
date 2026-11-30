@@ -356,6 +356,7 @@ function SiteDetail({
           days
         </label>
       )}
+      <OccupantNotes siteId={site.id} skip={readOnly} />
       <section className="review-section">
         <h3>Now</h3>
         {diff.heardNotListed.length === 0 && diff.expectedMissing.length === 0 && diff.securityChanges.length === 0 && (
@@ -636,6 +637,29 @@ function EventDisposition({
       disposition={dispositions.find((item) => item.kind === 'site_event' && item.id === id) ?? null}
       onSave={onDisposition}
     />
+  )
+}
+
+function OccupantNotes({ siteId, skip }: { siteId: string; skip: boolean }) {
+  const [rows, setRows] = useState<{ detail: string; observedAt: string }[]>([])
+  useEffect(() => {
+    if (skip) return
+    let stop = false
+    void api.occupantAlerts(siteId).then((alerts) => {
+      if (!stop) setRows(alerts.map((alert) => ({ detail: alert.detail, observedAt: alert.observedAt })))
+    }).catch(() => undefined)
+    return () => {
+      stop = true
+    }
+  }, [siteId, skip])
+  if (rows.length === 0) return null
+  return (
+    <section className="review-section">
+      <h3>Occupant alerts</h3>
+      <ul className="diff-list">
+        {rows.slice(0, 8).map((row) => <li key={`${row.observedAt}:${row.detail}`}>{row.detail}</li>)}
+      </ul>
+    </section>
   )
 }
 

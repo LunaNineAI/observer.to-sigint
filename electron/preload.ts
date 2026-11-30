@@ -37,4 +37,22 @@ contextBridge.exposeInMainWorld('wifiMapping', {
       })
     },
   },
+  occupancy: {
+    start: (options: { allow: string[] }) => ipcRenderer.invoke('occupancy:start', options),
+    stop: () => ipcRenderer.invoke('occupancy:stop'),
+    setAllow: (options: { allow: string[] }) => ipcRenderer.invoke('occupancy:allow', options),
+    calibrate: (options: { nodeId: number }) => ipcRenderer.invoke('occupancy:calibrate', options),
+    status: () => ipcRenderer.invoke('occupancy:status'),
+    addListener: (eventName: 'node' | 'sweep', listener: (payload: unknown) => void) => {
+      const channel = eventName === 'node' ? 'occupancy:node' : 'occupancy:sweep'
+      const wrapped = (_event: IpcRendererEvent, payload: unknown) => listener(payload)
+      ipcRenderer.on(channel, wrapped)
+      return Promise.resolve({
+        remove: () => {
+          ipcRenderer.removeListener(channel, wrapped)
+          return Promise.resolve()
+        },
+      })
+    },
+  },
 })

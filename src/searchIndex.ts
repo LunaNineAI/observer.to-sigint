@@ -11,6 +11,7 @@ import { boundaryLabel, type SiteRecord } from '../shared/sites'
 import {
   changeEventSearchId,
   changeFindingSearchId,
+  changeOccupantSearchId,
   changeOpenSearchId,
   changeOwnedSearchId,
   changeRadioSearchId,
@@ -315,6 +316,13 @@ function reviewHits(digest: WeeklyReview): SearchHit[] {
       title: row.text,
       detail: 'Owned-network change',
       text: textOf([row.text, 'owned']),
+    })),
+    ...(digest.occupantAlerts ?? []).map((row) => makeHit({
+      tab: 'changes',
+      id: changeOccupantSearchId(row.site, row.detail, row.at),
+      title: row.detail,
+      detail: row.room ? `${row.site} · ${row.room}` : row.site,
+      text: textOf([row.site, row.room, row.detail, 'occupant']),
     })),
   ]
 }

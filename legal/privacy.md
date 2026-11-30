@@ -1,7 +1,7 @@
 # Privacy Policy
 
-Last updated: 29 November 2026
-Version: 2026-11-29.2
+Last updated: 30 November 2026
+Version: 2026-11-30.2
 
 This policy explains what Observer.to stores, who can see it, and how to delete it. It covers the Mac app, the Android app, the website, and the account API. Read it with the Terms of Service. You must accept the current version of both before an app opens your data or the website shows stored data.
 
@@ -34,6 +34,10 @@ After you accept, a drive can record:
 
 If you turn on the owned-network check, Observer.to stores the current device description you allowed (operating system, browser string, memory, processor, and hostname) and the address inventory of a network you own (address, role, announced name, and related service names). Each named site keeps its own inventory history for the retention window. A check on one site does not replace another site's inventory. Those rows are saved to your account. They are not a record of other people's traffic. The website cannot see a local network. Only the Mac or Android app on that network can take the inventory.
 
+While the Occupancy tab is listening, the Mac can receive channel-state frames on UDP port 5005 from addresses you allow. The app keeps a short ring of amplitudes on the Mac for the waterfall. It does not upload the raw samples. It can store a body-motion hypothesis for a room you assigned at a site you are responsible for, including motion past an interior wall: the class, the count against the roster you set, the node ids, the confidence, and the time. The class is a hypothesis. It is not a person profile, not a medical measurement, and not a recording of traffic.
+
+The same Mac sweep can store a drone broadcast heard while the Mac is at one of your sites. The stored fields are the aircraft id, latitude, longitude, altitude, and speed when the broadcast carries them, plus the channel and width. A listed drone radio with no broadcast position is stored as heard at that Mac, and only while the Mac is inside the site. Observer.to does not keep a log of drones heard away from the account's sites. The raw vendor element is not stored.
+
 The This Mac checklist reads the firewall, Gatekeeper, screen lock, sharing, update, login, AirDrop, FileVault, and System Integrity Protection settings on that Mac. The reading and the report stay on the device. They are not uploaded and are not stored on the account. The administrator password is entered in the macOS dialog. Observer.to does not receive it, store it, or send it to the server. The This Mac scan of startup items and weakened settings also stays on the device and is not uploaded.
 
 A named site stores the name you give it, the radius or walk boundary, the SSIDs and BSSIDs you claim, the security baseline, how often you mean to walk it again, and each walk inside the retention window. It also stores each radio heard inside that boundary: BSSID, SSID, channel, security, and the first and last time your account heard it there.
@@ -56,7 +60,7 @@ Place text is about the location of a public beacon your account heard. It is no
 
 The database is Postgres. Each row is tied to your account. The database disks and their backups are encrypted at rest. Observer.to also encrypts account fields with a server key before writing them.
 
-The email address is stored as a keyed hash, so sign-in can find the account, and as ciphertext. Date of birth is ciphertext. The account-owner profile is one encrypted JSON value, with the same server key, plus a clear timestamp that the profile was completed. Scan catalogs, archived scans, device details, local network inventories, Wi-Fi place fields, Bluetooth place fields, named sites, site walks, dispositions, labels, stored questions, and stored reviews are ciphertext. A keyed hash records that a critical site finding was emailed, so the same finding is not emailed twice. That hash is not the hardware address. The server decrypts a field only to answer the signed-in account, including a map filter or a paid question. Time stays indexed so your own rows can be ordered. Hardware-address lookups use a keyed hash, not the address in the clear.
+The email address is stored as a keyed hash, so sign-in can find the account, and as ciphertext. Date of birth is ciphertext. The account-owner profile is one encrypted JSON value, with the same server key, plus a clear timestamp that the profile was completed. Scan catalogs, archived scans, device details, local network inventories, Wi-Fi place fields, Bluetooth place fields, named sites, site walks, dispositions, labels, stored questions, stored reviews, room rosters, occupant settings, and occupant alerts are ciphertext. A keyed hash records that a critical site finding was emailed, so the same finding is not emailed twice. That hash is not the hardware address. The server decrypts a field only to answer the signed-in account, including a map filter or a paid question. Time stays indexed so your own rows can be ordered. Hardware-address lookups use a keyed hash, not the address in the clear.
 
 A short-lived Redis copy uses the same server key. The Mac and Android apps also keep a local catalog so a drive can continue while the server is unreachable. Protect those devices.
 
@@ -88,7 +92,7 @@ If the DeepSeek key is not configured, questions are unavailable. That does not 
 
 ## 8. How long information is kept
 
-Raw scans, site walks, and owned-network inventory snapshots stay for 90 days unless you set that window to 7 or 30 days. Stored reviews stay for 365 days. You can delete one drive, one Wi-Fi radio, or one Bluetooth advertiser sooner. Everything else stays until you delete it, you delete the account's data, or the account is removed. Acceptance of these documents is kept so the service can require a new acceptance when the text changes.
+Raw scans, site walks, owned-network inventory snapshots, and occupant alerts stay for 90 days unless you set that window to 7 or 30 days. Stored reviews stay for 365 days. Room rosters and the drone name list stay until you delete them or delete the account's data. Raw channel samples stay on the Mac and are not stored on the account. You can delete one drive, one Wi-Fi radio, or one Bluetooth advertiser sooner. Everything else stays until you delete it, you delete the account's data, or the account is removed. Acceptance of these documents is kept so the service can require a new acceptance when the text changes.
 
 Weekly review mail is sent only for an active plan, and not more than about once a week. Immediate critical mail is sent only for an active plan. The same finding is not emailed again. An account receives at most 20 of those messages a day.
 

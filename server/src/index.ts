@@ -212,6 +212,10 @@ function viewerBlocked(pathname: string): boolean {
     '/api/sites',
     '/api/sites/update',
     '/api/sites/delete',
+    '/api/occupancy',
+    '/api/occupancy/rooms',
+    '/api/occupancy/rooms/delete',
+    '/api/occupancy/settings',
     '/api/dispositions',
     '/api/dispositions/clear',
     '/api/review',
@@ -609,6 +613,49 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     if (typeof body.id !== 'string' || !UUID.test(body.id)) throw new ApiError(400, 'site id is invalid')
     if (!await store.deleteSite(dataUser, body.id)) throw new ApiError(404, 'site not found')
     send(res, 200, { ok: true })
+    return
+  }
+  if (req.method === 'GET' && url.pathname === '/api/occupancy/rooms') {
+    send(res, 200, { rooms: await store.occupantRooms(dataUser) })
+    return
+  }
+  if (req.method === 'POST' && url.pathname === '/api/occupancy/rooms') {
+    const room = await store.saveOccupantRoom(dataUser, JSON.parse(await readBody(req)) as unknown)
+    if (!room) throw new ApiError(400, 'room is invalid')
+    send(res, 200, { room })
+    return
+  }
+  if (req.method === 'POST' && url.pathname === '/api/occupancy/rooms/delete') {
+    const body = JSON.parse(await readBody(req)) as { id?: unknown }
+    if (typeof body.id !== 'string' || !UUID.test(body.id)) throw new ApiError(400, 'room id is invalid')
+    if (!await store.deleteOccupantRoom(dataUser, body.id)) throw new ApiError(404, 'room not found')
+    send(res, 200, { ok: true })
+    return
+  }
+  if (req.method === 'GET' && url.pathname === '/api/occupancy/settings') {
+    send(res, 200, { settings: await store.occupantSettings(dataUser) })
+    return
+  }
+  if (req.method === 'POST' && url.pathname === '/api/occupancy/settings') {
+    send(res, 200, { settings: await store.saveOccupantSettings(dataUser, JSON.parse(await readBody(req)) as unknown) })
+    return
+  }
+  if (req.method === 'GET' && url.pathname === '/api/occupancy') {
+    const siteId = url.searchParams.get('site')
+    if (siteId && !UUID.test(siteId)) throw new ApiError(400, 'site id is invalid')
+    send(res, 200, { alerts: await store.occupantAlerts(dataUser, siteId, null) })
+    return
+  }
+  if (req.method === 'POST' && url.pathname === '/api/occupancy') {
+    const inserted = await store.saveOccupantAlerts(dataUser, JSON.parse(await readBody(req)) as unknown)
+    if (inserted > 0) {
+      try {
+        await deliverCriticalAlerts(store, undefined, dataUser)
+      } catch (error) {
+        console.error('critical alert failed', error)
+      }
+    }
+    send(res, 200, { inserted })
     return
   }
   if (req.method === 'GET' && (url.pathname === '/api/sites/report.md' || url.pathname === '/api/sites/report.pdf')) {

@@ -6,8 +6,10 @@ import { hostname } from 'node:os'
 import { join, resolve } from 'node:path'
 import { request as httpsRequest } from 'node:https'
 import { app, BrowserWindow, ipcMain, nativeImage, Notification, powerSaveBlocker } from 'electron'
+import { heardRadios, sweepFromNative } from '../shared/channel.js'
 import { CatalogStore, type StoredScan } from './catalog'
 import { scanThisMac } from './hostScan'
+import { CsiListener, validAllow } from './occupancy'
 import { applyMacSecurity, readMacSecurity } from './macSecurity'
 import { catalogLocalSubnet, localDeviceDetails } from './ownedNetwork'
 import { listen } from './server'
@@ -63,6 +65,8 @@ let uiPort = 0
 let pendingAuth: string | null = null
 let store: CatalogStore
 let scanner: ScannerModule | null = null
+let scannerAttached = false
+let occupancyOn = false
 let running = false
 let quitting = false
 let sleepBlocker = -1
@@ -119,13 +123,84 @@ function beginDrive(nextUrl: string, nextToken: string): void {
   lastSpeed = null
   message = 'Scanning nearby networks.'
   holdAwake(true)
-  scanner.stop()
-  scanner.start((json) => {
-    void onNativeScan(json)
-  })
+  attachScanner()
   const prefs = readSensor()
   if (prefs.keep) writeSensor({ keep: true, apiUrl: nextUrl, token: nextToken })
 }
+
+function onScannerJson(json: string): void {
+  if (occupancyOn) publishSweep(json)
+  if (running) void onNativeScan(json)
+}
+
+function attachScanner(): void {
+  if (!scanner) throw new Error('The Wi-Fi scanner is unavailable')
+  scanner.stop()
+  scanner.start((json) => onScannerJson(json))
+  scannerAttached = true
+}
+
+function detachScanner(): void {
+  if (running || occupancyOn) return
+  scanner?.stop()
+  scannerAttached = false
+}
+
+function publishSweep(json: string): void {
+  let payload: unknown
+  try {
+    payload = JSON.parse(json) as unknown
+  } catch {
+    return
+  }
+  window?.webContents.send('occupancy:sweep', {
+    sweep: sweepFromNative(payload),
+    radios: heardRadios(payload),
+  })
+}
+
+interface OccupancyPrefs {
+  allow: string[]
+  baselines: Record<string, { mean: number; sigma: number }>
+}
+
+function occupancyFile(): string {
+  return join(app.getPath('userData'), 'occupancy.json')
+}
+
+function readOccupancyPrefs(): OccupancyPrefs {
+  try {
+    const saved = JSON.parse(readFileSync(occupancyFile(), 'utf8')) as { allow?: unknown; baselines?: unknown }
+    const baselines: OccupancyPrefs['baselines'] = {}
+    if (saved.baselines && typeof saved.baselines === 'object') {
+      for (const [nodeId, value] of Object.entries(saved.baselines)) {
+        if (!value || typeof value !== 'object') continue
+        const row = value as { mean?: unknown; sigma?: unknown }
+        if (typeof row.mean !== 'number' || typeof row.sigma !== 'number') continue
+        baselines[nodeId] = { mean: row.mean, sigma: row.sigma }
+      }
+    }
+    return { allow: validAllow(saved.allow), baselines }
+  } catch {
+    return { allow: [], baselines: {} }
+  }
+}
+
+function writeOccupancyPrefs(prefs: OccupancyPrefs): void {
+  mkdirSync(app.getPath('userData'), { recursive: true })
+  writeFileSync(occupancyFile(), JSON.stringify(prefs))
+}
+
+const csi = new CsiListener(
+  (frame) => {
+    window?.webContents.send('occupancy:node', frame)
+  },
+  (nodeId, baseline) => {
+    const prefs = readOccupancyPrefs()
+    prefs.baselines[String(nodeId)] = baseline
+    writeOccupancyPrefs(prefs)
+  },
+)
 
 function scannerIdentity(): { scannerId: string; scannerLabel: string } {
   const file = join(app.getPath('userData'), 'scanner.json')
@@ -525,8 +600,43 @@ function registerIpc(): void {
     promptedLocationStatus = null
     message = 'Drive is stopped.'
     holdAwake(false)
-    scanner?.stop()
+    detachScanner()
   })
+  ipcMain.handle('occupancy:start', async (_event, options: { allow?: unknown }) => {
+    if (!scanner) throw new Error('The Wi-Fi scanner is unavailable')
+    const prefs = readOccupancyPrefs()
+    const allow = validAllow(options?.allow ?? prefs.allow)
+    prefs.allow = allow
+    writeOccupancyPrefs(prefs)
+    occupancyOn = true
+    if (!scannerAttached) attachScanner()
+    let udpError = ''
+    try {
+      await csi.start(allow, prefs.baselines)
+    } catch (error) {
+      udpError = error instanceof Error ? error.message : 'UDP 5005 is unavailable'
+    }
+    return { listening: csi.listening(), allow, udpError }
+  })
+  ipcMain.handle('occupancy:stop', async () => {
+    occupancyOn = false
+    csi.stop()
+    detachScanner()
+    return { listening: false }
+  })
+  ipcMain.handle('occupancy:allow', async (_event, options: { allow?: unknown }) => {
+    const prefs = readOccupancyPrefs()
+    prefs.allow = validAllow(options?.allow)
+    writeOccupancyPrefs(prefs)
+    csi.setAllow(prefs.allow)
+    return { allow: prefs.allow }
+  })
+  ipcMain.handle('occupancy:calibrate', async (_event, options: { nodeId?: unknown }) => {
+    if (typeof options?.nodeId !== 'number' || !Number.isInteger(options.nodeId)) throw new Error('node id is invalid')
+    csi.calibrate(options.nodeId)
+    return { ok: true }
+  })
+  ipcMain.handle('occupancy:status', async () => ({ listening: csi.listening(), allow: readOccupancyPrefs().allow }))
   ipcMain.handle('wardrive:prompt-location', () => {
     focusObserver()
     scanner?.promptLocation()
@@ -676,7 +786,9 @@ app.on('window-all-closed', () => {
 app.on('before-quit', () => {
   quitting = true
   running = false
+  occupancyOn = false
   holdAwake(false)
+  csi.stop()
   scanner?.stop()
   void serverClose?.()
 })

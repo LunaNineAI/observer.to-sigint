@@ -304,6 +304,7 @@ export function demoReview(): { id: string; builtAt: string; digest: WeeklyRevie
       })),
       ownedChanges: [{ text: ownedChangeText(demoOwnedChange()) }],
       overdueWalks: [],
+      occupantAlerts: [],
     },
   }
 }

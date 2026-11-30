@@ -306,6 +306,36 @@ CREATE TABLE IF NOT EXISTS lan_inventories (
 
 CREATE INDEX IF NOT EXISTS lan_inventories_site ON lan_inventories (user_id, site_id, observed_at DESC);
 
+CREATE TABLE IF NOT EXISTS occupant_rooms (
+  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  room_id uuid NOT NULL,
+  site_id uuid NOT NULL,
+  payload bytea NOT NULL,
+  nonce bytea NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, room_id),
+  FOREIGN KEY (user_id, site_id) REFERENCES sites(user_id, site_id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS occupant_alerts (
+  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  event_id text NOT NULL,
+  site_id uuid,
+  observed_at timestamptz NOT NULL,
+  payload bytea NOT NULL,
+  nonce bytea NOT NULL,
+  PRIMARY KEY (user_id, event_id)
+);
+
+CREATE INDEX IF NOT EXISTS occupant_alerts_recent ON occupant_alerts (user_id, observed_at DESC);
+
+CREATE TABLE IF NOT EXISTS occupant_settings (
+  user_id uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  payload bytea NOT NULL,
+  nonce bytea NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
 CREATE TABLE IF NOT EXISTS labels (
   user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   subject_hmac bytea NOT NULL,

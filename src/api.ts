@@ -3,6 +3,7 @@ import { track } from './analytics'
 import type { Disposition, DispositionKind, DispositionStatus } from '../shared/disposition'
 import type { OwnedChange } from '../shared/ownedDiff'
 import type { WeeklyReview } from '../shared/review'
+import type { OccupantAlert, OccupantRoom, OccupantSettings } from '../shared/occupancy'
 import type { SiteDraft, SiteRecord } from '../shared/sites'
 import type { AccountScore } from '../shared/score'
 import type { TrackFix } from '../shared/replay'
@@ -192,6 +193,33 @@ export const api = {
   },
   deleteSite: (id: string): Promise<void> =>
     request('/api/sites/delete', { method: 'POST', body: JSON.stringify({ id }) }).then(() => undefined),
+  occupantRooms: async (): Promise<OccupantRoom[]> => {
+    const body = await request('/api/occupancy/rooms').then((response) => response.json() as Promise<{ rooms: OccupantRoom[] }>)
+    return body.rooms
+  },
+  saveOccupantRoom: async (room: OccupantRoom): Promise<OccupantRoom> => {
+    const body = await request('/api/occupancy/rooms', { method: 'POST', body: JSON.stringify(room) }).then((response) => response.json() as Promise<{ room: OccupantRoom }>)
+    return body.room
+  },
+  deleteOccupantRoom: (id: string): Promise<void> =>
+    request('/api/occupancy/rooms/delete', { method: 'POST', body: JSON.stringify({ id }) }).then(() => undefined),
+  occupantSettings: async (): Promise<OccupantSettings> => {
+    const body = await request('/api/occupancy/settings').then((response) => response.json() as Promise<{ settings: OccupantSettings }>)
+    return body.settings
+  },
+  saveOccupantSettings: async (settings: OccupantSettings): Promise<OccupantSettings> => {
+    const body = await request('/api/occupancy/settings', { method: 'POST', body: JSON.stringify(settings) }).then((response) => response.json() as Promise<{ settings: OccupantSettings }>)
+    return body.settings
+  },
+  occupantAlerts: async (siteId?: string): Promise<OccupantAlert[]> => {
+    const params = siteId ? `?site=${encodeURIComponent(siteId)}` : ''
+    const body = await request(`/api/occupancy${params}`).then((response) => response.json() as Promise<{ alerts: OccupantAlert[] }>)
+    return body.alerts
+  },
+  saveOccupantAlerts: async (alerts: OccupantAlert[]): Promise<number> => {
+    const body = await request('/api/occupancy', { method: 'POST', body: JSON.stringify(alerts) }).then((response) => response.json() as Promise<{ inserted: number }>)
+    return body.inserted
+  },
   siteReport: (id: string): Promise<Blob> => request(`/api/sites/report.pdf?id=${encodeURIComponent(id)}`).then((response) => response.blob()),
   acceptInvite: async (token: string): Promise<string> => {
     const body = await request('/api/orgs/accept', { method: 'POST', body: JSON.stringify({ token }) }).then((response) => response.json() as Promise<{ orgId: string }>)

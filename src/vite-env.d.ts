@@ -48,9 +48,19 @@ interface MacSecurityBridge {
   apply(): Promise<import('../shared/macSecurity').MacSecurityApplyResult>
 }
 
+interface MacOccupancyBridge {
+  start(options: { allow: string[] }): Promise<{ listening: boolean; allow: string[]; udpError?: string }>
+  stop(): Promise<{ listening: boolean }>
+  setAllow(options: { allow: string[] }): Promise<{ allow: string[] }>
+  calibrate(options: { nodeId: number }): Promise<{ ok: boolean }>
+  status(): Promise<{ listening: boolean; allow: string[] }>
+  addListener(eventName: 'node' | 'sweep', listener: (payload: unknown) => void): Promise<{ remove: () => Promise<void> }>
+}
+
 interface Window {
   wifiMapping?: {
     wardrive: MacWardriveBridge
     security?: MacSecurityBridge
+    occupancy?: MacOccupancyBridge
   }
 }

@@ -8,6 +8,7 @@ export const SEARCH_TABS = [
   'changes',
   'owned',
   'mac',
+  'occupancy',
 ] as const
 
 export type SearchTab = (typeof SEARCH_TABS)[number]
@@ -22,6 +23,7 @@ export const SEARCH_TAB_LABEL: Record<SearchTab, string> = {
   changes: 'Changes',
   owned: 'Network you own',
   mac: 'This Mac',
+  occupancy: 'Occupancy',
 }
 
 export const SEARCH_GROUP_LIMIT = 8
@@ -169,6 +171,10 @@ export function changeEventSearchId(site: string, label: string, at: string): st
 
 export function changeOwnedSearchId(text: string, index: number): string {
   return encodedSearchId('change-owned', `${index}\n${text}`)
+}
+
+export function changeOccupantSearchId(site: string, detail: string, at: string): string {
+  return encodedSearchId('change-occupant', `${site}\n${detail}\n${at}`)
 }
 
 export function hostSearchId(ip: string): string {
