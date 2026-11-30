@@ -5,6 +5,7 @@ import { AccountProfileForm } from './AccountProfileForm'
 import { enterDemo, isDemoMode } from './demo'
 import { SignInForm } from './SignInForm'
 import { BrandMark } from './BrandMark'
+import { ThemeSelect } from './ThemeSelect'
 import { clearSession, sessionToken } from './session'
 import { isAdult } from '../shared/legal'
 import { profileUnlocksApp } from '../shared/profile'
@@ -64,7 +65,10 @@ export function LegalGate({ children }: { children: ReactNode }) {
     return (
       <main className="legal-gate">
         <header>
-          <BrandMark eyebrow="Legal purple team" />
+          <div className="header-lead">
+            <BrandMark eyebrow="Legal purple team" />
+            <ThemeSelect />
+          </div>
         </header>
         <p className="lede">Sign in with your email.</p>
         {refused && (
@@ -96,7 +100,10 @@ export function LegalGate({ children }: { children: ReactNode }) {
     return (
       <main className="legal-gate">
         <header>
-          <BrandMark eyebrow="Legal purple team" />
+          <div className="header-lead">
+            <BrandMark eyebrow="Legal purple team" />
+            <ThemeSelect />
+          </div>
         </header>
         <p className="lede">Tell us who you are, the business, and how you plan to use Observer.</p>
         <AccountProfileForm
@@ -149,7 +156,10 @@ export function LegalGate({ children }: { children: ReactNode }) {
   return (
     <main className="legal-gate">
       <header>
-        <BrandMark eyebrow="Legal purple team" />
+        <div className="header-lead">
+          <BrandMark eyebrow="Legal purple team" />
+          <ThemeSelect />
+        </div>
       </header>
       <p className="lede">
         {knownAdult

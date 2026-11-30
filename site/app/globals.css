@@ -1,11 +1,17 @@
 :root {
-  --background: #111214;
-  --surface: #1b1d20;
-  --border: #3d4046;
-  --text: #f1f1f2;
-  --text-secondary: #c6c8cc;
-  --text-muted: #989ca3;
-  color-scheme: dark;
+  --paper-50: #F3F1EC;
+  --stone-200: #DAD6CD;
+  --slate-600: #686F76;
+  --graphite-900: #1F1E1C;
+  --crimson-600: #C23B3B;
+  --background: var(--paper-50);
+  --surface: var(--stone-200);
+  --border: color-mix(in srgb, var(--slate-600) 48%, var(--stone-200));
+  --text: var(--graphite-900);
+  --text-secondary: color-mix(in srgb, var(--graphite-900) 62%, var(--slate-600));
+  --text-muted: var(--slate-600);
+  --primary: var(--crimson-600);
+  color-scheme: light;
 }
 
 * {
@@ -39,6 +45,10 @@ header {
   gap: 16px;
   align-items: end;
   flex-wrap: wrap;
+}
+
+a {
+  color: var(--crimson-600);
 }
 
 .brand {
@@ -168,7 +178,7 @@ ul {
 .note a,
 .legal-copy a,
 .sample a {
-  color: #86b7ff;
+  color: var(--crimson-600);
 }
 
 .sample p,
@@ -209,7 +219,7 @@ ul {
 }
 
 .sample a:focus-visible {
-  outline: 2px solid #86b7ff;
+  outline: 2px solid var(--crimson-600);
   outline-offset: 3px;
 }
 
@@ -228,8 +238,8 @@ a.button {
   justify-self: start;
   display: inline-flex;
   align-items: center;
-  background: var(--text);
-  color: var(--background);
+  background: var(--crimson-600);
+  color: var(--paper-50);
   border-radius: 999px;
   padding: 10px 16px;
   text-decoration: none;
@@ -237,11 +247,11 @@ a.button {
 }
 
 a.button:hover {
-  background: #ffffff;
+  background: color-mix(in srgb, var(--crimson-600) 82%, var(--graphite-900));
 }
 
 a.button:focus-visible {
-  outline: 2px solid #86b7ff;
+  outline: 2px solid var(--crimson-600);
   outline-offset: 3px;
 }
 

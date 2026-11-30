@@ -619,7 +619,7 @@ async function openWindow(): Promise<void> {
     width: 1200,
     height: 800,
     title: 'Observer.to',
-    backgroundColor: '#111214',
+    backgroundColor: '#F3F1EC',
     ...(icon ? { icon } : {}),
     webPreferences: {
       preload: join(__dirname, 'preload.cjs'),

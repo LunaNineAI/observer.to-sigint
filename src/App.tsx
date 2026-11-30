@@ -8,6 +8,7 @@ import { api } from './api'
 import { identifyAccount, observerClient, page, track } from './analytics'
 import { AccountBar, UpgradeBanner, alertLabel, paidAccount, useAccount } from './AccountBar'
 import { BrandMark } from './BrandMark'
+import { ThemeSelect } from './ThemeSelect'
 import { isDemoMode, isEmbedMode, leaveDemo } from './demo'
 import { sessionToken } from './session'
 import { loadView, type RefreshMode } from './localCatalog'
@@ -533,7 +534,10 @@ export function App() {
         <UpgradeBanner account={account} />
       )}
       {!embed && <header>
-        <BrandMark eyebrow="Omnidirectional range" />
+        <div className="header-lead">
+          <BrandMark eyebrow="Omnidirectional range" />
+          <ThemeSelect />
+        </div>
         {account && <AccountBar account={account} />}
         {demo ? (
           <p className="note">This is a sample walk. Drives and deletion are off.</p>
