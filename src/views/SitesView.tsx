@@ -35,6 +35,7 @@ import type { AccessPoint, Fix } from '../types'
 
 export function SitesView({
   focusId = null,
+  selectedId = null,
   phone,
   accessPoints,
   dispositions,
@@ -42,6 +43,7 @@ export function SitesView({
   paid = false,
 }: {
   focusId?: string | null
+  selectedId?: string | null
   phone: Fix | null
   accessPoints: AccessPoint[]
   dispositions: Disposition[]
@@ -66,6 +68,11 @@ export function SitesView({
     setSites(next)
     setSelected((current) => current && next.some((item) => item.id === current) ? current : next[0]?.id ?? null)
   }
+
+  useEffect(() => {
+    if (!selectedId || !sites.some((item) => item.id === selectedId)) return
+    setSelected(selectedId)
+  }, [selectedId, sites])
 
   useEffect(() => {
     if (!focusId) return

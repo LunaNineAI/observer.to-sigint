@@ -29,6 +29,9 @@ export interface PlacedAnchor {
   bssid: string
   lat: number
   lon: number
+  deviceLat: number | null
+  deviceLon: number | null
+  deviceObservedAt: string | null
 }
 
 export interface StoredAnchor {
@@ -37,12 +40,24 @@ export interface StoredAnchor {
   bssid: string | null
   lat: number | null
   lon: number | null
+  deviceLat: number | null
+  deviceLon: number | null
+  deviceObservedAt: string | null
   placedAt: string | null
 }
 
 export type AnchorDraft =
   | { status: 'skipped' }
-  | { status: 'placed'; ssid: string; bssid: string; lat: number; lon: number }
+  | {
+      status: 'placed'
+      ssid: string
+      bssid: string
+      lat: number
+      lon: number
+      deviceLat?: number
+      deviceLon?: number
+      deviceObservedAt?: string | null
+    }
 
 export interface AnchorPin {
   bssid: string
@@ -104,7 +119,17 @@ interface LocalPoint {
 }
 
 export function unsetAnchor(): StoredAnchor {
-  return { status: 'unset', ssid: null, bssid: null, lat: null, lon: null, placedAt: null }
+  return {
+    status: 'unset',
+    ssid: null,
+    bssid: null,
+    lat: null,
+    lon: null,
+    deviceLat: null,
+    deviceLon: null,
+    deviceObservedAt: null,
+    placedAt: null,
+  }
 }
 
 export function emptyAnchorOverlay(): AnchorOverlay {
@@ -113,26 +138,65 @@ export function emptyAnchorOverlay(): AnchorOverlay {
 
 export function placedAnchor(anchor: StoredAnchor): PlacedAnchor | null {
   if (anchor.status !== 'placed' || !anchor.bssid || anchor.lat == null || anchor.lon == null) return null
-  return { ssid: anchor.ssid ?? '', bssid: anchor.bssid, lat: anchor.lat, lon: anchor.lon }
+  const device = coordinatePair(anchor.deviceLat, anchor.deviceLon)
+  return {
+    ssid: anchor.ssid ?? '',
+    bssid: anchor.bssid,
+    lat: anchor.lat,
+    lon: anchor.lon,
+    deviceLat: device?.lat ?? null,
+    deviceLon: device?.lon ?? null,
+    deviceObservedAt: device && anchor.deviceObservedAt ? anchor.deviceObservedAt : null,
+  }
 }
 
 export function anchorDraft(value: unknown): AnchorDraft | null {
   if (!value || typeof value !== 'object') return null
-  const body = value as { status?: unknown; ssid?: unknown; bssid?: unknown; lat?: unknown; lon?: unknown }
+  const body = value as {
+    status?: unknown
+    ssid?: unknown
+    bssid?: unknown
+    lat?: unknown
+    lon?: unknown
+    deviceLat?: unknown
+    deviceLon?: unknown
+    deviceObservedAt?: unknown
+  }
   if (body.status === 'skipped') return { status: 'skipped' }
   if (body.status !== 'placed') return null
   if (typeof body.ssid !== 'string') return null
   if (typeof body.bssid !== 'string' || !BSSID.test(body.bssid.trim())) return null
   if (typeof body.lat !== 'number' || typeof body.lon !== 'number') return null
-  if (!Number.isFinite(body.lat) || body.lat < -90 || body.lat > 90) return null
-  if (!Number.isFinite(body.lon) || body.lon < -180 || body.lon > 180) return null
+  if (!inRange(body.lat, body.lon)) return null
+  const device = deviceDraft(body)
+  if (device === false) return null
   return {
     status: 'placed',
     ssid: body.ssid.trim().slice(0, 64),
     bssid: body.bssid.trim().toLowerCase(),
     lat: body.lat,
     lon: body.lon,
+    ...device,
   }
+}
+
+function inRange(lat: number, lon: number): boolean {
+  return Number.isFinite(lat) && lat >= -90 && lat <= 90 && Number.isFinite(lon) && lon >= -180 && lon <= 180
+}
+
+function coordinatePair(lat: unknown, lon: unknown): { lat: number; lon: number } | null {
+  if (typeof lat !== 'number' || typeof lon !== 'number' || !inRange(lat, lon)) return null
+  return { lat, lon }
+}
+
+function deviceDraft(body: { deviceLat?: unknown; deviceLon?: unknown; deviceObservedAt?: unknown }): { deviceLat: number; deviceLon: number; deviceObservedAt: string | null } | Record<string, never> | false {
+  const hasLat = body.deviceLat != null
+  const hasLon = body.deviceLon != null
+  if (!hasLat && !hasLon) return {}
+  const point = coordinatePair(body.deviceLat, body.deviceLon)
+  if (!point) return false
+  const observed = typeof body.deviceObservedAt === 'string' ? body.deviceObservedAt.trim().slice(0, 40) : ''
+  return { deviceLat: point.lat, deviceLon: point.lon, deviceObservedAt: observed || null }
 }
 
 export function scanOffer(history: {
@@ -284,28 +348,38 @@ export function solveRanges(pin: { lat: number; lon: number }, samples: { lat: n
   }
 }
 
-export function solveAnchor(pin: AnchorPin, scans: AnchorScan[], rotating: ReadonlySet<string>): AnchorSolution {
+export function solveAnchor(
+  pin: AnchorPin,
+  scans: AnchorScan[],
+  rotating: ReadonlySet<string>,
+  device?: { lat: number; lon: number; observedAt: string } | null,
+): AnchorSolution {
   const anchorId = pin.bssid.trim().toLowerCase()
   const ordered = [...scans].sort((a, b) => Date.parse(a.observedAt) - Date.parse(b.observedAt))
   const anchorHearings: { lat: number; lon: number; rssi: number }[] = []
   const buckets = new Map<string, { kind: 'wifi' | 'bluetooth'; id: string; hearings: Hearing[] }>()
   for (const scan of ordered) {
-    if (scan.lat == null || scan.lon == null || !Number.isFinite(scan.lat) || !Number.isFinite(scan.lon)) continue
-    if (haversineMeters(pin.lat, pin.lon, scan.lat, scan.lon) > ANCHOR_RADIUS_M) continue
+    const placed = device && device.observedAt && scan.observedAt === device.observedAt && inRange(device.lat, device.lon)
+      ? { lat: device.lat, lon: device.lon }
+      : null
+    const lat = placed?.lat ?? scan.lat
+    const lon = placed?.lon ?? scan.lon
+    if (lat == null || lon == null || !Number.isFinite(lat) || !Number.isFinite(lon)) continue
+    if (haversineMeters(pin.lat, pin.lon, lat, lon) > ANCHOR_RADIUS_M) continue
     const at = Date.parse(scan.observedAt)
     const when = Number.isFinite(at) ? at : 0
     const wifi = loudest(scan.wifi.map((network) => [network.bssid, network.rssi] as const))
     const anchorRssi = wifi.get(anchorId)
-    if (anchorRssi != null) anchorHearings.push({ lat: scan.lat, lon: scan.lon, rssi: anchorRssi })
+    if (anchorRssi != null) anchorHearings.push({ lat, lon, rssi: anchorRssi })
     for (const [bssid, rssi] of wifi) {
       if (!eligibleWifi(bssid, anchorId)) continue
-      remember(buckets, 'wifi', bssid, { at: when, lat: scan.lat, lon: scan.lon, rssi })
+      remember(buckets, 'wifi', bssid, { at: when, lat, lon, rssi })
     }
     const bluetooth = loudest(scan.bluetooth.map((device) => [device.address, device.rssi] as const))
     const names = new Map(scan.bluetooth.map((device) => [device.address.trim().toLowerCase(), device.name]))
     for (const [address, rssi] of bluetooth) {
       if (!eligibleBluetooth(names.get(address), address, rotating)) continue
-      remember(buckets, 'bluetooth', address, { at: when, lat: scan.lat, lon: scan.lon, rssi })
+      remember(buckets, 'bluetooth', address, { at: when, lat, lon, rssi })
     }
   }
   const exponent = calibrateExponent(pin, anchorHearings)

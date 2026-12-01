@@ -141,6 +141,33 @@ if (placed?.status === 'placed') {
 }
 assert.equal(anchorDraft({ status: 'placed', ssid: 'Cafe', bssid: 'nope', lat: 1, lon: 2 }), null)
 assert.equal(anchorDraft({ status: 'placed', ssid: 'Cafe', bssid: pin.bssid, lat: 120, lon: 2 }), null)
+const withDevice = anchorDraft({
+  status: 'placed',
+  ssid: 'Cafe',
+  bssid: pin.bssid,
+  lat: pin.lat,
+  lon: pin.lon,
+  deviceLat: pin.lat,
+  deviceLon: pin.lon,
+  deviceObservedAt: '2026-11-30T18:05:00.000Z',
+})
+assert.equal(withDevice?.status, 'placed')
+if (withDevice?.status === 'placed') assert.equal(withDevice.deviceObservedAt, '2026-11-30T18:05:00.000Z')
+assert.equal(anchorDraft({ status: 'placed', ssid: 'Cafe', bssid: pin.bssid, lat: pin.lat, lon: pin.lon, deviceLat: 120, deviceLon: 2 }), null)
+
+const shifted = solveAnchor(
+  pin,
+  [scan(0, 200, [{ bssid: 'aa:bb:cc:dd:ee:02', rssi: rssiFor(12) }], [], '2026-11-30T18:05:00.000Z')],
+  new Set(),
+  { ...at(0, 12), observedAt: '2026-11-30T18:05:00.000Z' },
+)
+assert.ok(Math.abs((shifted.distances['wifi:aa:bb:cc:dd:ee:02'] ?? 0) - 12) < 2)
+const dropped = solveAnchor(
+  pin,
+  [scan(0, 200, [{ bssid: 'aa:bb:cc:dd:ee:02', rssi: rssiFor(12) }], [], '2026-11-30T18:05:00.000Z')],
+  new Set(),
+)
+assert.equal(dropped.distances['wifi:aa:bb:cc:dd:ee:02'], undefined)
 
 const first = 'aa:bb:cc:00:00:31'
 const second = 'aa:bb:cc:00:00:32'

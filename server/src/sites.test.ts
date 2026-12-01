@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import {
+  joinedSiteDraft,
+  joinedSiteRadiusM,
   arrivalNotice,
   asSiteDraft,
   asStoredSite,
@@ -486,5 +488,24 @@ assert.equal(arrivalNotice({
   lat: 47.62,
   lon: -122.35,
 })?.kind, 'evil_twin')
+
+const joined = joinedSiteDraft({
+  ssid: ' Cafe ',
+  bssid: 'AA:BB:CC:DD:EE:01',
+  ap: { lat: 47.62, lon: -122.35 },
+  device: { lat: 47.62, lon: -122.35 },
+  baseline: 'wpa2',
+})
+assert.equal(joined?.name, 'Cafe')
+assert.equal(joined?.claims[0]?.bssid, 'aa:bb:cc:dd:ee:01')
+assert.equal(joined?.boundary.kind === 'radius' ? joined.boundary.radiusM : 0, 150)
+assert.ok(joinedSiteRadiusM({ lat: 47.62, lon: -122.35 }, { lat: 47.62, lon: -122.34 }) > 150)
+assert.equal(joinedSiteDraft({
+  ssid: '   ',
+  bssid: 'aa:bb:cc:dd:ee:01',
+  ap: { lat: 47.62, lon: -122.35 },
+  device: { lat: 47.62, lon: -122.35 },
+  baseline: 'wpa2',
+})?.name, 'Hidden network')
 
 console.log('site checks passed')

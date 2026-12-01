@@ -452,13 +452,16 @@ export async function anchorFor(db: Db, userId: string): Promise<StoredAnchor> {
 
 export async function saveAnchor(db: Db, userId: string, draft: AnchorDraft): Promise<StoredAnchor> {
   const stored: StoredAnchor = draft.status === 'skipped'
-    ? { status: 'skipped', ssid: null, bssid: null, lat: null, lon: null, placedAt: null }
+    ? { status: 'skipped', ssid: null, bssid: null, lat: null, lon: null, deviceLat: null, deviceLon: null, deviceObservedAt: null, placedAt: null }
     : {
         status: 'placed',
         ssid: draft.ssid,
         bssid: draft.bssid,
         lat: draft.lat,
         lon: draft.lon,
+        deviceLat: draft.deviceLat ?? null,
+        deviceLon: draft.deviceLon ?? null,
+        deviceObservedAt: draft.deviceObservedAt ?? null,
         placedAt: new Date().toISOString(),
       }
   const sealed = encryptJson(stored)
@@ -472,13 +475,16 @@ export async function saveAnchor(db: Db, userId: string, draft: AnchorDraft): Pr
 function storedAnchor(value: unknown): StoredAnchor {
   if (!value || typeof value !== 'object') return unsetAnchor()
   const body = value as Partial<StoredAnchor>
-  if (body.status === 'skipped') return { status: 'skipped', ssid: null, bssid: null, lat: null, lon: null, placedAt: null }
+  if (body.status === 'skipped') return { status: 'skipped', ssid: null, bssid: null, lat: null, lon: null, deviceLat: null, deviceLon: null, deviceObservedAt: null, placedAt: null }
   const draft = anchorDraft({
     status: 'placed',
     ssid: body.ssid,
     bssid: body.bssid,
     lat: body.lat,
     lon: body.lon,
+    deviceLat: body.deviceLat,
+    deviceLon: body.deviceLon,
+    deviceObservedAt: body.deviceObservedAt,
   })
   if (!draft || draft.status !== 'placed' || typeof body.placedAt !== 'string') return unsetAnchor()
   return {
@@ -487,6 +493,9 @@ function storedAnchor(value: unknown): StoredAnchor {
     bssid: draft.bssid,
     lat: draft.lat,
     lon: draft.lon,
+    deviceLat: draft.deviceLat ?? null,
+    deviceLon: draft.deviceLon ?? null,
+    deviceObservedAt: draft.deviceObservedAt ?? null,
     placedAt: body.placedAt,
   }
 }

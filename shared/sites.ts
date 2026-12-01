@@ -884,6 +884,41 @@ export function walkDue(site: Pick<SiteRecord, 'walkEveryDays' | 'lastWalk'>, no
   return { dueAt: new Date(due).toISOString(), overdue: Number.isFinite(due) && now > due }
 }
 
+export function joinedSiteName(ssid: string): string {
+  const name = ssid.trim() || 'Hidden network'
+  return name.slice(0, MAX_SITE_NAME)
+}
+
+export function joinedSiteRadiusM(ap: SitePoint, device: SitePoint): number {
+  const span = haversineMeters(ap.lat, ap.lon, device.lat, device.lon)
+  const radius = Math.max(DEFAULT_SITE_RADIUS_M, Math.ceil(span + 25))
+  return Math.min(MAX_SITE_RADIUS_M, Math.max(MIN_SITE_RADIUS_M, radius))
+}
+
+export function joinedSiteDraft(input: {
+  ssid: string
+  bssid: string
+  ap: SitePoint
+  device: SitePoint
+  baseline: SecurityLabel
+}): SiteDraft | null {
+  return asSiteDraft({
+    name: joinedSiteName(input.ssid),
+    boundary: {
+      kind: 'radius',
+      lat: input.ap.lat,
+      lon: input.ap.lon,
+      radiusM: joinedSiteRadiusM(input.ap, input.device),
+    },
+    claims: [{ ssid: input.ssid.trim().slice(0, 200), bssid: input.bssid.trim().toLowerCase(), baseline: input.baseline }],
+  })
+}
+
+export function siteClaimingBssid(sites: readonly SiteRecord[], bssid: string): SiteRecord | null {
+  const id = bssid.trim().toLowerCase()
+  return sites.find((site) => site.claims.some((claim) => claim.bssid === id)) ?? null
+}
+
 export function asSiteDraft(value: unknown): SiteDraft | null {
   if (!value || typeof value !== 'object') return null
   const record = value as { name?: unknown; boundary?: unknown; claims?: unknown; walkEveryDays?: unknown }

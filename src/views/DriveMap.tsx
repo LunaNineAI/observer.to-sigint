@@ -139,6 +139,20 @@ function pinForCard(map: MapState, pinKey: string): PinTarget | null {
       estimate: null,
     }
   }
+  if (pinKey === 'device' && map.anchor?.deviceLat != null && map.anchor.deviceLon != null) {
+    return {
+      pinKey,
+      lat: map.anchor.deviceLat,
+      lon: map.anchor.deviceLon,
+      place: null,
+      level: null,
+      codes: [],
+      ssids: [],
+      bestRssi: null,
+      lastSeen: null,
+      estimate: 'Pinned location of this device.',
+    }
+  }
   if (pinKey === 'anchor' && map.anchor) {
     return {
       pinKey,
@@ -175,6 +189,7 @@ function pinForCard(map: MapState, pinKey: string): PinTarget | null {
 
 function pinKind(map: MapState, key: string): SignalKind | null {
   if (key === 'phone') return map.phone.lat != null && map.phone.lon != null ? 'gps' : null
+  if (key === 'device') return map.anchor?.deviceLat != null && map.anchor.deviceLon != null ? 'gps' : null
   if (key === 'anchor') return map.anchor ? 'wifi' : null
   if (map.accessPoints.some((item) => item.id === key)) return 'wifi'
   if (map.advertisers.some((item) => item.id === key)) return 'bluetooth'
@@ -423,6 +438,20 @@ export function DriveMap({
         setPickedKey('phone')
         const target = pinForCard(map, 'phone')
         if (target) void openCard(title, target)
+      })
+    }
+    if (map.anchor?.deviceLat != null && map.anchor.deviceLon != null) {
+      const marker = L.circleMarker([map.anchor.deviceLat, map.anchor.deviceLon], {
+        radius: 7,
+        color: '#f1f1f2',
+        fillColor: '#7dcea0',
+        fillOpacity: 1,
+      }).addTo(group)
+      track(marker, 'Pinned device', 'device')
+      marker.on('click', () => {
+        setPickedKey('device')
+        const target = pinForCard(map, 'device')
+        if (target) void openCard('This device', target)
       })
     }
     if (kinds.has('wifi')) {

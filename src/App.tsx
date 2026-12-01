@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { groupAccessPoints } from '../shared/accessPoints'
 import { catalogAccessPointId, heardPresence, newlyHeard, presenceKey } from '../shared/presence'
-import { arrivalNotice, pointInSite, type SiteRecord, type SiteWalk } from '../shared/sites'
+import { arrivalNotice, asSiteDraft, joinedSiteDraft, pointInSite, siteClaimingBssid, type SiteRecord, type SiteWalk } from '../shared/sites'
 import type { Disposition, DispositionKind, DispositionStatus } from '../shared/disposition'
 import { useLabels } from './labels'
 import { api } from './api'
@@ -13,7 +13,7 @@ import { isDemoMode, isEmbedMode, leaveDemo } from './demo'
 import { sessionToken } from './session'
 import { useSessionPresence } from './sessionPresence'
 import { loadView, type RefreshMode } from './localCatalog'
-import { groupSearchHits, searchNeedle, type SearchHit, type SearchTab } from '../shared/search'
+import { groupSearchHits, searchNeedle, siteSearchId, type SearchHit, type SearchTab } from '../shared/search'
 import { SearchBar } from './SearchBar'
 import { catalogSearchHits, loadAccountHits, loadMacHits } from './searchIndex'
 import { subscribeSearchMemory } from './searchMemory'
@@ -124,6 +124,7 @@ export function App() {
     setOccupantNotices((current) => [...new Set([...lines, ...current])].slice(0, 4))
   }, [])
   const [sites, setSites] = useState<SiteRecord[]>([])
+  const [preferredSiteId, setPreferredSiteId] = useState<string | null>(null)
   const [sitesReady, setSitesReady] = useState(false)
   const [walksBySite, setWalksBySite] = useState<Map<string, SiteWalk[]>>(new Map())
   const knownPresence = useRef<Set<string> | null>(null)
@@ -561,6 +562,46 @@ export function App() {
     })
   }
 
+  async function saveJoinedSite(placed: StoredAnchor) {
+    if (placed.status !== 'placed' || placed.lat == null || placed.lon == null || placed.deviceLat == null || placed.deviceLon == null || !placed.bssid) return
+    const bssid = placed.bssid.toLowerCase()
+    const network = map?.networks.find((item) => item.bssid.toLowerCase() === bssid)
+    const draft = joinedSiteDraft({
+      ssid: placed.ssid ?? '',
+      bssid,
+      ap: { lat: placed.lat, lon: placed.lon },
+      device: { lat: placed.deviceLat, lon: placed.deviceLon },
+      baseline: network?.security ?? 'open',
+    })
+    if (!draft) return
+    const current = await api.sites()
+    const existing = siteClaimingBssid(current, bssid)
+    const moved = existing?.boundary.kind === 'radius'
+      ? asSiteDraft({
+        name: existing.name,
+        boundary: draft.boundary,
+        claims: existing.claims,
+        walkEveryDays: existing.walkEveryDays,
+      })
+      : null
+    const saved = existing
+      ? (moved ? await api.updateSite(existing.id, moved) : existing)
+      : await api.createSite(draft)
+    setSites((list) => [saved, ...list.filter((site) => site.id !== saved.id)])
+    setPreferredSiteId(saved.id)
+    setTab('sites')
+    setSearchFocus({
+      tab: 'sites',
+      id: siteSearchId(saved.id),
+      title: saved.name,
+      detail: 'Joined access point',
+      text: saved.name,
+      lat: placed.lat,
+      lon: placed.lon,
+    })
+    setNote(`${saved.name} is saved as the site.`)
+  }
+
   return (
     <main className={macApp ? 'observer mac-app' : embed ? 'observer embed' : 'observer'}>
       {embed ? (
@@ -673,6 +714,7 @@ export function App() {
             setAnchor(next)
             setAnchorOpen(false)
             void refresh('pull')
+            void saveJoinedSite(next).catch(() => setError('The pins were saved. The site could not be saved.'))
           }}
         />
       )}
@@ -795,6 +837,7 @@ export function App() {
       {tab === 'sites' && (
         <SitesView
           focusId={focusId}
+          selectedId={preferredSiteId}
           phone={range?.phone ?? null}
           accessPoints={map?.accessPoints ?? []}
           dispositions={dispositions}

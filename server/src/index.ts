@@ -589,7 +589,9 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
         for (const device of map.devices) {
           if (device.addressType === 'public') rotating.delete(device.address.trim().toLowerCase())
         }
-        const solution = solveAnchor(placed, scans, rotating)
+        const solution = solveAnchor(placed, scans, rotating, placed.deviceLat != null && placed.deviceLon != null && placed.deviceObservedAt
+          ? { lat: placed.deviceLat, lon: placed.deviceLon, observedAt: placed.deviceObservedAt }
+          : null)
         overlay.fixes = solution.fixes
         overlay.distances = solution.distances
       } catch (error) {
