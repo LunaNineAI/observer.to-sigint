@@ -80,10 +80,18 @@ main.observer .workspace {
 main.observer .stage {
   flex: 1 1 0;
   min-height: 0;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: scroll;
+  scrollbar-gutter: stable;
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+main.observer .stage > .panel:not(.fill-view),
+main.observer .stage > .card,
+main.observer .stage > .empty {
+  flex: 0 0 auto;
 }
 
 main.observer .fill-view {
@@ -91,6 +99,42 @@ main.observer .fill-view {
   min-height: 280px;
   display: flex;
   flex-direction: column;
+}
+
+main.observer .stage,
+.account-panel,
+.universal-search-menu,
+.legal-scroll,
+.anchor-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--text-muted) var(--surface);
+}
+
+main.observer .stage::-webkit-scrollbar,
+.account-panel::-webkit-scrollbar,
+.universal-search-menu::-webkit-scrollbar,
+.legal-scroll::-webkit-scrollbar,
+.anchor-scroll::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+
+main.observer .stage::-webkit-scrollbar-track,
+.account-panel::-webkit-scrollbar-track,
+.universal-search-menu::-webkit-scrollbar-track,
+.legal-scroll::-webkit-scrollbar-track,
+.anchor-scroll::-webkit-scrollbar-track {
+  background: var(--surface);
+}
+
+main.observer .stage::-webkit-scrollbar-thumb,
+.account-panel::-webkit-scrollbar-thumb,
+.universal-search-menu::-webkit-scrollbar-thumb,
+.legal-scroll::-webkit-scrollbar-thumb,
+.anchor-scroll::-webkit-scrollbar-thumb {
+  background: var(--text-muted);
+  border: 3px solid var(--surface);
+  border-radius: 999px;
 }
 
 main.observer .fill-view .graph {
