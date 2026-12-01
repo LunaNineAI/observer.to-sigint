@@ -5,13 +5,13 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js'
 import { labelIds, onlyHeard } from '../../shared/accessPoints'
 import { shellStoryM, type BuildingFootprint } from '../../shared/building'
+import { eastNorthMeters } from '../../shared/height'
 import { AWARD_LABEL, titleProgress, type AccountScore } from '../../shared/score'
 import type { TrackFix } from '../../shared/replay'
 import { activeDevice, PHONE_ID } from '../../shared/rangeLayout'
 import { asSiteDraft, parseSiteFloor, pointInSite, SECURITY_LABELS, siteClaimingBssid, type SiteRecord } from '../../shared/sites'
 import { SIGNAL_COLORS } from '../../shared/sources'
-import { inferScene } from '../../shared/scene'
-import { layoutVolume, radioPoint, type VolumeLayout, type VolumeMarkInput, type VolumeRadio, type VolumeRoomInput, type VolumeSphere } from '../../shared/volume'
+import { layoutVolume, radioPoint, type VolumeLayout, type VolumeMarkInput, type VolumeOrigin, type VolumeRadio, type VolumeRoom, type VolumeRoomInput, type VolumeSphere } from '../../shared/volume'
 import type { TravelKind, TravelSample } from '../../shared/travel'
 import type { DeviceRecord, MotionKind, NetworkRecord, ScenePing, SecurityLabel } from '../../shared/types'
 import { api } from '../api'
@@ -351,8 +351,19 @@ function contentBox(layout: VolumeLayout, markerM: number): THREE.Box3 {
   return box
 }
 
-function frameCamera(camera: THREE.PerspectiveCamera, controls: OrbitControls, layout: VolumeLayout, markerM: number) {
+function frameCamera(
+  camera: THREE.PerspectiveCamera,
+  controls: OrbitControls,
+  layout: VolumeLayout,
+  markerM: number,
+  extra?: THREE.Object3D | null,
+) {
   const box = contentBox(layout, markerM)
+  if (extra) {
+    extra.updateMatrixWorld(true)
+    const shellBox = new THREE.Box3().setFromObject(extra)
+    if (!shellBox.isEmpty()) box.union(shellBox)
+  }
   if (box.isEmpty()) return
   const center = box.getCenter(new THREE.Vector3())
   const size = box.getSize(new THREE.Vector3())
@@ -514,6 +525,88 @@ interface FieldContent {
   objects: THREE.Object3D[]
 }
 
+function structureSignature(rooms: VolumeRoomInput[], siteFloor: number | null, storyM: number, bearingDeg: number): string {
+  const shells = rooms.map((room) => [
+    room.id,
+    room.enclosure ?? 'room',
+    room.lat ?? '',
+    room.lon ?? '',
+    room.widthM,
+    room.depthM,
+    ...(room.walls ?? []).map((wall) => [wall.id, wall.lat, wall.lon, wall.bearingDeg, wall.lengthM].join(':')),
+  ].join('|'))
+  return [siteFloor ?? '', storyM, bearingDeg, ...shells].join('\n')
+}
+
+function originShift(from: VolumeOrigin | null, to: VolumeOrigin | null): THREE.Vector3 {
+  if (!from || !to) return new THREE.Vector3()
+  const { east, north } = eastNorthMeters(to.lat, to.lon, from.lat, from.lon)
+  return new THREE.Vector3(east, 0, -north)
+}
+
+interface StructureLayer {
+  key: string
+  origin: VolumeOrigin | null
+  group: THREE.Group
+  bins: FieldContent['bins']
+}
+
+function disposeLayer(scene: THREE.Scene, layer: { group: THREE.Group; bins: FieldContent['bins'] } | null) {
+  if (!layer) return
+  scene.remove(layer.group)
+  for (const item of layer.bins) {
+    item.geometry.dispose()
+    item.material.dispose()
+  }
+}
+
+function fillStructure(rooms: VolumeRoom[]): { group: THREE.Group; bins: FieldContent['bins'] } {
+  const group = new THREE.Group()
+  const bins: FieldContent['bins'] = []
+  for (const room of rooms) {
+    const shade = roomShade(room.enclosure)
+    const geometry = new THREE.BoxGeometry(room.widthM, room.heightM, room.depthM)
+    const fill = new THREE.MeshBasicMaterial({ color: shade.color, transparent: true, opacity: shade.opacity, depthWrite: false, side: THREE.DoubleSide })
+    const shell = new THREE.Mesh(geometry, fill)
+    shell.position.set(room.x, room.y, room.z)
+    shell.rotation.y = ((90 - room.bearingDeg) * Math.PI) / 180
+    group.add(shell)
+    const edges = new THREE.EdgesGeometry(geometry)
+    const wire = new THREE.LineBasicMaterial({ color: shade.color })
+    bins.push({ geometry, material: fill }, { geometry: edges, material: wire })
+    const lines = new THREE.LineSegments(edges, wire)
+    lines.position.copy(shell.position)
+    lines.rotation.copy(shell.rotation)
+    group.add(lines)
+    for (const wall of room.walls) {
+      const wallGeometry = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(wall.x1, wall.y1, wall.z1),
+        new THREE.Vector3(wall.x2, wall.y2, wall.z2),
+      ])
+      const wallMaterial = new THREE.LineBasicMaterial({ color: 0xf1f1f2 })
+      bins.push({ geometry: wallGeometry, material: wallMaterial })
+      group.add(new THREE.Line(wallGeometry, wallMaterial))
+    }
+  }
+  return { group, bins }
+}
+
+function fillMarks(rooms: VolumeRoom[]): { group: THREE.Group; bins: FieldContent['bins'] } {
+  const group = new THREE.Group()
+  const bins: FieldContent['bins'] = []
+  for (const room of rooms) {
+    for (const mark of room.marks) {
+      const markGeometry = new THREE.SphereGeometry(mark.role === 'person' ? 0.35 : 0.22, 12, 8)
+      const markMaterial = new THREE.MeshBasicMaterial({ color: mark.role === 'person' ? 0xf5d76e : 0x989ca3 })
+      bins.push({ geometry: markGeometry, material: markMaterial })
+      const body = new THREE.Mesh(markGeometry, markMaterial)
+      body.position.set(mark.x, mark.y, mark.z)
+      group.add(body)
+    }
+  }
+  return { group, bins }
+}
+
 function roomShade(enclosure: string): { color: number; opacity: number } {
   if (enclosure === 'hallway') return { color: 0x8eb4e8, opacity: 0.1 }
   if (enclosure === 'outside') return { color: 0x7dcea0, opacity: 0.22 }
@@ -527,7 +620,7 @@ function eyeHeight(layout: VolumeLayout): number {
   return layout.phone?.y ?? EYE_M
 }
 
-function fillVolume(scene: THREE.Scene, layout: VolumeLayout): FieldContent {
+function fillVolume(scene: THREE.Scene, layout: VolumeLayout, shellGroup: THREE.Object3D | null = null): FieldContent {
   const bins: FieldContent['bins'] = []
   const objects: THREE.Object3D[] = []
   const add = (object: THREE.Object3D) => {
@@ -568,39 +661,6 @@ function fillVolume(scene: THREE.Scene, layout: VolumeLayout): FieldContent {
     signalLines.set(edge.id, line)
     add(line)
   }
-  for (const room of layout.rooms) {
-    const shade = roomShade(room.enclosure)
-    const geometry = new THREE.BoxGeometry(room.widthM, room.heightM, room.depthM)
-    const fill = new THREE.MeshBasicMaterial({ color: shade.color, transparent: true, opacity: shade.opacity, depthWrite: false, side: THREE.DoubleSide })
-    const shell = new THREE.Mesh(geometry, fill)
-    shell.position.set(room.x, room.y, room.z)
-    shell.rotation.y = ((90 - room.bearingDeg) * Math.PI) / 180
-    add(shell)
-    const edges = new THREE.EdgesGeometry(geometry)
-    const wire = new THREE.LineBasicMaterial({ color: shade.color })
-    bins.push({ geometry, material: fill }, { geometry: edges, material: wire })
-    const lines = new THREE.LineSegments(edges, wire)
-    lines.position.copy(shell.position)
-    lines.rotation.copy(shell.rotation)
-    add(lines)
-    for (const wall of room.walls) {
-      const wallGeometry = new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(wall.x1, wall.y1, wall.z1),
-        new THREE.Vector3(wall.x2, wall.y2, wall.z2),
-      ])
-      const wallMaterial = new THREE.LineBasicMaterial({ color: 0xf1f1f2 })
-      bins.push({ geometry: wallGeometry, material: wallMaterial })
-      add(new THREE.Line(wallGeometry, wallMaterial))
-    }
-    for (const mark of room.marks) {
-      const markGeometry = new THREE.SphereGeometry(mark.role === 'person' ? 0.35 : 0.22, 12, 8)
-      const markMaterial = new THREE.MeshBasicMaterial({ color: mark.role === 'person' ? 0xf5d76e : 0x989ca3 })
-      bins.push({ geometry: markGeometry, material: markMaterial })
-      const body = new THREE.Mesh(markGeometry, markMaterial)
-      body.position.set(mark.x, mark.y, mark.z)
-      add(body)
-    }
-  }
   for (const plate of layout.plates) {
     const geometry = new THREE.BoxGeometry(plate.widthM, plate.heightM, plate.depthM)
     const edges = new THREE.EdgesGeometry(geometry)
@@ -620,6 +680,11 @@ function fillVolume(scene: THREE.Scene, layout: VolumeLayout): FieldContent {
     add(phoneMark)
   }
   const box = contentBox(layout, marker)
+  if (shellGroup) {
+    shellGroup.updateMatrixWorld(true)
+    const shellBox = new THREE.Box3().setFromObject(shellGroup)
+    if (!shellBox.isEmpty()) box.union(shellBox)
+  }
   const span = box.getSize(new THREE.Vector3())
   const gridSize = Math.max(40, Math.ceil(Math.max(span.x, span.z, 20) / 10) * 10)
   const grid = new THREE.GridHelper(gridSize, Math.min(40, Math.max(4, Math.round(gridSize / 10))), 0x3d4046, 0x25272b)
@@ -734,7 +799,6 @@ export function FieldView({
     return samples.map((ping, index) => {
       if (index === samples.length - 1) return liveLayout
       const prefix = samples.slice(0, index + 1)
-      const scene = inferScene(prefix)
       return layoutVolume({
         phone: ping.lat != null && ping.lon != null ? {
           lat: ping.lat,
@@ -744,7 +808,7 @@ export function FieldView({
           relativeM: ping.relativeM ?? null,
         } : null,
         radios: radiosFromHistory(prefix, map),
-        rooms: roomInputs(map, scene.rooms, scene.movers),
+        rooms: [],
         track: trackFromHistory(prefix),
         siteFloor: site?.floor ?? null,
         storyM: building ? shellStoryM(building) : undefined,
@@ -769,6 +833,13 @@ export function FieldView({
   }
   const shownRef = useRef(shown)
   shownRef.current = shown
+  const shellRooms = roomInputs(map)
+  const heldShell = useRef<{ key: string; origin: VolumeOrigin | null; rooms: VolumeRoom[] }>({ key: '', origin: null, rooms: [] })
+  heldShell.current = {
+    key: structureSignature(shellRooms, site?.floor ?? null, liveLayout.storyM, shell?.bearingDeg ?? 0),
+    origin: liveLayout.origin,
+    rooms: liveLayout.rooms,
+  }
   useScrollToSearch(focusId)
   useEffect(() => {
     if (!playing) return
@@ -853,11 +924,31 @@ export function FieldView({
     controls.enableDamping = true
     controls.target.set(0, 0, 0)
     const dummy = new THREE.Object3D()
+    const shells: { structure: StructureLayer | null; marks: { group: THREE.Group; bins: FieldContent['bins'] } | null } = {
+      structure: null,
+      marks: null,
+    }
+    const placeShells = () => {
+      const shell = heldShell.current
+      const shownOrigin = shownRef.current.origin
+      if (!shells.structure || shells.structure.key !== shell.key) {
+        disposeLayer(scene, shells.structure)
+        const built = fillStructure(shell.rooms)
+        shells.structure = { key: shell.key, origin: shell.origin, group: built.group, bins: built.bins }
+        scene.add(shells.structure.group)
+      }
+      shells.structure.group.position.copy(originShift(shells.structure.origin, shownOrigin))
+      disposeLayer(scene, shells.marks)
+      shells.marks = fillMarks(shell.rooms)
+      scene.add(shells.marks.group)
+      shells.marks.group.position.copy(originShift(shell.origin, shownOrigin))
+    }
     let content = fillVolume(scene, shownRef.current)
     let graph: Core | null = null
     const repaint = () => {
       clearVolume(scene, content)
-      content = fillVolume(scene, shownRef.current)
+      placeShells()
+      content = fillVolume(scene, shownRef.current, shells.structure?.group ?? null)
       graph?.destroy()
       graphHost.current?.replaceChildren()
       graph = mountGraph(graphHost.current, shownRef.current, titlesRef.current)
@@ -872,7 +963,6 @@ export function FieldView({
       renderer.setSize(width, height, false)
     }
     resize()
-    frameCamera(camera, controls, shownRef.current, content.marker)
     const hotIds = new Set<string>()
     const applyVisibility = () => {
       const toggles = viewState.current
@@ -970,11 +1060,12 @@ export function FieldView({
       eyeY: content.eyeY,
       center: () => {
         const model = shownRef.current
-        frameCamera(camera, controls, model, markerMeters(model))
+        frameCamera(camera, controls, model, markerMeters(model), shells.structure?.group ?? null)
       },
       repaint,
     }
     repaint()
+    frameCamera(camera, controls, shownRef.current, content.marker, shells.structure?.group ?? null)
     const onUnlock = () => {
       const direction = new THREE.Vector3()
       camera.getWorldDirection(direction)
@@ -1056,6 +1147,8 @@ export function FieldView({
       controls.dispose()
       graph?.destroy()
       graphHost.current?.replaceChildren()
+      disposeLayer(scene, shells.structure)
+      disposeLayer(scene, shells.marks)
       clearVolume(scene, content)
       renderer.dispose()
       canvasHost.replaceChildren()

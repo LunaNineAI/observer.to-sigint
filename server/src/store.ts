@@ -336,7 +336,7 @@ export class Store {
         await client.query('ROLLBACK')
         return { applied: 0, snapshot: await this.readSnapshot(userId), evilTwins: [] }
       }
-      const scene = inferScene(trimHistory([...previous.history, ...rawPings]))
+      const scene = inferScene(trimHistory([...previous.history, ...rawPings]), previous.rooms)
       const snapshot = {
         ...snapshotFrom(last.heard, last.fix, last.speedMps, postalCodes),
         heardDevices: last.devices,

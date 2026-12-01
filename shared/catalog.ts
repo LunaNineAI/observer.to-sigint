@@ -5,7 +5,7 @@ import { circleFor, snapshotFrom } from './range.js'
 import { cellKeyOf, mergeCell, mergeDevice } from './radios.js'
 import { inferScene, pingFrom, stripPing, trimHistory } from './scene.js'
 import { openRows } from './security.js'
-import type { CellRecord, DeviceRecord, Fix, NetworkRecord, OpenRow, RangeSnapshot, ScanAp, ScanCell, ScanDevice } from './types.js'
+import type { CellRecord, DeviceRecord, Fix, NetworkRecord, OpenRow, RangeSnapshot, Room, ScanAp, ScanCell, ScanDevice } from './types.js'
 
 export interface JournalScan {
   scanId: string
@@ -37,6 +37,7 @@ export interface LocalCatalog {
   foldedScanIds: string[]
   syncedBssids: string[]
   speedMps: number | null
+  rooms: Room[]
 }
 
 export interface PresentedCatalog {
@@ -72,6 +73,7 @@ export function emptyCatalog(): LocalCatalog {
     foldedScanIds: [],
     syncedBssids: [],
     speedMps: null,
+    rooms: [],
   }
 }
 
@@ -165,6 +167,7 @@ export function foldScans(catalog: LocalCatalog, scans: JournalScan[]): LocalCat
     foldedScanIds: [...folded],
     syncedBssids: catalog.syncedBssids,
     speedMps,
+    rooms: catalog.rooms ?? [],
   }
 }
 
@@ -200,6 +203,7 @@ export function reconcileCatalog(
     foldedScanIds: uploaded,
     syncedBssids: [...synced],
     speedMps: server.snapshot.speedMps,
+    rooms: server.snapshot.rooms ?? [],
   }
   return foldScans(base, journal.filter((scan) => !scan.uploaded))
 }
@@ -216,7 +220,7 @@ export function presentCatalog(catalog: LocalCatalog): PresentedCatalog {
     const record = byAddress.get(device.address)
     return record ? [record] : []
   })
-  const scene = inferScene(catalog.history ?? [])
+  const scene = inferScene(catalog.history ?? [], catalog.rooms ?? [])
   const range = {
     ...snapshotFrom(heard, catalog.phone, catalog.speedMps, catalog.postalCodes ?? [], heardDevices),
     rooms: scene.rooms,

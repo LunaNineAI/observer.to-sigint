@@ -19,6 +19,7 @@ import { RUN_LIMIT_MPS } from './types.js'
 const STILL_MPS = 1.5
 const GAP_MS = 30_000
 const HISTORY_LIMIT = 40
+const SOLID_LOCATED = 6
 
 export function pingFrom(scan: {
   observedAt: string
@@ -311,6 +312,89 @@ function applyEnclosure(room: Room, pings: ScenePing[], indexes: number[]): Room
   return { ...room, widthM, depthM, enclosure, walls: wallFrom(probes, room.id) }
 }
 
+function shellReach(room: Room): number {
+  return Math.max(8, Math.hypot(room.widthM, room.depthM) / 2)
+}
+
+function centerDistance(prior: Room, next: Room): number | null {
+  if (prior.lat == null || prior.lon == null || next.lat == null || next.lon == null) return null
+  return haversineMeters(prior.lat, prior.lon, next.lat, next.lon)
+}
+
+function centerLeft(prior: Room, next: Room): boolean {
+  const distance = centerDistance(prior, next)
+  return distance != null && distance > shellReach(prior)
+}
+
+function centerInside(prior: Room, next: Room): boolean {
+  const distance = centerDistance(prior, next)
+  return distance != null && distance <= shellReach(prior)
+}
+
+function sameOrigin(prior: Room, next: Room): boolean {
+  if (prior.originKind !== next.originKind || !prior.originBssid || !next.originBssid) return false
+  return prior.originBssid.toLowerCase() === next.originBssid.toLowerCase()
+}
+
+function memberOverlap(prior: Room, next: Room): boolean {
+  if (prior.originKind !== 'bluetooth' && next.originKind !== 'bluetooth') return false
+  const left = prior.members.map((member) => member.id.toLowerCase())
+  const right = new Set(next.members.map((member) => member.id.toLowerCase()))
+  if (left.length === 0 || right.size === 0) return false
+  const shared = left.filter((id) => right.has(id)).length
+  return shared * 2 >= Math.min(left.length, right.size)
+}
+
+function holdShell(next: Room, prior: Room): Room {
+  return {
+    ...next,
+    id: prior.id,
+    lat: prior.lat,
+    lon: prior.lon,
+    radiusM: prior.radiusM,
+    widthM: prior.widthM,
+    depthM: prior.depthM,
+    enclosure: prior.enclosure,
+    walls: (prior.walls ?? []).map((wall) => ({ ...wall })),
+    settled: true,
+  }
+}
+
+function settleFitted(room: Room, pings: ScenePing[], indexes: number[]): Room {
+  const probes = probesFor(pings, indexes, room.originBssid, room.members.map((member) => member.id))
+  const located = probes.filter((probe) => probe.lat != null && probe.lon != null).length
+  return { ...room, settled: located >= SOLID_LOCATED && room.lat != null && room.lon != null }
+}
+
+interface RoomDraft {
+  room: Room
+  indexes: number[]
+}
+
+function holdDrafts(pings: ScenePing[], drafts: RoomDraft[], priorRooms: Room[]): Room[] {
+  const settled = priorRooms.filter((room) => room.settled)
+  const claimed = new Set<Room>()
+  const matches = new Map<RoomDraft, Room>()
+  const take = (pick: (draft: RoomDraft, room: Room) => boolean) => {
+    for (const draft of drafts) {
+      if (matches.has(draft)) continue
+      const hit = settled.find((room) => !claimed.has(room) && pick(draft, room))
+      if (!hit) continue
+      claimed.add(hit)
+      matches.set(draft, hit)
+    }
+  }
+  take((draft, room) => room.id === draft.room.id && !centerLeft(room, draft.room))
+  take((draft, room) => sameOrigin(room, draft.room) && !centerLeft(room, draft.room))
+  take((draft, room) => memberOverlap(room, draft.room) && !centerLeft(room, draft.room))
+  take((draft, room) => centerInside(room, draft.room))
+  return drafts.map((draft) => {
+    const prior = matches.get(draft)
+    if (prior) return holdShell(draft.room, prior)
+    return settleFitted(applyEnclosure(draft.room, pings, draft.indexes), pings, draft.indexes)
+  })
+}
+
 function signalRoom(
   id: string,
   originKind: Room['originKind'],
@@ -319,22 +403,25 @@ function signalRoom(
   reach: number,
   pings: ScenePing[],
   indexes: number[],
-): Room {
+): RoomDraft {
   const place = geometry(pings, indexes)
   const radius = Math.max(reach, 1)
-  return applyEnclosure({
-    id,
-    originKind,
-    originLabel,
-    originBssid,
-    lat: place.lat,
-    lon: place.lon,
-    radiusM: radius + place.travel,
-    widthM: Math.max(place.eastSpan, 2 * radius),
-    depthM: Math.max(place.northSpan, 2 * radius),
-    confidence: place.confidence,
-    members: [],
-  }, pings, indexes)
+  return {
+    room: {
+      id,
+      originKind,
+      originLabel,
+      originBssid,
+      lat: place.lat,
+      lon: place.lon,
+      radiusM: radius + place.travel,
+      widthM: Math.max(place.eastSpan, 2 * radius),
+      depthM: Math.max(place.northSpan, 2 * radius),
+      confidence: place.confidence,
+      members: [],
+    },
+    indexes,
+  }
 }
 
 function strongestWifi(pings: ScenePing[], indexes: number[]): { bssid: string; label: string; reach: number } | null {
@@ -373,33 +460,31 @@ function strongestCell(pings: ScenePing[], indexes: number[]): { key: string; la
   return best
 }
 
-function roomsFromSignals(pings: ScenePing[], covered: Set<number>): Room[] {
-  const rooms: Room[] = []
+function roomsFromSignals(pings: ScenePing[], covered: Set<number>): RoomDraft[] {
+  const drafts: RoomDraft[] = []
   const claim = (indexes: number[]) => {
     for (const index of indexes) covered.add(index)
   }
   for (const indexes of groupsSharing(pings, covered, (ping) => ping.networks.map((network) => network.bssid))) {
     const origin = strongestWifi(pings, indexes)
     if (!origin) continue
-    rooms.push(signalRoom(`room:wifi:${origin.bssid}`, 'wifi', origin.label, origin.bssid, origin.reach, pings, indexes))
+    drafts.push(signalRoom(`room:wifi:${origin.bssid}`, 'wifi', origin.label, origin.bssid, origin.reach, pings, indexes))
     claim(indexes)
   }
   for (const indexes of groupsSharing(pings, covered, (ping) => ping.cells.map(cellIdentity))) {
     const origin = strongestCell(pings, indexes)
     if (!origin) continue
-    rooms.push(signalRoom(`room:cell:${origin.key}`, 'cell', origin.label, null, origin.reach, pings, indexes))
+    drafts.push(signalRoom(`room:cell:${origin.key}`, 'cell', origin.label, null, origin.reach, pings, indexes))
     claim(indexes)
   }
   const gps = pings
     .map((_, index) => index)
     .filter((index) => !covered.has(index) && pings[index].lat != null && pings[index].lon != null)
-  if (gps.length > 0) {
-    rooms.push(signalRoom(`room:gps:${gps.join('+')}`, 'gps', 'GPS', null, 10, pings, gps))
-  }
-  return rooms
+  if (gps.length > 0) drafts.push(signalRoom('room:gps', 'gps', 'GPS', null, 10, pings, gps))
+  return drafts
 }
 
-export function inferRooms(pings: ScenePing[]): Room[] {
+export function inferRooms(pings: ScenePing[], priorRooms: Room[] = []): Room[] {
   const heard = new Map<string, number[]>()
   pings.forEach((ping, index) => {
     for (const device of ping.devices) {
@@ -409,7 +494,7 @@ export function inferRooms(pings: ScenePing[]): Room[] {
     }
   })
   const core = [...heard.entries()].filter(([, indexes]) => indexes.length >= 1).map(([address]) => address)
-  const rooms: Room[] = []
+  const drafts: RoomDraft[] = []
   const covered = new Set<number>()
   if (core.length > 0) {
   const parent = new Map(core.map((address) => [address, address]))
@@ -505,24 +590,27 @@ export function inferRooms(pings: ScenePing[]): Room[] {
     }
     const spread = rssiSpread.length ? rssiSpread.reduce((sum, value) => sum + value, 0) / rssiSpread.length : 0
     const confidence = Math.round(Math.min(1, used.length / 4) * (1 - Math.min(1, spread / 12)) * 100) / 100
-    rooms.push(applyEnclosure({
-      id: `room:${addresses.join('+')}`,
-      originKind,
-      originLabel,
-      originBssid,
-      lat,
-      lon,
-      radiusM: reach + travel,
-      widthM: Math.max(eastSpan, 2 * reach),
-      depthM: Math.max(northSpan, 2 * reach),
-      confidence,
-      members: roomMembers,
-    }, pings, used))
+    drafts.push({
+      room: {
+        id: `room:${addresses.join('+')}`,
+        originKind,
+        originLabel,
+        originBssid,
+        lat,
+        lon,
+        radiusM: reach + travel,
+        widthM: Math.max(eastSpan, 2 * reach),
+        depthM: Math.max(northSpan, 2 * reach),
+        confidence,
+        members: roomMembers,
+      },
+      indexes: used,
+    })
     for (const index of used) covered.add(index)
   }
   }
-  rooms.push(...roomsFromSignals(pings, covered))
-  return rooms.sort((a, b) => a.id.localeCompare(b.id))
+  drafts.push(...roomsFromSignals(pings, covered))
+  return holdDrafts(pings, drafts, priorRooms).sort((a, b) => a.id.localeCompare(b.id))
 }
 
 interface Sample {
@@ -832,7 +920,7 @@ export function inferMotion(pings: ScenePing[], rooms: Room[]): MotionTrack[] {
   return tracks
 }
 
-export function inferScene(pings: ScenePing[]): { rooms: Room[]; movers: MotionTrack[] } {
-  const rooms = inferRooms(pings)
+export function inferScene(pings: ScenePing[], priorRooms: Room[] = []): { rooms: Room[]; movers: MotionTrack[] } {
+  const rooms = inferRooms(pings, priorRooms)
   return { rooms, movers: inferMotion(pings, rooms) }
 }

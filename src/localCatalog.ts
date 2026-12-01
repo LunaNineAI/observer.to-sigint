@@ -16,6 +16,7 @@ import {
 import { emptyAnchorOverlay, type AnchorOverlay } from '../shared/anchor'
 import { unionPostalCodes } from '../shared/postal'
 import type { MapState, OpenRow, RangeSnapshot } from './types'
+import type { Room } from '../shared/types'
 
 export type RefreshMode = 'local' | 'sync' | 'pull'
 
@@ -47,6 +48,7 @@ export function parseCatalog(text: string): LocalCatalog {
     foldedScanIds: Array.isArray(value.foldedScanIds) ? value.foldedScanIds : [],
     syncedBssids: normalizeBssids(value.syncedBssids ?? []),
     speedMps: numberOrNull(value.speedMps),
+    rooms: roomsOf(value.rooms),
   }
 }
 
@@ -61,6 +63,11 @@ export function parseJournal(text: string): JournalScan[] {
     cells: Array.isArray(scan.cells) ? scan.cells : [],
     uploaded: Boolean(scan.uploaded),
   }))
+}
+
+function roomsOf(value: unknown): Room[] {
+  if (!Array.isArray(value)) return []
+  return value.filter((room): room is Room => Boolean(room) && typeof room.id === 'string')
 }
 
 function normalizeBssids(bssids: string[]): string[] {
@@ -155,8 +162,13 @@ async function fetchServer(): Promise<{
 
 let cachedOverlay = emptyAnchorOverlay()
 
-function presentedView(catalog: LocalCatalog, waiting: number, syncedNow: number, overlay: AnchorOverlay = emptyAnchorOverlay()): LocalView {
-  const presented = presentCatalog(catalog)
+function presentedView(
+  catalog: LocalCatalog,
+  waiting: number,
+  syncedNow: number,
+  overlay: AnchorOverlay = emptyAnchorOverlay(),
+  presented = presentCatalog(catalog),
+): LocalView {
   return {
     range: presented.range,
     map: {
@@ -216,11 +228,14 @@ export async function loadView(mode: RefreshMode): Promise<LocalView> {
     }
     catalog = await stampPhonePostalCode(catalog)
   }
+  const presented = presentCatalog(catalog)
+  catalog = { ...catalog, rooms: presented.range.rooms }
   await Wardrive.saveLocalCatalog({ catalog: JSON.stringify(catalog) })
   return presentedView(
     catalog,
     journal.filter((scan) => !scan.uploaded).length,
     syncedNow,
     sessionToken() ? cachedOverlay : emptyAnchorOverlay(),
+    presented,
   )
 }

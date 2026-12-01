@@ -369,6 +369,7 @@ export interface Room {
   members: RoomMember[]
   enclosure?: EnclosureKind
   walls?: SignalWall[]
+  settled?: boolean
 }
 
 export interface MotionTrack {
