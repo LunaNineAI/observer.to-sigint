@@ -7,7 +7,6 @@ export const SEARCH_TABS = [
   'changes',
   'owned',
   'mac',
-  'occupancy',
 ] as const
 
 export type SearchTab = (typeof SEARCH_TABS)[number]
@@ -21,7 +20,6 @@ export const SEARCH_TAB_LABEL: Record<SearchTab, string> = {
   changes: 'Changes',
   owned: 'Network you own',
   mac: 'This Mac',
-  occupancy: 'Occupancy',
 }
 
 export const SEARCH_GROUP_LIMIT = 8

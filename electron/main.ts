@@ -365,10 +365,14 @@ function holdAwake(active: boolean): void {
   sleepBlocker = -1
 }
 
-function waitingStatus(count: number): string {
+function pendingStatus(count: number): string {
   const noun = count === 1 ? 'scan' : 'scans'
-  const pronoun = count === 1 ? 'It' : 'They'
-  return `${count} ${noun} on this Mac. ${pronoun} will sync when a saved network is in range.`
+  return `${count} ${noun} on this Mac still waiting to sync.`
+}
+
+function syncingStatus(count: number): string {
+  const noun = count === 1 ? 'scan' : 'scans'
+  return `Syncing. ${count} ${noun} still waiting.`
 }
 
 function ownedPrefsPath(): string {
@@ -426,15 +430,6 @@ function maybePromptLocation(text: string): void {
   scanner.promptLocation()
 }
 
-function hearsSaved(networks: { bssid?: string }[], saved: string[]): boolean {
-  if (!saved.length) return false
-  const known = new Set(saved)
-  return networks.some((network) => {
-    const bssid = network.bssid?.trim().toLowerCase()
-    return Boolean(bssid && known.has(bssid))
-  })
-}
-
 function toScan(payload: NativeScan): StoredScan {
   return {
     scanId: randomUUID(),
@@ -457,9 +452,7 @@ function toScan(payload: NativeScan): StoredScan {
   }
 }
 
-function postScan(scan: StoredScan): Promise<ScanReply | null> {
-  const { uploaded, ...body } = scan
-  void uploaded
+function postJson(path: string, body: unknown, timeoutMs: number): Promise<ScanReply | null> {
   return new Promise((resolve) => {
     if (!token) {
       resolve(null)
@@ -467,7 +460,7 @@ function postScan(scan: StoredScan): Promise<ScanReply | null> {
     }
     let target: URL
     try {
-      target = new URL('/api/scans', apiUrl)
+      target = new URL(path, apiUrl)
     } catch {
       resolve(null)
       return
@@ -488,7 +481,7 @@ function postScan(scan: StoredScan): Promise<ScanReply | null> {
       rejectUnauthorized: true,
       ...(localHost(target.hostname) ? { servername: 'localhost' } : {}),
       ...(devCa ? { ca: devCa } : {}),
-      timeout: 15000,
+      timeout: timeoutMs,
     }, (res) => {
       const chunks: Buffer[] = []
       res.on('data', (chunk: Buffer) => chunks.push(chunk))
@@ -513,6 +506,12 @@ function postScan(scan: StoredScan): Promise<ScanReply | null> {
   })
 }
 
+function scanBody(scan: StoredScan): Omit<StoredScan, 'uploaded'> {
+  const { uploaded, ...body } = scan
+  void uploaded
+  return body
+}
+
 async function flush(): Promise<void> {
   if (flushing) {
     flushAgain = true
@@ -528,22 +527,34 @@ async function flush(): Promise<void> {
       const uploadedIds: string[] = []
       const synced: string[] = []
       let failed = false
-      for (const scan of pending.items) {
+      if (pending.items.length > 0 && !permissionNotice(message)) {
+        message = syncingStatus(pending.items.length)
+        window?.webContents.send('wardrive:queued', {})
+      }
+      for (let index = 0; index < pending.items.length; index += 25) {
         if (discarding) {
           failed = true
           break
         }
-        const response = await postScan(scan)
+        const batch = pending.items.slice(index, index + 25)
+        const response = await postJson('/api/scans/batch', { scans: batch.map(scanBody) }, 60000)
         if (!response) {
           failed = true
           break
         }
-        uploadedIds.push(scan.scanId)
-        for (const network of scan.networks) {
-          const bssid = network.bssid?.trim().toLowerCase()
-          if (bssid) synced.push(bssid)
+        for (const scan of batch) {
+          uploadedIds.push(scan.scanId)
+          for (const network of scan.networks) {
+            const bssid = network.bssid?.trim().toLowerCase()
+            if (bssid) synced.push(bssid)
+          }
         }
         notifyEvilTwins(response.evilTwins)
+        const left = pending.items.length - uploadedIds.length
+        if (left > 0 && !permissionNotice(message)) {
+          message = syncingStatus(left)
+          window?.webContents.send('wardrive:queued', {})
+        }
       }
       if (uploadedIds.length) {
         const wrote = await exclusive(() => {
@@ -566,7 +577,7 @@ async function flush(): Promise<void> {
     window?.webContents.send('wardrive:synced', { count: accepted })
   } else {
     const pending = await exclusive(() => store.unuploaded().length)
-    if (pending > 0) message = waitingStatus(pending)
+    if (pending > 0) message = pendingStatus(pending)
   }
   applyPeriod()
 }
@@ -588,17 +599,17 @@ async function onNativeScan(json: string): Promise<void> {
     window?.webContents.send('wardrive:queued', {})
     return
   }
-  const saved = await exclusive(() => {
-    if (!running || discarding) return false
+  const pending = await exclusive(() => {
+    if (!running || discarding) return 0
     const scan = toScan(payload)
     store.append(scan)
-    const heard = hearsSaved(networks, store.syncedBssids())
-    if (!heard && !permissionNotice(message)) message = waitingStatus(store.unuploaded().length)
-    return heard
+    const count = store.unuploaded().length
+    if (!permissionNotice(message)) message = syncingStatus(count)
+    return count
   })
   maybePromptLocation(message)
   window?.webContents.send('wardrive:queued', {})
-  if (saved) await flush()
+  if (pending > 0) await flush()
 }
 
 function registerObserverProtocol(): void {

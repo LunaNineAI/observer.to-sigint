@@ -160,6 +160,157 @@ function groupsSharing(pings: ScenePing[], covered: Set<number>, keysOf: (ping: 
   return [...groups.values()]
 }
 
+interface Probe {
+  rssi: number
+  lat: number | null
+  lon: number | null
+  at: number
+}
+
+function probesFrom(pings: ScenePing[], indexes: number[], read: (ping: ScenePing) => number | null): Probe[] {
+  const probes: Probe[] = []
+  for (const index of indexes) {
+    const ping = pings[index]
+    const rssi = read(ping)
+    if (rssi == null || !Number.isFinite(rssi)) continue
+    probes.push({ rssi, lat: ping.lat, lon: ping.lon, at: Date.parse(ping.observedAt) })
+  }
+  return probes
+}
+
+function probesFor(pings: ScenePing[], indexes: number[], bssid: string | null, memberIds: string[]): Probe[] {
+  if (bssid) {
+    const series = probesFrom(pings, indexes, (ping) => ping.networks.find((network) => network.bssid === bssid)?.rssi ?? null)
+    if (series.length >= 2) return series
+  }
+  let best: Probe[] = []
+  for (const id of memberIds) {
+    const series = probesFrom(pings, indexes, (ping) => ping.devices.find((device) => device.address === id)?.rssi ?? null)
+    if (series.length > best.length) best = series
+  }
+  return best
+}
+
+function movedMeters(left: Probe, right: Probe): number | null {
+  if (left.lat == null || left.lon == null || right.lat == null || right.lon == null) return null
+  return haversineMeters(left.lat, left.lon, right.lat, right.lon)
+}
+
+function walkSpans(probes: Probe[]): { east: number; north: number } {
+  const fixes = probes.filter((probe) => probe.lat != null && probe.lon != null)
+  if (fixes.length < 2) return { east: 0, north: 0 }
+  const lat = fixes.reduce((sum, probe) => sum + (probe.lat ?? 0), 0) / fixes.length
+  const lon = fixes.reduce((sum, probe) => sum + (probe.lon ?? 0), 0) / fixes.length
+  const offsets = fixes.map((probe) => eastNorthMeters(lat, lon, probe.lat!, probe.lon!))
+  return {
+    east: Math.max(...offsets.map((item) => item.east)) - Math.min(...offsets.map((item) => item.east)),
+    north: Math.max(...offsets.map((item) => item.north)) - Math.min(...offsets.map((item) => item.north)),
+  }
+}
+
+function bounced(probes: Probe[]): boolean {
+  if (probes.length < 3) return false
+  for (let dip = 1; dip < probes.length - 1; dip += 1) {
+    if (probes[dip - 1].rssi - probes[dip].rssi < 4) continue
+    for (let back = dip + 1; back < probes.length; back += 1) {
+      const moved = movedMeters(probes[dip], probes[back])
+      const elapsed = probes[back].at - probes[dip].at
+      if (moved != null && moved > 15) break
+      if (Number.isFinite(elapsed) && elapsed > 20_000) break
+      if (probes[back].rssi - probes[dip].rssi >= 4 && probes[dip - 1].rssi - probes[back].rssi <= 3) return true
+    }
+  }
+  const spans = walkSpans(probes)
+  const travel = Math.max(spans.east, spans.north)
+  const values = probes.map((probe) => probe.rssi)
+  const mean = values.reduce((sum, value) => sum + value, 0) / values.length
+  return travel <= 4 && deviation(values) >= 4 && mean >= -70
+}
+
+function lineFit(points: { x: number; y: number }[]): { slope: number; intercept: number } | null {
+  if (points.length < 2) return null
+  const count = points.length
+  const sumX = points.reduce((sum, point) => sum + point.x, 0)
+  const sumY = points.reduce((sum, point) => sum + point.y, 0)
+  const sumXY = points.reduce((sum, point) => sum + point.x * point.y, 0)
+  const sumXX = points.reduce((sum, point) => sum + point.x * point.x, 0)
+  const denom = count * sumXX - sumX * sumX
+  if (Math.abs(denom) < 1e-6) return null
+  const slope = (count * sumXY - sumX * sumY) / denom
+  return { slope, intercept: (sumY - slope * sumX) / count }
+}
+
+function dissipated(probes: Probe[]): boolean {
+  if (probes.length < 3 || bounced(probes)) return false
+  const start = probes.find((probe) => probe.lat != null && probe.lon != null)
+  const points = start && start.lat != null && start.lon != null
+    ? probes.flatMap((probe) => (
+      probe.lat == null || probe.lon == null ? [] : [{ x: haversineMeters(start.lat!, start.lon!, probe.lat, probe.lon), y: probe.rssi }]
+    ))
+    : probes.map((probe, index) => ({ x: index, y: probe.rssi }))
+  if (points.length < 3) return false
+  const fit = lineFit(points)
+  if (!fit || fit.slope >= -0.15) return false
+  if (points[0].y - points[points.length - 1].y < 8) return false
+  const residual = deviation(points.map((point) => point.y - (fit.intercept + fit.slope * point.x)))
+  return residual <= 3.5
+}
+
+function wallFrom(probes: Probe[], id: string): Room['walls'] {
+  let best: { index: number; drop: number } | null = null
+  for (let index = 1; index < probes.length; index += 1) {
+    const drop = probes[index - 1].rssi - probes[index].rssi
+    if (drop < 8) continue
+    const moved = movedMeters(probes[index - 1], probes[index])
+    if (moved == null || moved < 0.5 || moved > 8) continue
+    const before = probes.slice(Math.max(0, index - 3), index).map((probe) => probe.rssi)
+    const after = probes.slice(index, Math.min(probes.length, index + 3)).map((probe) => probe.rssi)
+    if (before.length < 2 || after.length < 2) continue
+    if (deviation(before) > 4 || deviation(after) > 4) continue
+    if (!best || drop > best.drop) best = { index, drop }
+  }
+  if (!best) return []
+  const left = probes[best.index - 1]
+  const right = probes[best.index]
+  if (left.lat == null || left.lon == null || right.lat == null || right.lon == null) return []
+  const offset = eastNorthMeters(left.lat, left.lon, right.lat, right.lon)
+  const travelBearing = (Math.atan2(offset.east, offset.north) * 180) / Math.PI
+  return [{
+    id: `${id}:wall`,
+    lat: (left.lat + right.lat) / 2,
+    lon: (left.lon + right.lon) / 2,
+    bearingDeg: (travelBearing + 90 + 360) % 360,
+    lengthM: 6,
+  }]
+}
+
+function applyEnclosure(room: Room, pings: ScenePing[], indexes: number[]): Room {
+  const probes = probesFor(pings, indexes, room.originBssid, room.members.map((member) => member.id))
+  if (probes.length < 3) return { ...room, enclosure: 'room', walls: [] }
+  const spans = walkSpans(probes)
+  const bounce = bounced(probes)
+  const fade = dissipated(probes)
+  const long = Math.max(spans.east, spans.north)
+  const short = Math.min(spans.east, spans.north)
+  const hall = long >= 8 && short <= 6 && long >= Math.max(short, 0.5) * 2.5
+  const enclosure = fade && !bounce ? 'outside' : hall && !fade ? 'hallway' : 'room'
+  let widthM = room.widthM
+  let depthM = room.depthM
+  if (enclosure === 'outside') {
+    widthM = Math.max(spans.east, 4)
+    depthM = Math.max(spans.north, 4)
+  } else if (enclosure === 'hallway') {
+    if (spans.east >= spans.north) {
+      widthM = Math.max(spans.east, 8)
+      depthM = Math.max(Math.min(spans.north, 6), 2)
+    } else {
+      widthM = Math.max(Math.min(spans.east, 6), 2)
+      depthM = Math.max(spans.north, 8)
+    }
+  }
+  return { ...room, widthM, depthM, enclosure, walls: wallFrom(probes, room.id) }
+}
+
 function signalRoom(
   id: string,
   originKind: Room['originKind'],
@@ -171,7 +322,7 @@ function signalRoom(
 ): Room {
   const place = geometry(pings, indexes)
   const radius = Math.max(reach, 1)
-  return {
+  return applyEnclosure({
     id,
     originKind,
     originLabel,
@@ -183,7 +334,7 @@ function signalRoom(
     depthM: Math.max(place.northSpan, 2 * radius),
     confidence: place.confidence,
     members: [],
-  }
+  }, pings, indexes)
 }
 
 function strongestWifi(pings: ScenePing[], indexes: number[]): { bssid: string; label: string; reach: number } | null {
@@ -354,7 +505,7 @@ export function inferRooms(pings: ScenePing[]): Room[] {
     }
     const spread = rssiSpread.length ? rssiSpread.reduce((sum, value) => sum + value, 0) / rssiSpread.length : 0
     const confidence = Math.round(Math.min(1, used.length / 4) * (1 - Math.min(1, spread / 12)) * 100) / 100
-    rooms.push({
+    rooms.push(applyEnclosure({
       id: `room:${addresses.join('+')}`,
       originKind,
       originLabel,
@@ -366,7 +517,7 @@ export function inferRooms(pings: ScenePing[]): Room[] {
       depthM: Math.max(northSpan, 2 * reach),
       confidence,
       members: roomMembers,
-    })
+    }, pings, used))
     for (const index of used) covered.add(index)
   }
   }

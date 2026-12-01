@@ -218,6 +218,7 @@ function send(res: ServerResponse, status: number, body: unknown, type = 'applic
 function viewerBlocked(pathname: string): boolean {
   return [
     '/api/scans',
+    '/api/scans/batch',
     '/api/postal',
     '/api/place',
     '/api/sites',
@@ -521,6 +522,23 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     if (scope.role !== 'owner') throw new ApiError(403, 'only the owner can delete this workspace')
     await store.wipe(dataUser)
     send(res, 200, { ok: true })
+    return
+  }
+  if (req.method === 'POST' && url.pathname === '/api/scans/batch') {
+    const body = JSON.parse(await readBody(req)) as { scans?: unknown }
+    if (!Array.isArray(body.scans) || body.scans.length < 1 || body.scans.length > 25) {
+      throw new ApiError(400, 'send 1 to 25 scans')
+    }
+    const scans = body.scans.map((entry) => asScan(entry))
+    const result = await store.ingestMany(dataUser, scans, user.id)
+    if (result.applied > 0) {
+      try {
+        await deliverCriticalAlerts(store, undefined, dataUser)
+      } catch (error) {
+        console.error('critical alert failed', error)
+      }
+    }
+    send(res, 200, { applied: result.applied, ...result.snapshot, evilTwins: result.evilTwins })
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/scans') {

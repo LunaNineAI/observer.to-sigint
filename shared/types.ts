@@ -345,6 +345,16 @@ export interface RoomMember {
   distanceM: number | null
 }
 
+export type EnclosureKind = 'room' | 'hallway' | 'outside'
+
+export interface SignalWall {
+  id: string
+  lat: number
+  lon: number
+  bearingDeg: number
+  lengthM: number
+}
+
 export interface Room {
   id: string
   originKind: OriginKind
@@ -357,6 +367,8 @@ export interface Room {
   depthM: number
   confidence: number
   members: RoomMember[]
+  enclosure?: EnclosureKind
+  walls?: SignalWall[]
 }
 
 export interface MotionTrack {

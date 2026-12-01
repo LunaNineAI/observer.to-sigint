@@ -3,7 +3,7 @@ import { eastNorthMeters, gpsGround, plottedHeight, STORY_M } from './height.js'
 import { distanceFromRssi } from './pathloss.js'
 import { floorCenterM, signalFloor } from './signalFloor.js'
 import { classifyLeg, nextGround, type TravelKind, type TravelSample } from './travel.js'
-import type { SecurityLabel } from './types.js'
+import type { EnclosureKind, SecurityLabel, SignalWall } from './types.js'
 
 export interface VolumeOrigin {
   lat: number
@@ -45,6 +45,8 @@ export interface VolumeRoomInput {
   relativeM?: number | null
   rssi?: number | null
   marks?: VolumeMarkInput[]
+  enclosure?: EnclosureKind
+  walls?: SignalWall[]
 }
 
 export interface VolumeShell {
@@ -78,6 +80,16 @@ export interface VolumeMark extends VolumePoint {
   role: VolumeRole
 }
 
+export interface VolumeWall {
+  id: string
+  x1: number
+  y1: number
+  z1: number
+  x2: number
+  y2: number
+  z2: number
+}
+
 export interface VolumeRoom extends VolumePoint {
   id: string
   label: string
@@ -86,7 +98,9 @@ export interface VolumeRoom extends VolumePoint {
   heightM: number
   bearingDeg: number
   floor: number | null
+  enclosure: EnclosureKind
   marks: VolumeMark[]
+  walls: VolumeWall[]
 }
 
 export interface VolumePlate extends VolumePoint {
@@ -197,6 +211,23 @@ function displayMeters(sample: HeightSample, ground: number | null): number {
 function place(origin: VolumeOrigin, lat: number, lon: number, y: number): VolumePoint {
   const { east, north } = eastNorthMeters(origin.lat, origin.lon, lat, lon)
   return { x: east, y, z: -north }
+}
+
+function placeWall(origin: VolumeOrigin, wall: SignalWall, y: number): VolumeWall {
+  const center = place(origin, wall.lat, wall.lon, y)
+  const half = Math.max(wall.lengthM, 1) / 2
+  const theta = (wall.bearingDeg * Math.PI) / 180
+  const alongEast = Math.sin(theta) * half
+  const alongNorth = Math.cos(theta) * half
+  return {
+    id: wall.id,
+    x1: center.x - alongEast,
+    y1: y,
+    z1: center.z + alongNorth,
+    x2: center.x + alongEast,
+    y2: y,
+    z2: center.z - alongNorth,
+  }
 }
 
 function sampleOf(fix: TravelSample): TravelSample {
@@ -369,17 +400,26 @@ function layoutRooms(input: {
         ground: input.ground,
         storyM: input.storyM,
       }).floor
-    const point = place(input.origin, room.lat, room.lon, level == null ? STORY_M / 2 : floorCenterM(level, input.storyM))
+    const enclosure = room.enclosure ?? 'room'
+    const floorY = level == null ? 0 : floorCenterM(level, input.storyM) - input.storyM / 2
+    const point = place(
+      input.origin,
+      room.lat,
+      room.lon,
+      enclosure === 'outside' ? floorY + 0.1 : level == null ? STORY_M / 2 : floorCenterM(level, input.storyM),
+    )
     const box: VolumeRoom = {
       ...point,
       id: room.id,
       label: room.label,
       widthM: size.widthM,
       depthM: size.depthM,
-      heightM: level == null ? STORY_M : input.storyM,
+      heightM: enclosure === 'outside' ? 0.2 : level == null ? STORY_M : input.storyM,
       bearingDeg: size.bearingDeg,
       floor: level,
+      enclosure,
       marks: [],
+      walls: (room.walls ?? []).map((wall) => placeWall(input.origin, wall, point.y + (enclosure === 'outside' ? 1 : 0))),
     }
     const marks = room.marks ?? []
     box.marks = marks.map((mark, index) => ({

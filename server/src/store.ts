@@ -171,6 +171,18 @@ function asEnrichment(row: { payload: Buffer; nonce: Buffer }): DeviceEnrichment
   return decryptJson<DeviceEnrichment>(row.payload, row.nonce)
 }
 
+function uniqueTwins(twins: EvilTwinNotice[]): EvilTwinNotice[] {
+  const seen = new Set<string>()
+  const unique: EvilTwinNotice[] = []
+  for (const twin of twins) {
+    const key = `${twin.site}\0${twin.bssid}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    unique.push(twin)
+  }
+  return unique
+}
+
 function completeSnapshot(snapshot: RangeSnapshot): RangeSnapshot {
   return {
     ...snapshot,
@@ -286,144 +298,48 @@ export class Store {
   }
 
   async ingest(userId: string, scan: ScanInput, actorId = userId): Promise<{ applied: boolean; snapshot: RangeSnapshot; evilTwins: EvilTwinNotice[] }> {
-    const seenAt = new Date(scan.observedAt).toISOString()
-    const fix: Fix = {
-      lat: scan.lat,
-      lon: scan.lon,
-      accuracy: scan.accuracy,
-      altitudeM: scan.altitudeM,
-      verticalAccuracyM: scan.verticalAccuracyM,
-      relativeM: scan.relativeM,
-    }
-    const collapsed = collapseScan(scan.networks)
-    const devices = collapseDevices(scan.devices ?? [])
-    const cells = collapseCells(scan.cells ?? [])
+    const result = await this.ingestMany(userId, [scan], actorId)
+    return { applied: result.applied > 0, snapshot: result.snapshot, evilTwins: result.evilTwins }
+  }
+
+  async ingestMany(userId: string, scans: ScanInput[], actorId = userId): Promise<{ applied: number; snapshot: RangeSnapshot; evilTwins: EvilTwinNotice[] }> {
+    const ordered = [...scans].sort((a, b) => Date.parse(a.observedAt) - Date.parse(b.observedAt)).slice(0, 25)
     const previous = await this.readSnapshot(userId)
-    const placeParts = await this.cachedPlaceParts(userId, scan.lat, scan.lon)
-    const postalCode = placeParts?.postalCode ?? null
-    const bestCodes = new Map<string, Promise<string | null>>()
-      const bestPostalCode = (lat: number | null, lon: number | null): Promise<string | null> => {
-      if (lat == null || lon == null) return Promise.resolve(null)
-      if (scan.lat != null && scan.lon != null && samePostalCell(scan.lat, scan.lon, lat, lon)) return Promise.resolve(postalCode)
-      const key = postalCellKey(lat, lon)
-      const pending = bestCodes.get(key)
-      if (pending) return pending
-      const lookup = this.cachedPlaceParts(userId, lat, lon).then((parts) => parts?.postalCode ?? null)
-      bestCodes.set(key, lookup)
-      return lookup
+    const prepared = []
+    for (const scan of ordered) {
+      prepared.push({ scan, placeParts: await this.cachedPlaceParts(userId, scan.lat, scan.lon) })
     }
-    const codesFor = async (existing: string[] | null | undefined, bestLat: number | null, bestLon: number | null) =>
-      addPostalCode(addPostalCode(existing, postalCode), await bestPostalCode(bestLat, bestLon))
-    const rawPing = pingFrom({ ...scan, devices, cells })
-    const scene = inferScene(trimHistory([...previous.history, rawPing]))
-    const history = trimHistory([...previous.history.map(stripPing), stripPing(rawPing)])
     const client = await this.db.connect()
+    const evilTwins: EvilTwinNotice[] = []
+    const enrichNetworks: NetworkRecord[] = []
+    const enrichDevices: DeviceRecord[] = []
+    const rawPings: ReturnType<typeof pingFrom>[] = []
+    let history = previous.history.map(stripPing)
+    let postalCodes = previous.postalCodes
+    let applied = 0
+    let last: { heard: NetworkRecord[]; devices: DeviceRecord[]; fix: Fix; speedMps: number | null } | null = null
     try {
       await client.query('BEGIN')
-      const inserted = await client.query(
-        'INSERT INTO applied_scans (user_id, scan_id) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING scan_id',
-        [userId, scan.scanId],
-      )
-      if (inserted.rowCount === 0) {
+      for (const item of prepared) {
+        const outcome = await this.applyScan(client, userId, item.scan, actorId, item.placeParts)
+        if (!outcome) continue
+        applied += 1
+        rawPings.push(outcome.rawPing)
+        history = trimHistory([...history, stripPing(outcome.rawPing)])
+        postalCodes = addPostalCode(postalCodes, outcome.postalCode)
+        evilTwins.push(...outcome.evilTwins)
+        enrichNetworks.push(...outcome.heard)
+        enrichDevices.push(...outcome.devices)
+        last = { heard: outcome.heard, devices: outcome.devices, fix: outcome.fix, speedMps: item.scan.speedMps }
+      }
+      if (!last || applied === 0) {
         await client.query('ROLLBACK')
-        const snapshot = await this.readSnapshot(userId)
-        return { applied: false, snapshot, evilTwins: [] }
+        return { applied: 0, snapshot: await this.readSnapshot(userId), evilTwins: [] }
       }
-      const hidden = await tombstoneSet(client, userId)
-      await saveCompactScan(client, userId, scan, actorId)
-      const heard: NetworkRecord[] = []
-      const observedDevices: DeviceRecord[] = []
-      const newBssids: string[] = []
-      const newCellKeys: string[] = []
-      for (const ap of collapsed) {
-        if (isHidden(hidden, 'ap', ap.bssid)) continue
-        const hmac = bssidHmac(ap.bssid)
-        const existingRow = await client.query<{ payload: Buffer; nonce: Buffer }>(
-          'SELECT payload, nonce FROM networks WHERE user_id = $1 AND bssid_hmac = $2 FOR UPDATE',
-          [userId, hmac],
-        )
-        const existing = existingRow.rowCount ? asRecord(existingRow.rows[0]) : null
-        const mergedRecord = mergeRecord(existing, ap, fix, seenAt)
-        const merged = { ...mergedRecord, postalCodes: await codesFor(existing?.postalCodes, mergedRecord.bestLat, mergedRecord.bestLon) }
-        if (!existing) newBssids.push(merged.bssid)
-        const sealed = encryptJson(merged)
-        await client.query(
-          `INSERT INTO networks (user_id, bssid_hmac, payload, nonce, updated_at)
-           VALUES ($1, $2, $3, $4, now())
-           ON CONFLICT (user_id, bssid_hmac) DO UPDATE
-           SET payload = EXCLUDED.payload, nonce = EXCLUDED.nonce, updated_at = now()`,
-          [userId, hmac, sealed.payload, sealed.nonce],
-        )
-        heard.push(merged)
-      }
-      for (const device of devices) {
-        if (isHidden(hidden, 'adv', device.address)) continue
-        const hmac = bssidHmac(device.address)
-        const existingRow = await client.query<{ payload: Buffer; nonce: Buffer }>(
-          'SELECT payload, nonce FROM devices WHERE user_id = $1 AND address_hmac = $2 FOR UPDATE',
-          [userId, hmac],
-        )
-        const existing = existingRow.rowCount ? asDevice(existingRow.rows[0]) : null
-        const mergedDevice = mergeDevice(existing, device, fix, seenAt)
-        const merged = { ...mergedDevice, postalCodes: await codesFor(existing?.postalCodes, mergedDevice.bestLat, mergedDevice.bestLon) }
-        const sealed = encryptJson(merged)
-        await client.query(
-          `INSERT INTO devices (user_id, address_hmac, payload, nonce, updated_at)
-           VALUES ($1, $2, $3, $4, now())
-           ON CONFLICT (user_id, address_hmac) DO UPDATE
-           SET payload = EXCLUDED.payload, nonce = EXCLUDED.nonce, updated_at = now()`,
-          [userId, hmac, sealed.payload, sealed.nonce],
-        )
-        observedDevices.push(merged)
-      }
-      await upsertWifiPlaces(client, userId, heard, worldPlace(placeParts))
-      await upsertBluetoothPlaces(client, userId, observedDevices, worldPlace(placeParts))
-      const evilTwins = await touchSites(client, userId, {
-        at: seenAt,
-        lat: scan.lat,
-        lon: scan.lon,
-        heard: heard.map((network) => ({
-          bssid: network.bssid,
-          ssid: network.ssid,
-          security: network.security,
-          channel: network.channel,
-          rssi: network.lastRssi,
-        })),
-        heardDevices: observedDevices.map((device) => ({ address: device.address, name: device.name })),
-      })
-      for (const cell of cells) {
-        const hmac = bssidHmac(cellKeyOf(cell))
-        const existingRow = await client.query<{ payload: Buffer; nonce: Buffer }>(
-          'SELECT payload, nonce FROM cells WHERE user_id = $1 AND cell_hmac = $2 FOR UPDATE',
-          [userId, hmac],
-        )
-        const existing = existingRow.rowCount ? asCell(existingRow.rows[0]) : null
-        if (!existing) newCellKeys.push(cellKeyOf(cell))
-        const merged = mergeCell(existing, cell, fix, seenAt)
-        const sealed = encryptJson(merged)
-        await client.query(
-          `INSERT INTO cells (user_id, cell_hmac, payload, nonce, updated_at)
-           VALUES ($1, $2, $3, $4, now())
-           ON CONFLICT (user_id, cell_hmac) DO UPDATE
-           SET payload = EXCLUDED.payload, nonce = EXCLUDED.nonce, updated_at = now()`,
-          [userId, hmac, sealed.payload, sealed.nonce],
-        )
-      }
-      await awardObservation(client, userId, {
-        scanId: scan.scanId,
-        observedAt: seenAt,
-        lat: scan.lat,
-        lon: scan.lon,
-        altitudeM: scan.altitudeM,
-        verticalAccuracyM: scan.verticalAccuracyM,
-        relativeM: scan.relativeM,
-        speedMps: scan.speedMps,
-        newBssids,
-        newCellKeys,
-      })
+      const scene = inferScene(trimHistory([...previous.history, ...rawPings]))
       const snapshot = {
-        ...snapshotFrom(heard, fix, scan.speedMps, addPostalCode(previous.postalCodes, postalCode)),
-        heardDevices: observedDevices,
+        ...snapshotFrom(last.heard, last.fix, last.speedMps, postalCodes),
+        heardDevices: last.devices,
         rooms: scene.rooms,
         movers: scene.movers,
         history,
@@ -437,16 +353,163 @@ export class Store {
         [userId, sealedSnapshot.payload, sealedSnapshot.nonce],
       )
       await client.query('COMMIT')
-      await this.enqueueEnrichmentRecords(heard, observedDevices).catch(() => {
+      await this.enqueueEnrichmentRecords(enrichNetworks, enrichDevices).catch(() => {
         console.error('failed to queue device enrichment')
       })
-      await this.cacheRange(userId, snapshot, heard)
-      return { applied: true, snapshot, evilTwins }
+      await this.cacheRange(userId, snapshot, last.heard)
+      return { applied, snapshot, evilTwins: uniqueTwins(evilTwins) }
     } catch (error) {
       await client.query('ROLLBACK')
       throw error
     } finally {
       client.release()
+    }
+  }
+
+  private async applyScan(
+    client: pg.PoolClient,
+    userId: string,
+    scan: ScanInput,
+    actorId: string,
+    placeParts: PlaceParts | null,
+  ): Promise<{
+    heard: NetworkRecord[]
+    devices: DeviceRecord[]
+    evilTwins: EvilTwinNotice[]
+    postalCode: string | null
+    fix: Fix
+    rawPing: ReturnType<typeof pingFrom>
+  } | null> {
+    const seenAt = new Date(scan.observedAt).toISOString()
+    const fix: Fix = {
+      lat: scan.lat,
+      lon: scan.lon,
+      accuracy: scan.accuracy,
+      altitudeM: scan.altitudeM,
+      verticalAccuracyM: scan.verticalAccuracyM,
+      relativeM: scan.relativeM,
+    }
+    const collapsed = collapseScan(scan.networks)
+    const devices = collapseDevices(scan.devices ?? [])
+    const cells = collapseCells(scan.cells ?? [])
+    const inserted = await client.query(
+      'INSERT INTO applied_scans (user_id, scan_id) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING scan_id',
+      [userId, scan.scanId],
+    )
+    if (inserted.rowCount === 0) return null
+    const postalCode = placeParts?.postalCode ?? null
+    const bestCodes = new Map<string, Promise<string | null>>()
+    const bestPostalCode = (lat: number | null, lon: number | null): Promise<string | null> => {
+      if (lat == null || lon == null) return Promise.resolve(null)
+      if (scan.lat != null && scan.lon != null && samePostalCell(scan.lat, scan.lon, lat, lon)) return Promise.resolve(postalCode)
+      const key = postalCellKey(lat, lon)
+      const pending = bestCodes.get(key)
+      if (pending) return pending
+      const lookup = this.cachedPlaceParts(userId, lat, lon).then((parts) => parts?.postalCode ?? null)
+      bestCodes.set(key, lookup)
+      return lookup
+    }
+    const codesFor = async (existing: string[] | null | undefined, bestLat: number | null, bestLon: number | null) =>
+      addPostalCode(addPostalCode(existing, postalCode), await bestPostalCode(bestLat, bestLon))
+    const hidden = await tombstoneSet(client, userId)
+    await saveCompactScan(client, userId, scan, actorId)
+    const heard: NetworkRecord[] = []
+    const observedDevices: DeviceRecord[] = []
+    const newBssids: string[] = []
+    const newCellKeys: string[] = []
+    for (const ap of collapsed) {
+      if (isHidden(hidden, 'ap', ap.bssid)) continue
+      const hmac = bssidHmac(ap.bssid)
+      const existingRow = await client.query<{ payload: Buffer; nonce: Buffer }>(
+        'SELECT payload, nonce FROM networks WHERE user_id = $1 AND bssid_hmac = $2 FOR UPDATE',
+        [userId, hmac],
+      )
+      const existing = existingRow.rowCount ? asRecord(existingRow.rows[0]) : null
+      const mergedRecord = mergeRecord(existing, ap, fix, seenAt)
+      const merged = { ...mergedRecord, postalCodes: await codesFor(existing?.postalCodes, mergedRecord.bestLat, mergedRecord.bestLon) }
+      if (!existing) newBssids.push(merged.bssid)
+      const sealed = encryptJson(merged)
+      await client.query(
+        `INSERT INTO networks (user_id, bssid_hmac, payload, nonce, updated_at)
+         VALUES ($1, $2, $3, $4, now())
+         ON CONFLICT (user_id, bssid_hmac) DO UPDATE
+         SET payload = EXCLUDED.payload, nonce = EXCLUDED.nonce, updated_at = now()`,
+        [userId, hmac, sealed.payload, sealed.nonce],
+      )
+      heard.push(merged)
+    }
+    for (const device of devices) {
+      if (isHidden(hidden, 'adv', device.address)) continue
+      const hmac = bssidHmac(device.address)
+      const existingRow = await client.query<{ payload: Buffer; nonce: Buffer }>(
+        'SELECT payload, nonce FROM devices WHERE user_id = $1 AND address_hmac = $2 FOR UPDATE',
+        [userId, hmac],
+      )
+      const existing = existingRow.rowCount ? asDevice(existingRow.rows[0]) : null
+      const mergedDevice = mergeDevice(existing, device, fix, seenAt)
+      const merged = { ...mergedDevice, postalCodes: await codesFor(existing?.postalCodes, mergedDevice.bestLat, mergedDevice.bestLon) }
+      const sealed = encryptJson(merged)
+      await client.query(
+        `INSERT INTO devices (user_id, address_hmac, payload, nonce, updated_at)
+         VALUES ($1, $2, $3, $4, now())
+         ON CONFLICT (user_id, address_hmac) DO UPDATE
+         SET payload = EXCLUDED.payload, nonce = EXCLUDED.nonce, updated_at = now()`,
+        [userId, hmac, sealed.payload, sealed.nonce],
+      )
+      observedDevices.push(merged)
+    }
+    await upsertWifiPlaces(client, userId, heard, worldPlace(placeParts))
+    await upsertBluetoothPlaces(client, userId, observedDevices, worldPlace(placeParts))
+    const evilTwins = await touchSites(client, userId, {
+      at: seenAt,
+      lat: scan.lat,
+      lon: scan.lon,
+      heard: heard.map((network) => ({
+        bssid: network.bssid,
+        ssid: network.ssid,
+        security: network.security,
+        channel: network.channel,
+        rssi: network.lastRssi,
+      })),
+      heardDevices: observedDevices.map((device) => ({ address: device.address, name: device.name })),
+    })
+    for (const cell of cells) {
+      const hmac = bssidHmac(cellKeyOf(cell))
+      const existingRow = await client.query<{ payload: Buffer; nonce: Buffer }>(
+        'SELECT payload, nonce FROM cells WHERE user_id = $1 AND cell_hmac = $2 FOR UPDATE',
+        [userId, hmac],
+      )
+      const existing = existingRow.rowCount ? asCell(existingRow.rows[0]) : null
+      if (!existing) newCellKeys.push(cellKeyOf(cell))
+      const merged = mergeCell(existing, cell, fix, seenAt)
+      const sealed = encryptJson(merged)
+      await client.query(
+        `INSERT INTO cells (user_id, cell_hmac, payload, nonce, updated_at)
+         VALUES ($1, $2, $3, $4, now())
+         ON CONFLICT (user_id, cell_hmac) DO UPDATE
+         SET payload = EXCLUDED.payload, nonce = EXCLUDED.nonce, updated_at = now()`,
+        [userId, hmac, sealed.payload, sealed.nonce],
+      )
+    }
+    await awardObservation(client, userId, {
+      scanId: scan.scanId,
+      observedAt: seenAt,
+      lat: scan.lat,
+      lon: scan.lon,
+      altitudeM: scan.altitudeM,
+      verticalAccuracyM: scan.verticalAccuracyM,
+      relativeM: scan.relativeM,
+      speedMps: scan.speedMps,
+      newBssids,
+      newCellKeys,
+    })
+    return {
+      heard,
+      devices: observedDevices,
+      evilTwins,
+      postalCode,
+      fix,
+      rawPing: pingFrom({ ...scan, devices, cells }),
     }
   }
 

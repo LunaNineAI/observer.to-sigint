@@ -31,7 +31,6 @@ import { SitesView } from './views/SitesView'
 import { ChangesView } from './views/ChangesView'
 import { HostScan } from './views/HostScan'
 import { MacSecurity } from './views/MacSecurity'
-import { OccupancyView } from './views/OccupancyView'
 import { AnchorPrompt } from './AnchorPrompt'
 import { scanOffer, type StoredAnchor } from '../shared/anchor'
 
@@ -48,11 +47,7 @@ const TABS: { id: Tab; label: string }[] = [
 ]
 
 const WEB_SEARCH_TABS: Tab[] = TABS.map((item) => item.id)
-const MAC_SEARCH_TABS: Tab[] = [...WEB_SEARCH_TABS, 'occupancy', 'mac']
-
-function occupancyFixtureOn(): boolean {
-  return typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('occupancyFixture') === '1'
-}
+const MAC_SEARCH_TABS: Tab[] = [...WEB_SEARCH_TABS, 'mac']
 
 const NO_HEARD: RangeSnapshot['heard'] = []
 const NO_DEVICES: RangeSnapshot['heardDevices'] = []
@@ -72,8 +67,7 @@ function deviceLabel(): string {
 
 function waitingText(count: number): string {
   const noun = count === 1 ? 'scan' : 'scans'
-  const pronoun = count === 1 ? 'It' : 'They'
-  return `${count} ${noun} on this ${deviceLabel()}. ${pronoun} will sync when a saved network is in range.`
+  return `${count} ${noun} on this ${deviceLabel()} still waiting to sync.`
 }
 
 function syncedText(count: number): string {
@@ -92,8 +86,7 @@ function driveError(reason: unknown): string {
 export function App() {
   useSessionPresence()
   const embed = isEmbedMode()
-  const fixtureOccupancy = occupancyFixtureOn()
-  const [tab, setTab] = useState<Tab>(fixtureOccupancy ? 'occupancy' : embed ? 'map' : 'range')
+  const [tab, setTab] = useState<Tab>(embed ? 'map' : 'range')
   const [range, setRange] = useState<RangeSnapshot | null>(null)
   const [map, setMap] = useState<MapState | null>(null)
   const [openRows, setOpenRows] = useState<OpenRow[]>([])
@@ -118,10 +111,6 @@ export function App() {
   const [ownedReset, setOwnedReset] = useState(0)
   const [dispositions, setDispositions] = useState<Disposition[]>([])
   const [arrivals, setArrivals] = useState<SiteArrival[]>([])
-  const [occupantNotices, setOccupantNotices] = useState<string[]>([])
-  const noteOccupant = useCallback((lines: string[]) => {
-    setOccupantNotices((current) => [...new Set([...lines, ...current])].slice(0, 4))
-  }, [])
   const [sites, setSites] = useState<SiteRecord[]>([])
   const [building, setBuilding] = useState<BuildingFootprint | null>(null)
   const tightenedSite = useRef<string | null>(null)
@@ -130,10 +119,8 @@ export function App() {
   const [walksBySite, setWalksBySite] = useState<Map<string, SiteWalk[]>>(new Map())
   const knownPresence = useRef<Set<string> | null>(null)
   const macApp = onMacApp()
-  const showOccupancy = macApp || fixtureOccupancy
   const tabs: { id: Tab; label: string }[] = [
     ...TABS,
-    ...(showOccupancy ? [{ id: 'occupancy' as const, label: 'Occupancy' }] : []),
     ...(macApp ? [{ id: 'mac' as const, label: 'This Mac' }] : []),
   ]
   const { nameFor, nameForGroup, draftFor, rename, clear } = useLabels()
@@ -194,8 +181,8 @@ export function App() {
     nameForGroup,
   }), [range, map, openRows, nameFor, nameForGroup])
   const groups = useMemo(
-    () => groupSearchHits([...catalogHits, ...remoteHits], searchQuery, macApp ? MAC_SEARCH_TABS : showOccupancy ? [...WEB_SEARCH_TABS, 'occupancy'] : WEB_SEARCH_TABS),
-    [catalogHits, remoteHits, searchQuery, macApp, showOccupancy],
+    () => groupSearchHits([...catalogHits, ...remoteHits], searchQuery, macApp ? MAC_SEARCH_TABS : WEB_SEARCH_TABS),
+    [catalogHits, remoteHits, searchQuery, macApp],
   )
   const focusId = searchFocus?.tab === tab ? searchFocus.id : null
   const demo = isDemoMode()
@@ -789,7 +776,7 @@ export function App() {
         ))}
       </nav>}
       <div className="workspace">
-      {!embed && (arrivals.length > 0 || occupantNotices.length > 0) && (
+      {!embed && arrivals.length > 0 && (
         <div className="prompt presence-dialog" role="status" aria-labelledby="presence-title">
           <div>
             <h3 id="presence-title">At this site</h3>
@@ -799,11 +786,10 @@ export function App() {
                   {item.kind === 'evil_twin' ? 'Evil twin' : 'New'} · {item.label} at {item.site}
                 </li>
               ))}
-              {occupantNotices.map((line) => <li key={line}>{line}</li>)}
             </ul>
             {arrivals.length > 4 && <p>and {arrivals.length - 4} more</p>}
           </div>
-          <button type="button" onClick={() => { setArrivals([]); setOccupantNotices([]) }}>Dismiss</button>
+          <button type="button" onClick={() => setArrivals([])}>Dismiss</button>
         </div>
       )}
       <div className="stage">
@@ -888,9 +874,6 @@ export function App() {
           onDisposition={saveDisposition}
           paid={paidAccount(account)}
         />
-      )}
-      {tab === 'occupancy' && (
-        <OccupancyView fixture={fixtureOccupancy} onNotice={noteOccupant} />
       )}
       {tab === 'mac' && (
         <>

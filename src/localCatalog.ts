@@ -75,29 +75,39 @@ async function readState(): Promise<{ catalog: LocalCatalog; journal: JournalSca
   }
 }
 
+const SCAN_BATCH = 25
+
 async function uploadPending(journal: JournalScan[]): Promise<{ journal: JournalScan[]; bssids: string[]; uploadedCount: number }> {
-  const next: JournalScan[] = []
+  const next = journal.map((scan) => ({ ...scan }))
   const uploadedIds: string[] = []
   const bssids: string[] = []
-  let stopped = false
   let applied = false
-  for (const scan of journal) {
-    if (stopped || scan.uploaded) {
-      next.push(scan)
-      continue
+  let cursor = 0
+  while (cursor < next.length) {
+    while (cursor < next.length && next[cursor].uploaded) cursor += 1
+    const batch: JournalScan[] = []
+    let look = cursor
+    while (look < next.length && batch.length < SCAN_BATCH) {
+      if (!next[look].uploaded) batch.push(next[look])
+      look += 1
     }
+    if (batch.length === 0) break
     try {
-      const body = { ...scan, uploaded: undefined }
-      const saved = await api.scan(body)
-      if (saved.applied) applied = true
-      next.push({ ...scan, uploaded: true })
-      uploadedIds.push(scan.scanId)
-      for (const network of scan.networks) {
-        if (network.bssid) bssids.push(network.bssid.toLowerCase())
+      const saved = await api.scanBatch(batch.map((scan) => ({ ...scan, uploaded: undefined })))
+      if (saved.applied > 0) applied = true
+      const ids = new Set(batch.map((scan) => scan.scanId))
+      for (const scan of next) {
+        if (ids.has(scan.scanId)) scan.uploaded = true
       }
+      uploadedIds.push(...batch.map((scan) => scan.scanId))
+      for (const scan of batch) {
+        for (const network of scan.networks) {
+          if (network.bssid) bssids.push(network.bssid.toLowerCase())
+        }
+      }
+      cursor = look
     } catch {
-      next.push(scan)
-      stopped = true
+      break
     }
   }
   if (uploadedIds.length > 0) {
