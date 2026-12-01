@@ -177,6 +177,7 @@ export function demoSite(): SiteRecord {
       { ssid: ANNEX, bssid: DEMO_BSSID.annex, baseline: 'wpa2' },
       { ssid: IOT, bssid: DEMO_BSSID.iot, baseline: 'wpa2' },
     ],
+    floor: 2,
     walkEveryDays: 14,
     lastWalk: {
       startedAt: at(0),

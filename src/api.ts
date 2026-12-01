@@ -9,6 +9,7 @@ import type { AccountScore } from '../shared/score'
 import type { TrackFix } from '../shared/replay'
 import type { AccountProfile } from '../shared/profile'
 import type { AnchorDraft, StoredAnchor } from '../shared/anchor'
+import type { BuildingFootprint } from '../shared/building'
 import type { EnrichmentQueueStatus, MapState, NetworkRecord, OpenRow, PlaceInfo, RangeSnapshot } from './types'
 
 export interface Workspace {
@@ -175,7 +176,7 @@ export const api = {
     request('/api/scans', { method: 'POST', body: JSON.stringify(body) }).then((response) => response.json()),
   postal: async (body: { lat: number; lon: number }): Promise<{ postalCode: string | null }> =>
     request('/api/postal', { method: 'POST', body: JSON.stringify(body) }).then((response) => response.json()),
-  place: async (body: { bssid?: string; lat: number; lon: number }): Promise<{ place: PlaceInfo; network?: NetworkRecord; postalCodes?: string[] }> =>
+  place: async (body: { bssid?: string; lat: number; lon: number }): Promise<{ place: PlaceInfo; building: BuildingFootprint | null; network?: NetworkRecord; postalCodes?: string[] }> =>
     request('/api/place', { method: 'POST', body: JSON.stringify(body) }).then((response) => response.json()),
   csv: async (): Promise<Blob> => request('/api/export.csv').then((response) => response.blob()),
   forensics: async (): Promise<Blob> => request('/api/export.md').then((response) => response.blob()),

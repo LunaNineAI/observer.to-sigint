@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { groupAccessPoints } from '../shared/accessPoints'
 import { catalogAccessPointId, heardPresence, newlyHeard, presenceKey } from '../shared/presence'
-import { arrivalNotice, asSiteDraft, joinedSiteDraft, pointInSite, siteClaimingBssid, type SiteRecord, type SiteWalk } from '../shared/sites'
+import { arrivalNotice, asSiteDraft, DEFAULT_SITE_RADIUS_M, joinedSiteDraft, pointInSite, siteClaimingBssid, siteRadiusFromBuilding, type SiteRecord, type SiteWalk } from '../shared/sites'
+import { ringContains, type BuildingFootprint } from '../shared/building'
 import type { Disposition, DispositionKind, DispositionStatus } from '../shared/disposition'
 import { useLabels } from './labels'
 import { api } from './api'
@@ -10,6 +11,7 @@ import { AccountBar, UpgradeBanner, alertLabel, paidAccount, useAccount } from '
 import { BrandMark } from './BrandMark'
 import { ThemeSelect } from './ThemeSelect'
 import { isDemoMode, isEmbedMode, leaveDemo } from './demo'
+import { demoSite } from './demoData'
 import { sessionToken } from './session'
 import { useSessionPresence } from './sessionPresence'
 import { loadView, type RefreshMode } from './localCatalog'
@@ -25,7 +27,6 @@ import { FieldView } from './views/FieldView'
 import { LogView } from './views/LogView'
 import { OwnedNetwork } from './views/OwnedNetwork'
 import { OpenList } from './views/OpenList'
-import { RangeGraph } from './views/RangeGraph'
 import { SitesView } from './views/SitesView'
 import { ChangesView } from './views/ChangesView'
 import { HostScan } from './views/HostScan'
@@ -39,7 +40,6 @@ type Tab = SearchTab
 const TABS: { id: Tab; label: string }[] = [
   { id: 'range', label: 'In range' },
   { id: 'map', label: 'Map' },
-  { id: 'field', label: 'Field' },
   { id: 'open', label: 'Open' },
   { id: 'log', label: 'Log' },
   { id: 'sites', label: 'Sites' },
@@ -56,9 +56,6 @@ function occupancyFixtureOn(): boolean {
 
 const NO_HEARD: RangeSnapshot['heard'] = []
 const NO_DEVICES: RangeSnapshot['heardDevices'] = []
-const NO_ACCESS_POINTS: MapState['accessPoints'] = []
-const NO_ADVERTISERS: MapState['advertisers'] = []
-const NO_FIXES: NonNullable<MapState['fixes']> = {}
 const NO_HISTORY: RangeSnapshot['history'] = []
 
 interface SiteArrival {
@@ -126,6 +123,8 @@ export function App() {
     setOccupantNotices((current) => [...new Set([...lines, ...current])].slice(0, 4))
   }, [])
   const [sites, setSites] = useState<SiteRecord[]>([])
+  const [building, setBuilding] = useState<BuildingFootprint | null>(null)
+  const tightenedSite = useRef<string | null>(null)
   const [preferredSiteId, setPreferredSiteId] = useState<string | null>(null)
   const [sitesReady, setSitesReady] = useState(false)
   const [walksBySite, setWalksBySite] = useState<Map<string, SiteWalk[]>>(new Map())
@@ -216,6 +215,52 @@ export function App() {
     setAnchorRequired(true)
     setAnchorOpen(true)
   }, [demo, embed, anchor, anchorOffer])
+  const anchorLat = map?.anchor?.lat
+  const anchorLon = map?.anchor?.lon
+  const anchorBssid = map?.anchor?.bssid
+  useEffect(() => {
+    if (demo || anchorLat == null || anchorLon == null) {
+      setBuilding(null)
+      return
+    }
+    let stop = false
+    void api.place({ lat: anchorLat, lon: anchorLon, bssid: anchorBssid }).then((result) => {
+      if (!stop) setBuilding(result.building ?? null)
+    }).catch(() => {
+      if (!stop) setBuilding(null)
+    })
+    return () => {
+      stop = true
+    }
+  }, [demo, anchorLat, anchorLon, anchorBssid])
+  const anchorDeviceLat = map?.anchor?.deviceLat
+  const anchorDeviceLon = map?.anchor?.deviceLon
+  useEffect(() => {
+    if (demo || !building || anchorLat == null || anchorLon == null || !anchorBssid || anchorDeviceLat == null || anchorDeviceLon == null) return
+    const site = siteClaimingBssid(sites, anchorBssid)
+    if (!site || site.boundary.kind !== 'radius' || site.boundary.radiusM !== DEFAULT_SITE_RADIUS_M) return
+    const ap = { lat: anchorLat, lon: anchorLon }
+    const device = { lat: anchorDeviceLat, lon: anchorDeviceLon }
+    if (!ringContains(ap.lat, ap.lon, building.ring) || !ringContains(device.lat, device.lon, building.ring)) return
+    const radiusM = siteRadiusFromBuilding(ap, building.ring, [device])
+    if (radiusM >= site.boundary.radiusM) return
+    const key = `${site.id}:${radiusM}`
+    if (tightenedSite.current === key) return
+    tightenedSite.current = key
+    const draft = asSiteDraft({
+      name: site.name,
+      boundary: { kind: 'radius', lat: site.boundary.lat, lon: site.boundary.lon, radiusM },
+      claims: site.claims,
+      walkEveryDays: site.walkEveryDays,
+      floor: site.floor,
+    })
+    if (!draft) return
+    void api.updateSite(site.id, draft).then((saved) => {
+      setSites((list) => list.map((item) => item.id === saved.id ? saved : item))
+    }).catch(() => {
+      tightenedSite.current = null
+    })
+  }, [demo, building, anchorLat, anchorLon, anchorBssid, anchorDeviceLat, anchorDeviceLon, sites])
   const queue = useRef(Promise.resolve())
   const billing = new URLSearchParams(window.location.search).get('billing')
 
@@ -564,7 +609,7 @@ export function App() {
     })
   }
 
-  async function saveJoinedSite(placed: StoredAnchor) {
+  async function saveJoinedSite(placed: StoredAnchor, floor: number | null) {
     if (placed.status !== 'placed' || placed.lat == null || placed.lon == null || placed.deviceLat == null || placed.deviceLon == null || !placed.bssid) return
     const bssid = placed.bssid.toLowerCase()
     const network = map?.networks.find((item) => item.bssid.toLowerCase() === bssid)
@@ -574,21 +619,21 @@ export function App() {
       ap: { lat: placed.lat, lon: placed.lon },
       device: { lat: placed.deviceLat, lon: placed.deviceLon },
       baseline: network?.security ?? 'open',
+      floor,
     })
-    if (!draft) return
+    if (!draft || floor == null) return
     const current = await api.sites()
     const existing = siteClaimingBssid(current, bssid)
-    const moved = existing?.boundary.kind === 'radius'
-      ? asSiteDraft({
-        name: existing.name,
-        boundary: draft.boundary,
-        claims: existing.claims,
-        walkEveryDays: existing.walkEveryDays,
-      })
-      : null
-    const saved = existing
-      ? (moved ? await api.updateSite(existing.id, moved) : existing)
-      : await api.createSite(draft)
+    const boundary = existing && existing.boundary.kind !== 'radius' ? existing.boundary : draft.boundary
+    const next = asSiteDraft({
+      name: existing?.name ?? draft.name,
+      boundary,
+      claims: existing?.claims ?? draft.claims,
+      walkEveryDays: existing?.walkEveryDays,
+      floor: floor ?? existing?.floor,
+    })
+    if (!next) return
+    const saved = existing ? await api.updateSite(existing.id, next) : await api.createSite(next)
     setSites((list) => [saved, ...list.filter((site) => site.id !== saved.id)])
     setPreferredSiteId(saved.id)
     setTab('sites')
@@ -710,13 +755,14 @@ export function App() {
         <AnchorPrompt
           history={range?.history ?? []}
           anchor={anchor}
+          initialFloor={anchor?.bssid ? siteClaimingBssid(demo ? [demoSite()] : sites, anchor.bssid)?.floor ?? null : null}
           required={anchorRequired}
           onClose={() => setAnchorOpen(false)}
-          onSaved={(next) => {
+          onSaved={(next, floor) => {
             setAnchor(next)
             setAnchorOpen(false)
             void refresh('pull')
-            void saveJoinedSite(next).catch(() => setError('The pins were saved. The site could not be saved.'))
+            void saveJoinedSite(next, floor).catch(() => setError('The pins were saved. The site could not be saved.'))
           }}
         />
       )}
@@ -762,20 +808,17 @@ export function App() {
       )}
       <div className="stage">
       {tab === 'range' && (
-        <RangeGraph
+        <FieldView
           focusId={focusId}
-          heard={range?.heard ?? NO_HEARD}
-          devices={range?.heardDevices ?? NO_DEVICES}
-          accessPoints={map?.accessPoints ?? NO_ACCESS_POINTS}
-          advertisers={map?.advertisers ?? NO_ADVERTISERS}
-          phone={map?.phone ?? range?.phone ?? null}
-          anchor={map?.anchor ?? null}
-          fixes={map?.fixes ?? NO_FIXES}
+          map={map}
           history={range?.history ?? NO_HISTORY}
-          nameFor={nameFor}
+          heard={range?.heard ?? NO_HEARD}
+          heardDevices={range?.heardDevices ?? NO_DEVICES}
+          sites={demo ? [demoSite()] : sites}
+          preferredSiteId={preferredSiteId}
+          building={building}
           nameForGroup={nameForGroup}
-          draftFor={draftFor}
-          rename={rename}
+          onSiteSaved={(site) => setSites((list) => list.map((item) => item.id === site.id ? site : item))}
         />
       )}
       {tab === 'map' && (
@@ -794,13 +837,7 @@ export function App() {
           nameForGroup={nameForGroup}
           draftFor={draftFor}
           rename={rename}
-        />
-      )}
-      {tab === 'field' && (
-        <FieldView
-          map={map}
-          history={range?.history}
-          nameForGroup={nameForGroup}
+          building={building}
         />
       )}
       {tab === 'open' && (

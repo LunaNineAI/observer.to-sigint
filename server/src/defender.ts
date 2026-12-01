@@ -73,6 +73,7 @@ export async function updateSite(db: Db, userId: string, siteId: string, value: 
     boundary: draft.boundary,
     claims: draft.claims,
     walkEveryDays: draft.walkEveryDays ?? existing.walkEveryDays,
+    floor: draft.floor ?? existing.floor,
   }
   await saveSite(db, userId, site)
   return site

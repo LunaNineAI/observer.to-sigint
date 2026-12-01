@@ -7,6 +7,7 @@ import {
   asSiteDraft,
   baselineFor,
   boundaryLabel,
+  parseSiteFloor,
   securityChangeText,
   siteDiff,
   ssidKey,
@@ -56,6 +57,7 @@ export function SitesView({
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [name, setName] = useState('')
+  const [floorText, setFloorText] = useState('')
   const [radiusM, setRadiusM] = useState(150)
   const [boundary, setBoundary] = useState<SiteBoundary | null>(null)
   const [creating, setCreating] = useState(false)
@@ -106,11 +108,13 @@ export function SitesView({
       const nextBoundary = boundary ?? (phone?.lat != null && phone.lon != null
         ? { kind: 'radius' as const, lat: phone.lat, lon: phone.lon, radiusM }
         : null)
-      const draft = asSiteDraft({ name, boundary: nextBoundary, claims: [] })
-      if (!draft) throw new Error('Name the site and choose a radius or a walk')
+      const level = parseSiteFloor(floorText)
+      const draft = asSiteDraft({ name, boundary: nextBoundary, claims: [], floor: level }, { requireFloor: true })
+      if (!draft) throw new Error('Name the site, choose a floor from 1 to 200, and choose a radius or a walk')
       const created = await api.createSite(draft)
       track('site_created')
       setName('')
+      setFloorText('')
       setBoundary(null)
       setCreating(false)
       await load()
@@ -152,6 +156,19 @@ export function SitesView({
           <div className="site-create">
             <input aria-label="Site name" value={name} placeholder="Site name" maxLength={80} onChange={(event) => setName(event.target.value)} />
             <label>
+              Floor
+              <input
+                aria-label="Floor"
+                type="number"
+                min={1}
+                max={200}
+                step={1}
+                value={floorText}
+                placeholder="Which floor are you on?"
+                onChange={(event) => setFloorText(event.target.value)}
+              />
+            </label>
+            <label>
               Radius
               <input
                 aria-label="Site radius in meters"
@@ -166,7 +183,7 @@ export function SitesView({
               />
             </label>
             <button type="button" onClick={() => void useDrive()}>Use this drive</button>
-            <button type="button" onClick={() => void createSite()} disabled={busy}>{busy ? 'Saving…' : 'Save site'}</button>
+            <button type="button" onClick={() => void createSite()} disabled={busy || parseSiteFloor(floorText) == null}>{busy ? 'Saving…' : 'Save site'}</button>
             <button type="button" onClick={() => setCreating(false)}>Cancel</button>
             {boundary?.kind === 'walk' && <p className="owned-help">{boundaryLabel(boundary)} selected.</p>}
             {boundary == null && phone?.lat != null && <p className="owned-help">Radius uses the current position.</p>}
@@ -231,6 +248,7 @@ function SiteDetail({
   const [claims, setClaims] = useState<SiteClaim[]>(site.claims)
   const [walks, setWalks] = useState<SiteWalk[]>(() => (readOnly && site.lastWalk ? [site.lastWalk] : []))
   const [everyDays, setEveryDays] = useState(String(walkIntervalDays(site)))
+  const [floorText, setFloorText] = useState(site.floor == null ? '' : String(site.floor))
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [showExpected, setShowExpected] = useState(false)
@@ -238,6 +256,7 @@ function SiteDetail({
   useEffect(() => {
     setClaims(site.claims)
     setEveryDays(String(walkIntervalDays(site)))
+    setFloorText(site.floor == null ? '' : String(site.floor))
     setShowExpected(false)
   }, [site])
   useEffect(() => {
@@ -282,6 +301,36 @@ function SiteDetail({
   function setBaseline(ssid: string, baseline: SiteClaim['baseline']) {
     const key = ssidKey(ssid)
     setClaims((current) => current.map((claim) => ssidKey(claim.ssid) === key ? { ...claim, baseline } : claim))
+  }
+
+  async function saveFloor() {
+    const level = parseSiteFloor(floorText)
+    if (level == null) {
+      setError('Enter a whole floor from 1 to 200.')
+      return
+    }
+    const draft = asSiteDraft({
+      name: site.name,
+      boundary: site.boundary,
+      claims: site.claims,
+      walkEveryDays: site.walkEveryDays,
+      floor: level,
+    })
+    if (!draft) {
+      setError('Enter a whole floor from 1 to 200.')
+      return
+    }
+    setBusy(true)
+    setError('')
+    try {
+      const saved = await api.updateSite(site.id, draft)
+      track('site_updated')
+      await onChange(saved)
+    } catch (reason: unknown) {
+      setError(reason instanceof Error ? reason.message : 'The floor could not be saved')
+    } finally {
+      setBusy(false)
+    }
   }
 
   async function saveInterval() {
@@ -338,7 +387,7 @@ function SiteDetail({
       <div className="log-head">
         <div>
           <h2>{site.name}</h2>
-          <p>{boundaryLabel(site.boundary)}. Last walked {site.lastWalk ? new Date(site.lastWalk.walkedAt).toLocaleString() : 'not yet'}.</p>
+          <p>{site.floor == null ? 'Floor not set.' : `Floor ${site.floor}.`} {boundaryLabel(site.boundary)}. Last walked {site.lastWalk ? new Date(site.lastWalk.walkedAt).toLocaleString() : 'not yet'}.</p>
           {due.overdue && <p className="warn">Re-walk due {new Date(due.dueAt).toLocaleDateString()}.</p>}
         </div>
         {!readOnly && (
@@ -361,6 +410,21 @@ function SiteDetail({
             onBlur={() => void saveInterval()}
           />
           days
+        </label>
+      )}
+      {!readOnly && (
+        <label>
+          Which floor are you on?
+          <input
+            aria-label="Floor"
+            type="number"
+            min={1}
+            max={200}
+            step={1}
+            value={floorText}
+            onChange={(event) => setFloorText(event.target.value)}
+          />
+          <button type="button" onClick={() => void saveFloor()} disabled={busy || parseSiteFloor(floorText) == null}>Save floor</button>
         </label>
       )}
       <OccupantNotes siteId={site.id} skip={readOnly} />

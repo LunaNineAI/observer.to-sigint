@@ -1,4 +1,5 @@
 import { cleanPostalCode } from '../../shared/postal.js'
+import { buildingFromOverpass, type BuildingFootprint } from '../../shared/building.js'
 import { haversineMeters } from './geo.js'
 
 export interface PlaceLookup {
@@ -66,8 +67,9 @@ export function postalCodeFrom(body: unknown): string | null {
 }
 
 interface OverpassElement {
-  tags?: { name?: string }
+  tags?: { name?: string; [key: string]: string | undefined }
   center?: { lat: number; lon: number }
+  geometry?: { lat: number; lon: number }[]
 }
 
 export async function lookupPlace(lat: number, lon: number): Promise<PlaceLookup> {
@@ -84,6 +86,21 @@ export async function lookupPlace(lat: number, lon: number): Promise<PlaceLookup
     country: located.country,
     region: located.region,
     locality: located.locality,
+  }
+}
+
+export async function lookupBuilding(lat: number, lon: number): Promise<BuildingFootprint | null> {
+  const query = `[out:json][timeout:8];way(around:40,${lat},${lon})["building"];out geom;`
+  try {
+    const settled = await Promise.allSettled(OVERPASS_ENDPOINTS.map((endpoint) => overpass(endpoint, query)))
+    const valid = settled.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []))
+    for (const body of valid) {
+      const building = buildingFromOverpass(lat, lon, body)
+      if (building) return building
+    }
+    return null
+  } catch {
+    return null
   }
 }
 

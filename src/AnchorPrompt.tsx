@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import L from 'leaflet'
 import { joinedChoice, scanOffer, type StoredAnchor } from '../shared/anchor'
+import { parseSiteFloor } from '../shared/sites'
 import { api } from './api'
 import { Wardrive } from './native/drive'
 import { streetTiles } from './tiles'
@@ -9,15 +10,17 @@ import type { ScenePing } from './types'
 export function AnchorPrompt({
   history,
   anchor,
+  initialFloor = null,
   required,
   onClose,
   onSaved,
 }: {
   history: ScenePing[]
   anchor: StoredAnchor | null
+  initialFloor?: number | null
   required: boolean
   onClose: () => void
-  onSaved: (anchor: StoredAnchor) => void
+  onSaved: (anchor: StoredAnchor, floor: number | null) => void
 }) {
   const offer = useMemo(() => scanOffer(history), [history])
   const [selectedId, setSelectedId] = useState<string | null>(anchor?.bssid ?? null)
@@ -31,6 +34,7 @@ export function AnchorPrompt({
     anchor?.deviceLat != null && anchor.deviceLon != null ? { lat: anchor.deviceLat, lon: anchor.deviceLon } : null,
   )
   const [deviceObservedAt, setDeviceObservedAt] = useState<string | null>(anchor?.deviceObservedAt ?? null)
+  const [floor, setFloor] = useState(initialFloor == null ? '' : String(initialFloor))
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const host = useRef<HTMLDivElement>(null)
@@ -122,7 +126,8 @@ export function AnchorPrompt({
   }
 
   async function save() {
-    if (!selected || !pin || !devicePin) return
+    const level = parseSiteFloor(floor)
+    if (!selected || !pin || !devicePin || level == null) return
     setBusy(true)
     setError('')
     try {
@@ -136,7 +141,7 @@ export function AnchorPrompt({
         deviceLon: devicePin.lon,
         deviceObservedAt,
       })
-      onSaved(saved)
+      onSaved(saved, level)
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : 'The pin could not be saved')
     } finally {
@@ -148,7 +153,7 @@ export function AnchorPrompt({
     setBusy(true)
     setError('')
     try {
-      onSaved(await api.saveAnchor({ status: 'skipped' }))
+      onSaved(await api.saveAnchor({ status: 'skipped' }), null)
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : 'The prompt could not be skipped')
     } finally {
@@ -199,6 +204,18 @@ export function AnchorPrompt({
           <>
             <p>{selected.ssid || 'Hidden network'} · {selected.bssid}</p>
             <p>The gold pin starts on this device, or on the spot you saved. Click the map to move it onto the access point, then save. The green pin stays where you placed this device. Saving also keeps this access point as the site.</p>
+            <label className="anchor-floor">
+              Which floor are you on?
+              <input
+                aria-label="Floor"
+                type="number"
+                min={1}
+                max={200}
+                step={1}
+                value={floor}
+                onChange={(event) => setFloor(event.target.value)}
+              />
+            </label>
             <div ref={host} className="map anchor-map" />
           </>
         )}
@@ -219,7 +236,7 @@ export function AnchorPrompt({
           ) : (
             <>
               <button type="button" onClick={() => setStep('device')}>Back</button>
-              <button type="button" disabled={!pin || !devicePin || busy} onClick={() => void save()}>{busy ? 'Saving…' : 'Save these pins'}</button>
+              <button type="button" disabled={!pin || !devicePin || parseSiteFloor(floor) == null || busy} onClick={() => void save()}>{busy ? 'Saving…' : 'Save these pins'}</button>
             </>
           )}
           {required && <button type="button" disabled={busy} onClick={() => void skip()}>Skip for now</button>}

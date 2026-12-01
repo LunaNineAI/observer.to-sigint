@@ -2,14 +2,17 @@ import assert from 'node:assert/strict'
 import {
   joinedSiteDraft,
   joinedSiteRadiusM,
+  MIN_SITE_RADIUS_M,
   arrivalNotice,
   asSiteDraft,
   asStoredSite,
   familiarSsid,
   observeSite,
+  parseSiteFloor,
   reviewSiteEvents,
   siteDiff,
   siteFindings,
+  siteRadiusFromBuilding,
   thinWalk,
   walkBoundary,
   walksBeforeSighting,
@@ -17,6 +20,7 @@ import {
   type SiteRecord,
   type SiteWalk,
 } from '../../shared/sites.js'
+import { latLonFromEastNorth } from '../../shared/height.js'
 
 const office: SiteRecord = {
   id: 'site-1',
@@ -507,5 +511,58 @@ assert.equal(joinedSiteDraft({
   device: { lat: 47.62, lon: -122.35 },
   baseline: 'wpa2',
 })?.name, 'Hidden network')
+assert.equal(asSiteDraft({
+  name: 'Lab',
+  boundary: office.boundary,
+  claims: [],
+}, { requireFloor: true }), null)
+assert.equal(asSiteDraft({
+  name: 'Lab',
+  boundary: office.boundary,
+  claims: [],
+  floor: 1.5,
+}), null)
+assert.equal(asSiteDraft({
+  name: 'Lab',
+  boundary: office.boundary,
+  claims: [],
+  floor: 0,
+}), null)
+assert.equal(parseSiteFloor('4'), 4)
+assert.equal(asSiteDraft({
+  name: 'Lab',
+  boundary: office.boundary,
+  claims: [],
+  floor: 4,
+})?.floor, 4)
+assert.equal(asStoredSite('old', {
+  name: 'Old',
+  boundary: office.boundary,
+  claims: [],
+})?.floor, undefined)
+assert.equal(asStoredSite('old', {
+  name: 'Old',
+  boundary: office.boundary,
+  claims: [],
+  floor: 4,
+})?.floor, 4)
+assert.equal(asStoredSite('old', {
+  name: 'Old',
+  boundary: office.boundary,
+  claims: [],
+  floor: 'second',
+}), null)
+
+const home = { lat: 47.62, lon: -122.35 }
+const wing = [
+  latLonFromEastNorth(home.lat, home.lon, 0, 0),
+  latLonFromEastNorth(home.lat, home.lon, 20, 0),
+  latLonFromEastNorth(home.lat, home.lon, 20, 10),
+  latLonFromEastNorth(home.lat, home.lon, 0, 10),
+]
+assert.equal(siteRadiusFromBuilding(home, wing, [home]), MIN_SITE_RADIUS_M)
+const far = latLonFromEastNorth(home.lat, home.lon, 400, 0)
+assert.ok(siteRadiusFromBuilding(home, [far], [far]) > 150)
+assert.ok(siteRadiusFromBuilding(home, [far], [far]) < 500)
 
 console.log('site checks passed')

@@ -1,4 +1,4 @@
-export const STORY_M = 3
+export const STORY_M = 10 * 0.3048
 export const CERTAIN_VERTICAL_M = 8
 
 export interface HeightFix {

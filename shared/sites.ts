@@ -17,6 +17,8 @@ export const MAX_SITE_EVENTS = 200
 export const DEFAULT_WALK_EVERY_DAYS = 7
 export const MIN_WALK_EVERY_DAYS = 1
 export const MAX_WALK_EVERY_DAYS = 90
+export const MIN_SITE_FLOOR = 1
+export const MAX_SITE_FLOOR = 200
 
 export const SECURITY_RANK: Record<SecurityLabel, number> = {
   open: 0,
@@ -127,6 +129,7 @@ export interface SiteRecord {
   name: string
   boundary: SiteBoundary
   claims: SiteClaim[]
+  floor?: number
   walkEveryDays?: number
   lastWalk: SiteWalk | null
   radios: SiteRadio[]
@@ -137,6 +140,7 @@ export interface SiteDraft {
   name: string
   boundary: SiteBoundary
   claims: SiteClaim[]
+  floor?: number
   walkEveryDays?: number
 }
 
@@ -895,12 +899,28 @@ export function joinedSiteRadiusM(ap: SitePoint, device: SitePoint): number {
   return Math.min(MAX_SITE_RADIUS_M, Math.max(MIN_SITE_RADIUS_M, radius))
 }
 
+export function siteRadiusFromBuilding(center: SitePoint, ring: SitePoint[], extra: SitePoint[] = []): number {
+  let span = 0
+  for (const point of [center, ...ring, ...extra]) {
+    span = Math.max(span, haversineMeters(center.lat, center.lon, point.lat, point.lon))
+  }
+  return Math.min(MAX_SITE_RADIUS_M, Math.max(MIN_SITE_RADIUS_M, Math.ceil(span + 15)))
+}
+
+export function parseSiteFloor(value: unknown): number | null {
+  if (value == null || value === '') return null
+  const parsed = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : Number.NaN
+  if (!Number.isInteger(parsed) || parsed < MIN_SITE_FLOOR || parsed > MAX_SITE_FLOOR) return null
+  return parsed
+}
+
 export function joinedSiteDraft(input: {
   ssid: string
   bssid: string
   ap: SitePoint
   device: SitePoint
   baseline: SecurityLabel
+  floor?: number | null
 }): SiteDraft | null {
   return asSiteDraft({
     name: joinedSiteName(input.ssid),
@@ -911,7 +931,8 @@ export function joinedSiteDraft(input: {
       radiusM: joinedSiteRadiusM(input.ap, input.device),
     },
     claims: [{ ssid: input.ssid.trim().slice(0, 200), bssid: input.bssid.trim().toLowerCase(), baseline: input.baseline }],
-  })
+    ...(input.floor != null ? { floor: input.floor } : {}),
+  }, input.floor != null ? { requireFloor: true } : undefined)
 }
 
 export function siteClaimingBssid(sites: readonly SiteRecord[], bssid: string): SiteRecord | null {
@@ -919,19 +940,27 @@ export function siteClaimingBssid(sites: readonly SiteRecord[], bssid: string): 
   return sites.find((site) => site.claims.some((claim) => claim.bssid === id)) ?? null
 }
 
-export function asSiteDraft(value: unknown): SiteDraft | null {
+export function asSiteDraft(value: unknown, options?: { requireFloor?: boolean }): SiteDraft | null {
   if (!value || typeof value !== 'object') return null
-  const record = value as { name?: unknown; boundary?: unknown; claims?: unknown; walkEveryDays?: unknown }
+  const record = value as { name?: unknown; boundary?: unknown; claims?: unknown; walkEveryDays?: unknown; floor?: unknown }
   if (typeof record.name !== 'string') return null
   const name = record.name.trim()
   if (!name || name.length > MAX_SITE_NAME) return null
   const boundary = asBoundary(record.boundary)
   const claims = asClaims(record.claims)
   if (!boundary || !claims) return null
-  if (record.walkEveryDays == null || record.walkEveryDays === '') return { name, boundary, claims }
+  const floor = draftFloor(record.floor, options?.requireFloor === true)
+  if (floor === null) return null
+  const draft: SiteDraft = floor === undefined ? { name, boundary, claims } : { name, boundary, claims, floor }
+  if (record.walkEveryDays == null || record.walkEveryDays === '') return draft
   const every = walkEveryDays(record.walkEveryDays)
   if (every == null) return null
-  return { name, boundary, claims, walkEveryDays: every }
+  return { ...draft, walkEveryDays: every }
+}
+
+function draftFloor(value: unknown, required: boolean): number | undefined | null {
+  if (value == null || value === '') return required ? null : undefined
+  return parseSiteFloor(value)
 }
 
 function asRadios(value: unknown): SiteRadio[] {
@@ -1040,12 +1069,13 @@ function asEvent(value: unknown): SiteEvent | null {
 
 export function asStoredSite(id: string, value: unknown): SiteRecord | null {
   if (!value || typeof value !== 'object') return null
-  const record = value as { name?: unknown; boundary?: unknown; claims?: unknown; walkEveryDays?: unknown; lastWalk?: unknown; radios?: unknown; events?: unknown }
+  const record = value as { name?: unknown; boundary?: unknown; claims?: unknown; walkEveryDays?: unknown; floor?: unknown; lastWalk?: unknown; radios?: unknown; events?: unknown }
   const draft = asSiteDraft({
     name: record.name,
     boundary: record.boundary,
     claims: record.claims,
     walkEveryDays: record.walkEveryDays,
+    floor: record.floor,
   })
   if (!draft) return null
   const radios = asRadios(record.radios)

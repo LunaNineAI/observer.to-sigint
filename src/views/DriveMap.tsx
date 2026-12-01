@@ -1,7 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import L from 'leaflet'
 import { activeDevice } from '../../shared/rangeLayout'
+import { haversineMeters } from '../../shared/geo'
 import { radioAreas, type RadioArea } from '../../shared/sites'
+import type { BuildingFootprint } from '../../shared/building'
 import { sessionToken } from '../session'
 import { labelIds } from '../../shared/accessPoints'
 import { estimateLabelSize, labelEdgeTowardAnchor, leaderIsClear, spreadLabels } from '../../shared/labelLayout'
@@ -13,7 +15,8 @@ import { api, type WifiPlace } from '../api'
 import { AskBox } from '../AskBox'
 import { isDemoMode } from '../demo'
 import { onMacApp } from '../native/drive'
-import { floorLabel, gpsGround, plottedHeight } from '../height'
+import { floorLabel, eastNorthMeters, gpsGround, plottedHeight } from '../height'
+import { mapBearing, setMapBearing } from '../mapBearing'
 import { useScrollToSearch } from '../searchFocus'
 import { SignalLegend, SignalStack } from '../SignalStack'
 import { streetTiles } from '../tiles'
@@ -227,6 +230,12 @@ function withRooms(signals: SignalRow[], rooms: Room[]): SignalRow[] {
   return merged
 }
 
+function deviceBearing(from: { lat: number; lon: number }, to: { lat: number; lon: number }): number {
+  const { east, north } = eastNorthMeters(from.lat, from.lon, to.lat, to.lon)
+  if (Math.hypot(east, north) < 1) return 0
+  return ((Math.atan2(east, north) * 180) / Math.PI + 360) % 360
+}
+
 function markerColor(marker: L.CircleMarker): string {
   const fill = marker.options.fillColor
   return typeof fill === 'string' ? fill : '#8b909a'
@@ -278,6 +287,13 @@ function layoutPins(mapView: L.Map, pins: MapPin[], pickedKey: string | null) {
       tip.options.offset = L.point(spot.dx, spot.dy)
       const at = tip.getLatLng()
       if (at) tip.setLatLng(at)
+      const element = tip.getElement()
+      if (element) {
+        const turn = mapBearing(mapView)
+        const base = element.style.transform.replace(/\s*rotate\([^)]*\)/g, '').trim()
+        element.style.transform = turn ? `${base} rotate(${turn}deg)`.trim() : base
+        element.style.transformOrigin = 'center center'
+      }
       if (pin.key === pickedKey) tip.bringToFront()
     }
     if (!spot.spread) {
@@ -340,6 +356,7 @@ export function DriveMap({
   nameForGroup,
   draftFor,
   rename,
+  building = null,
 }: {
   map: MapState | null
   focus: { lat: number; lon: number; label: string } | null
@@ -348,6 +365,7 @@ export function DriveMap({
   onPlaceSaved?: () => void
   onEditAnchor?: () => void
   subscribed: boolean
+  building?: BuildingFootprint | null
   nameFor: (id: string, fallback: string) => string
   nameForGroup: (ids: string[], fallback: string) => string
   draftFor: (id: string, fallback: string) => string
@@ -383,7 +401,7 @@ export function DriveMap({
   const pickedRef = useRef(pickedKey)
   pickedRef.current = pickedKey
   const remembered = useRef(new Map<string, PlaceInfo>())
-  const viewed = useRef(false)
+  const viewed = useRef<string | null>(null)
   const stacks = useMemo(
     () => (map
       ? stackSignals({
@@ -444,13 +462,15 @@ export function DriveMap({
     const circleBssids = new Set(map.circle.map((network) => network.bssid))
     const shown = activeDevice(map.phone, map.anchor ?? null, history)
     const relative = map.anchor?.deviceLat != null && map.anchor.deviceLon != null
-    if (kinds.has('gps') && shown) {
+    if (shown && kinds.has('gps')) {
       L.circle([shown.lat, shown.lon], {
         radius: map.radiusM,
         color: '#7dcea0',
         weight: 1,
         fillOpacity: 0.08,
       }).addTo(group)
+    }
+    if (shown) {
       const phone = L.circleMarker([shown.lat, shown.lon], {
         radius: 8,
         color: '#f1f1f2',
@@ -481,7 +501,7 @@ export function DriveMap({
         })
       })
     }
-    if (map.anchor?.deviceLat != null && map.anchor.deviceLon != null) {
+    if (map.anchor?.deviceLat != null && map.anchor.deviceLon != null && (!shown || haversineMeters(shown.lat, shown.lon, map.anchor.deviceLat, map.anchor.deviceLon) > 3)) {
       const marker = L.circleMarker([map.anchor.deviceLat, map.anchor.deviceLon], {
         radius: 7,
         color: '#f1f1f2',
@@ -495,8 +515,8 @@ export function DriveMap({
         if (target) void openCard('This device', target)
       })
     }
+    let anchorDrawn = false
     if (kinds.has('wifi')) {
-      let anchorDrawn = false
       for (const ap of map.accessPoints) {
         const plot = apPlot(map, ap)
         if (!plot) continue
@@ -524,7 +544,8 @@ export function DriveMap({
           if (target) void openCard(title, target)
         })
       }
-      if (map.anchor && !anchorDrawn) {
+    }
+    if (map.anchor && !anchorDrawn) {
         const marker = L.circleMarker([map.anchor.lat, map.anchor.lon], {
           radius: 9,
           color: '#f5d76e',
@@ -538,7 +559,6 @@ export function DriveMap({
           const target = pinForCard(map, 'anchor')
           if (target) void openCard(title, target)
         })
-      }
     }
     if (kinds.has('bluetooth')) for (const advertiser of map.advertisers) {
       const plot = advertiserPlot(map, advertiser)
@@ -616,14 +636,38 @@ export function DriveMap({
       }).addTo(group)
       circle.bindTooltip(`${item.label}. Approximate area from the walks. Transmit power is unknown.`, { sticky: true })
     }
-    if (!viewed.current && shown) {
-      if (map.anchor) {
-        mapView.fitBounds(L.latLngBounds([shown.lat, shown.lon], [map.anchor.lat, map.anchor.lon]), { padding: [48, 48], maxZoom: 18 })
-      } else {
-        mapView.setView([shown.lat, shown.lon], 16)
-      }
-      viewed.current = true
+    if (shown && map.anchor) {
+      L.polyline([[shown.lat, shown.lon], [map.anchor.lat, map.anchor.lon]], {
+        color: '#f5d76e',
+        weight: 2,
+        opacity: 0.85,
+      }).addTo(group)
     }
+    if (building && building.ring.length > 2) {
+      L.polygon(building.ring.map((point) => [point.lat, point.lon]), {
+        color: '#c6c8cc',
+        weight: 1,
+        fillOpacity: 0.06,
+      }).addTo(group)
+    }
+    const frameKey = `${map.anchor?.lat ?? ''},${map.anchor?.lon ?? ''},${building?.widthM ?? ''},${building?.bearingDeg ?? ''}`
+    if (viewed.current !== frameKey && (shown || map.anchor)) {
+      const spots: L.LatLngExpression[] = []
+      if (shown) spots.push([shown.lat, shown.lon])
+      if (map.anchor) spots.push([map.anchor.lat, map.anchor.lon])
+      if (building) {
+        for (const point of building.ring) spots.push([point.lat, point.lon])
+      }
+      if (spots.length > 1) mapView.fitBounds(L.latLngBounds(spots), { padding: [48, 48], maxZoom: 18 })
+      else if (spots[0]) mapView.setView(spots[0], 17)
+      viewed.current = frameKey
+    }
+    const bearing = building
+      ? building.bearingDeg
+      : shown && map.anchor
+        ? deviceBearing(shown, map.anchor)
+        : 0
+    setMapBearing(mapView, bearing)
     pins.current = placed
     mapView.invalidateSize()
     const layout = () => layoutPins(mapView, placed, pickedRef.current)
@@ -634,15 +678,17 @@ export function DriveMap({
     const frame = requestAnimationFrame(layout)
     mapView.on('zoomstart', hideLeaders)
     mapView.on('zoomend', layout)
+    mapView.on('moveend', layout)
     mapView.on('resize', layout)
     return () => {
       cancelAnimationFrame(frame)
       mapView.off('zoomstart', hideLeaders)
       mapView.off('zoomend', layout)
+      mapView.off('moveend', layout)
       mapView.off('resize', layout)
       pins.current = []
     }
-  }, [map, roomsByAp, nameFor, nameForGroup, demo, areas, showSites, kinds, history])
+  }, [map, roomsByAp, nameFor, nameForGroup, demo, areas, showSites, kinds, history, building])
 
   useEffect(() => {
     if (demo || !sessionToken()) {
@@ -965,7 +1011,9 @@ export function DriveMap({
         )}
       </SignalLegend>
       {kinds.size === 0 && <p className="empty">No signal types selected.</p>}
-      <div ref={host} className="map" />
+      <div className="map-frame">
+        <div ref={host} className="map" />
+      </div>
       {pickedSignals.length > 0 && (
         <article className="card" data-search-id={pickedKey ?? undefined}>
           <SignalStack id={pickedId} fallback={pickedFallback} signals={pickedSignals} draftFor={draftFor} rename={rename} />

@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { latLonFromEastNorth, STORY_M } from '../../shared/height.js'
 import { distanceFromRssi } from '../../shared/pathloss.js'
+import { floorCenterM } from '../../shared/signalFloor.js'
 import { compactScan, thinTrack, trackFixFrom } from '../../shared/replay.js'
-import { layoutVolume } from '../../shared/volume.js'
+import { layoutVolume, radioPoint } from '../../shared/volume.js'
 import type { TravelSample } from '../../shared/travel.js'
 
 const origin = { lat: 47, lon: -122 }
@@ -133,3 +134,51 @@ assert.equal(aged?.lat, 1)
 assert.equal(aged?.altitudeM, null)
 assert.equal(aged?.speedMps, null)
 assert.equal(trackFixFrom({ ...stored, lat: null }), null)
+
+const storyPhone = { lat: origin.lat, lon: origin.lon, altitudeM: null, verticalAccuracyM: null, relativeM: 12 }
+const downstairs = latLonFromEastNorth(origin.lat, origin.lon, 5, 0)
+const stacked = layoutVolume({
+  phone: storyPhone,
+  siteFloor: 4,
+  radios: [{
+    id: 'below',
+    label: 'Below',
+    rssi: -40,
+    security: 'wpa2',
+    lat: downstairs.lat,
+    lon: downstairs.lon,
+    altitudeM: null,
+    verticalAccuracyM: null,
+    relativeM: 12 - STORY_M,
+  }],
+  rooms: [],
+  track: [],
+})
+assert.equal(stacked.phone?.y, floorCenterM(4))
+assert.equal(stacked.spheres[0]?.floor, 3)
+assert.equal(stacked.spheres[0]?.y, floorCenterM(3))
+assert.equal(stacked.edges[0]?.points[0], stacked.phone)
+assert.ok(stacked.plates.some((plate) => plate.floor === 4))
+assert.ok(stacked.plates.some((plate) => plate.floor === 3))
+
+const pinned = radioPoint({
+  kind: 'wifi',
+  addresses: ['aa:bb:cc:dd:ee:01'],
+  anchor: { bssid: 'aa:bb:cc:dd:ee:01', lat: 47.2, lon: -122.2 },
+  fixes: {},
+  spots: [{ lat: 47.9, lon: -122.9, rssi: -40 }],
+})
+assert.equal(pinned?.lat, 47.2)
+assert.equal(pinned?.lon, -122.2)
+
+const fixed = radioPoint({
+  kind: 'wifi',
+  addresses: ['aa:bb:cc:dd:ee:02', 'aa:bb:cc:dd:ee:03'],
+  anchor: null,
+  fixes: {
+    'wifi:aa:bb:cc:dd:ee:02': { lat: 47.4, lon: -122.4, radiusM: 40 },
+    'wifi:aa:bb:cc:dd:ee:03': { lat: 47.3, lon: -122.3, radiusM: 8 },
+  },
+  spots: [{ lat: 47.9, lon: -122.9, rssi: -30 }],
+})
+assert.equal(fixed?.lat, 47.3)

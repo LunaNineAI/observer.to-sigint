@@ -1,16 +1,21 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import { labelIds } from '../../shared/accessPoints'
+import { labelIds, onlyHeard } from '../../shared/accessPoints'
+import { shellStoryM, type BuildingFootprint } from '../../shared/building'
 import { AWARD_LABEL, titleProgress, type AccountScore } from '../../shared/score'
 import type { TrackFix } from '../../shared/replay'
 import { SECURITY_LABELS } from '../../shared/sites'
-import { layoutVolume, type VolumeLayout, type VolumeRadio, type VolumeSegment, type VolumeSphere } from '../../shared/volume'
+import { asSiteDraft, parseSiteFloor, pointInSite, siteClaimingBssid, type SiteRecord } from '../../shared/sites'
+import { activeDevice } from '../../shared/rangeLayout'
+import { SIGNAL_COLORS } from '../../shared/sources'
+import { layoutVolume, radioPoint, type VolumeLayout, type VolumeRadio, type VolumeSphere } from '../../shared/volume'
 import type { TravelKind, TravelSample } from '../../shared/travel'
-import type { SecurityLabel, ScenePing } from '../../shared/types'
+import type { DeviceRecord, NetworkRecord, ScenePing, SecurityLabel } from '../../shared/types'
 import { api } from '../api'
 import { isDemoMode } from '../demo'
 import { sessionToken } from '../session'
+import { useScrollToSearch } from '../searchFocus'
 import { SECURITY_COLORS, type MapState } from '../types'
 
 const NO_HISTORY: ScenePing[] = []
@@ -32,28 +37,103 @@ interface ViewToggles {
   selected: string | null
 }
 
-function radiosFrom(map: MapState | null): VolumeRadio[] {
-  if (!map) return []
-  const radios: VolumeRadio[] = []
-  for (const ap of map.accessPoints) {
-    const located = ap.networks
-      .filter((network) => network.bestLat != null && network.bestLon != null)
-      .sort((left, right) => right.bestRssi - left.bestRssi)
-    const network = located[0]
-    if (!network || network.bestLat == null || network.bestLon == null) continue
-    radios.push({
+function heardRadios(input: {
+  accessPoints: MapState['accessPoints']
+  advertisers: MapState['advertisers']
+  heard: NetworkRecord[]
+  heardDevices: DeviceRecord[]
+  anchor: MapState['anchor']
+  fixes: NonNullable<MapState['fixes']>
+}): VolumeRadio[] {
+  const heardAps = onlyHeard(input.accessPoints, input.heard.map((network) => network.bssid))
+  const joined = input.anchor
+    ? input.accessPoints.find((ap) => ap.networks.some((network) => network.bssid.toLowerCase() === input.anchor?.bssid.toLowerCase()))
+    : undefined
+  const aps = joined && !heardAps.some((ap) => ap.id === joined.id) ? [...heardAps, joined] : heardAps
+  const groups = onlyHeard(input.advertisers, input.heardDevices.map((device) => device.address))
+  const anchor = input.anchor ? { bssid: input.anchor.bssid, lat: input.anchor.lat, lon: input.anchor.lon } : null
+  const radios: VolumeRadio[] = aps.map((ap) => {
+    const addresses = ap.networks.map((network) => network.bssid)
+    const point = radioPoint({
+      kind: 'wifi',
+      addresses,
+      anchor,
+      fixes: input.fixes,
+      spots: ap.networks.map((network) => ({ lat: network.bestLat, lon: network.bestLon, rssi: network.bestRssi })),
+    })
+    const joinedHere = Boolean(anchor && addresses.some((address) => address.toLowerCase() === anchor.bssid.toLowerCase()))
+    return {
       id: ap.id,
       label: ap.label,
-      rssi: network.bestRssi,
-      security: network.security,
-      lat: network.bestLat,
-      lon: network.bestLon,
-      altitudeM: network.bestAltitudeM,
-      verticalAccuracyM: network.bestVerticalAccuracyM,
-      relativeM: network.bestRelativeM,
+      rssi: ap.best.bestRssi,
+      security: ap.best.security,
+      lat: point?.lat ?? null,
+      lon: point?.lon ?? null,
+      altitudeM: ap.best.bestAltitudeM,
+      verticalAccuracyM: ap.best.bestVerticalAccuracyM,
+      relativeM: ap.best.bestRelativeM,
+      color: joinedHere ? SIGNAL_COLORS.gps : SIGNAL_COLORS.wifi,
+      kind: 'wifi',
+    }
+  })
+  if (anchor && !radios.some((radio) => radio.kind === 'wifi' && radio.color === SIGNAL_COLORS.gps)) {
+    radios.push({
+      id: `wifi:${anchor.bssid.toLowerCase()}`,
+      label: input.anchor?.ssid || 'Joined network',
+      rssi: -50,
+      security: 'wpa2',
+      lat: anchor.lat,
+      lon: anchor.lon,
+      altitudeM: null,
+      verticalAccuracyM: null,
+      relativeM: null,
+      color: SIGNAL_COLORS.gps,
+      kind: 'wifi',
+    })
+  }
+  for (const group of groups) {
+    const addresses = group.devices.map((device) => device.address)
+    const point = radioPoint({
+      kind: 'bluetooth',
+      addresses,
+      anchor: null,
+      fixes: input.fixes,
+      spots: group.devices.map((device) => ({ lat: device.bestLat, lon: device.bestLon, rssi: device.bestRssi })),
+    })
+    radios.push({
+      id: `bluetooth:${group.id}`,
+      label: group.label,
+      rssi: group.best.bestRssi,
+      security: 'open',
+      lat: point?.lat ?? null,
+      lon: point?.lon ?? null,
+      altitudeM: group.best.bestAltitudeM,
+      verticalAccuracyM: group.best.bestVerticalAccuracyM,
+      relativeM: group.best.bestRelativeM,
+      color: SIGNAL_COLORS.bluetooth,
+      kind: 'bluetooth',
     })
   }
   return radios
+}
+
+function siteForRange(
+  sites: SiteRecord[],
+  anchorBssid: string | null,
+  preferredSiteId: string | null,
+  lat: number | null,
+  lon: number | null,
+): SiteRecord | null {
+  if (anchorBssid) {
+    const claimed = siteClaimingBssid(sites, anchorBssid)
+    if (claimed) return claimed
+  }
+  if (preferredSiteId) {
+    const preferred = sites.find((site) => site.id === preferredSiteId)
+    if (preferred) return preferred
+  }
+  if (lat != null && lon != null) return sites.find((site) => pointInSite(lat, lon, site.boundary)) ?? null
+  return null
 }
 
 function trackFromHistory(history: ScenePing[]): TravelSample[] {
@@ -152,6 +232,10 @@ function contentBox(layout: VolumeLayout, markerM: number): THREE.Box3 {
   }
   for (const sphere of layout.spheres) include(sphere.x, sphere.y, sphere.z, markerM)
   for (const room of layout.rooms) include(room.x, room.y, room.z, Math.max(room.widthM, room.depthM) / 2)
+  for (const plate of layout.plates) include(plate.x, plate.y, plate.z, Math.max(plate.widthM, plate.depthM, plate.heightM) / 2)
+  for (const edge of layout.edges) {
+    for (const point of edge.points) include(point.x, point.y, point.z)
+  }
   for (const segment of layout.path) {
     for (const point of segment.points) include(point.x, point.y, point.z)
   }
@@ -181,21 +265,32 @@ function paintSpheres(mesh: THREE.InstancedMesh, layout: VolumeLayout, radiusOf:
     dummy.scale.setScalar(radiusOf(sphere))
     dummy.updateMatrix()
     mesh.setMatrixAt(index, dummy.matrix)
-    mesh.setColorAt(index, new THREE.Color(SECURITY_COLORS[sphere.security]))
+    mesh.setColorAt(index, new THREE.Color(sphere.color))
   })
   mesh.instanceMatrix.needsUpdate = true
   if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
   mesh.count = layout.spheres.length
 }
 
-function addPath(scene: THREE.Scene, segments: VolumeSegment[], bins: { geometry: THREE.BufferGeometry; material: THREE.Material }[]) {
+function addSegments(
+  scene: THREE.Scene,
+  segments: { points: VolumePointLike[] }[],
+  color: number,
+  bins: { geometry: THREE.BufferGeometry; material: THREE.Material }[],
+) {
   for (const segment of segments) {
     if (segment.points.length < 2) continue
     const geometry = new THREE.BufferGeometry().setFromPoints(segment.points.map((point) => new THREE.Vector3(point.x, point.y, point.z)))
-    const material = new THREE.LineBasicMaterial({ color: TRAVEL_COLOR[segment.kind] })
+    const material = new THREE.LineBasicMaterial({ color })
     bins.push({ geometry, material })
     scene.add(new THREE.Line(geometry, material))
   }
+}
+
+interface VolumePointLike {
+  x: number
+  y: number
+  z: number
 }
 
 function syncLabels(layer: HTMLElement, layout: VolumeLayout, titles: Map<string, string>) {
@@ -243,7 +338,7 @@ function placeLabels(
   for (const sphere of layout.spheres) {
     const el = byId.get(sphere.id)
     if (!el) continue
-    if (hidden.has(sphere.security)) {
+    if (sphere.kind !== 'bluetooth' && hidden.has(sphere.security)) {
       el.classList.remove('is-placed', 'is-hot')
       continue
     }
@@ -284,29 +379,62 @@ function placeLabels(
 }
 
 export function FieldView({
+  focusId = null,
   map,
   history,
+  heard = [],
+  heardDevices = [],
+  sites = [],
+  preferredSiteId = null,
+  building = null,
   nameForGroup,
+  onSiteSaved,
 }: {
+  focusId?: string | null
   map: MapState | null
   history?: ScenePing[]
+  heard?: NetworkRecord[]
+  heardDevices?: DeviceRecord[]
+  sites?: SiteRecord[]
+  preferredSiteId?: string | null
+  building?: BuildingFootprint | null
   nameForGroup: (ids: string[], fallback: string) => string
+  onSiteSaved?: (site: SiteRecord) => void
 }) {
   const samples = history ?? NO_HISTORY
   const demo = isDemoMode()
   const host = useRef<HTMLDivElement>(null)
   const labelLayer = useRef<HTMLDivElement>(null)
-  const viewState = useRef<ViewToggles>({ hidden: new Set(), showReach: true, hovered: null, selected: null })
+  const viewState = useRef<ViewToggles>({ hidden: new Set(), showReach: false, hovered: null, selected: null })
   const [selected, setSelected] = useState<string | null>(null)
   const [hovered, setHovered] = useState<string | null>(null)
   const [hidden, setHidden] = useState<Set<SecurityLabel>>(() => new Set())
-  const [showReach, setShowReach] = useState(true)
+  const [showReach, setShowReach] = useState(false)
   const [track, setTrack] = useState<TrackFix[]>([])
   const [score, setScore] = useState<AccountScore | null>(null)
   const [scoreNote, setScoreNote] = useState('')
+  const [floorText, setFloorText] = useState('')
+  const [floorError, setFloorError] = useState('')
+  const [floorBusy, setFloorBusy] = useState(false)
+  const here = useMemo(
+    () => activeDevice(map?.phone ?? null, map?.anchor ?? null, samples),
+    [map?.phone, map?.anchor, samples],
+  )
+  const site = useMemo(
+    () => siteForRange(sites, map?.anchor?.bssid ?? null, preferredSiteId, here?.lat ?? map?.phone?.lat ?? null, here?.lon ?? map?.phone?.lon ?? null),
+    [sites, map?.anchor?.bssid, preferredSiteId, here, map?.phone?.lat, map?.phone?.lon],
+  )
+  const radios = useMemo(() => heardRadios({
+    accessPoints: map?.accessPoints ?? [],
+    advertisers: map?.advertisers ?? [],
+    heard,
+    heardDevices,
+    anchor: map?.anchor,
+    fixes: map?.fixes ?? {},
+  }), [map, heard, heardDevices])
   const layout = useMemo(() => layoutVolume({
-    phone: map?.phone ?? null,
-    radios: radiosFrom(map),
+    phone: map?.phone ? { ...map.phone, lat: here?.lat ?? null, lon: here?.lon ?? null } : null,
+    radios,
     rooms: (map?.rooms ?? []).map((room) => ({
       id: room.id,
       label: room.originLabel,
@@ -316,7 +444,21 @@ export function FieldView({
       depthM: room.depthM,
     })),
     track: track.length > 0 ? trackFromFixes(track) : trackFromHistory(samples),
-  }), [map, samples, track])
+    siteFloor: site?.floor ?? null,
+    storyM: building ? shellStoryM(building) : undefined,
+    shell: building ? {
+      lat: building.lat,
+      lon: building.lon,
+      widthM: building.widthM,
+      depthM: building.depthM,
+      bearingDeg: building.bearingDeg,
+    } : null,
+  }), [map, radios, samples, track, here, site?.floor, building])
+  useScrollToSearch(focusId)
+  useEffect(() => {
+    if (!focusId) return
+    if (layout.spheres.some((sphere) => sphere.id === focusId)) setSelected(focusId)
+  }, [focusId, layout])
   viewState.current = { hidden, showReach, hovered, selected }
   const titles = useMemo(() => {
     const names = new Map<string, string>()
@@ -330,12 +472,15 @@ export function FieldView({
   titlesRef.current = titles
   const securityCounts = useMemo(() => {
     const counts = new Map<SecurityLabel, number>()
-    for (const sphere of layout.spheres) counts.set(sphere.security, (counts.get(sphere.security) ?? 0) + 1)
+    for (const sphere of layout.spheres) {
+      if (sphere.kind === 'bluetooth') continue
+      counts.set(sphere.security, (counts.get(sphere.security) ?? 0) + 1)
+    }
     return counts
   }, [layout])
   const presentSecurities = SECURITY_LABELS.filter((label) => (securityCounts.get(label) ?? 0) > 0)
-  const matched = layout.spheres.some((sphere) => !hidden.has(sphere.security))
-  const picked = layout.spheres.find((sphere) => sphere.id === selected && !hidden.has(sphere.security)) ?? null
+  const matched = layout.spheres.some((sphere) => sphere.kind === 'bluetooth' || !hidden.has(sphere.security))
+  const picked = layout.spheres.find((sphere) => sphere.id === selected && (sphere.kind === 'bluetooth' || !hidden.has(sphere.security))) ?? null
   const pickedAp = map?.accessPoints.find((ap) => ap.id === picked?.id) ?? null
   const title = pickedAp ? nameForGroup(labelIds(pickedAp), pickedAp.label) : picked?.label ?? ''
 
@@ -363,7 +508,7 @@ export function FieldView({
 
   useEffect(() => {
     const canvasHost = host.current
-    if (!canvasHost || layout.spheres.length === 0) return
+    if (!canvasHost || (layout.spheres.length === 0 && !layout.phone)) return
     const scene = new THREE.Scene()
     const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 2000)
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false })
@@ -377,28 +522,42 @@ export function FieldView({
     controls.enableDamping = true
     controls.target.set(0, 0, 0)
     const disposed: { geometry: THREE.BufferGeometry; material: THREE.Material }[] = []
-    const sphereGeometry = new THREE.SphereGeometry(1, 20, 16)
-    const reachMaterial = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.08, depthWrite: false })
-    const coreMaterial = new THREE.MeshBasicMaterial()
-    disposed.push({ geometry: sphereGeometry, material: reachMaterial }, { geometry: sphereGeometry, material: coreMaterial })
-    const reach = new THREE.InstancedMesh(sphereGeometry, reachMaterial, layout.spheres.length)
-    const core = new THREE.InstancedMesh(sphereGeometry, coreMaterial, layout.spheres.length)
-    reach.frustumCulled = false
-    core.frustumCulled = false
     const marker = markerMeters(layout)
     const dummy = new THREE.Object3D()
-    paintSpheres(reach, layout, (sphere) => Math.max(sphere.radiusM, 0.3))
-    paintSpheres(core, layout, () => marker)
-    scene.add(reach)
-    scene.add(core)
-    addPath(scene, layout.path, disposed)
-    for (const room of layout.rooms) {
-      const geometry = new THREE.BoxGeometry(room.widthM, room.heightM, room.depthM)
+    let reach: THREE.InstancedMesh | null = null
+    let core: THREE.InstancedMesh | null = null
+    if (layout.spheres.length > 0) {
+      const sphereGeometry = new THREE.SphereGeometry(1, 20, 16)
+      const reachMaterial = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.08, depthWrite: false })
+      const coreMaterial = new THREE.MeshBasicMaterial()
+      disposed.push({ geometry: sphereGeometry, material: reachMaterial }, { geometry: sphereGeometry, material: coreMaterial })
+      reach = new THREE.InstancedMesh(sphereGeometry, reachMaterial, layout.spheres.length)
+      core = new THREE.InstancedMesh(sphereGeometry, coreMaterial, layout.spheres.length)
+      reach.frustumCulled = false
+      core.frustumCulled = false
+      paintSpheres(reach, layout, (sphere) => Math.max(sphere.radiusM, 0.3))
+      paintSpheres(core, layout, () => marker)
+      scene.add(reach)
+      scene.add(core)
+    }
+    for (const segment of layout.path) addSegments(scene, [segment], Number.parseInt(TRAVEL_COLOR[segment.kind].slice(1), 16), disposed)
+    const signalLines = new Map<string, THREE.Line>()
+    for (const edge of layout.edges) {
+      const geometry = new THREE.BufferGeometry().setFromPoints(edge.points.map((point) => new THREE.Vector3(point.x, point.y, point.z)))
+      const material = new THREE.LineBasicMaterial({ color: 0x3d4046 })
+      disposed.push({ geometry, material })
+      const line = new THREE.Line(geometry, material)
+      signalLines.set(edge.id, line)
+      scene.add(line)
+    }
+    for (const plate of [...layout.rooms, ...layout.plates]) {
+      const geometry = new THREE.BoxGeometry(plate.widthM, plate.heightM, plate.depthM)
       const edges = new THREE.EdgesGeometry(geometry)
       const material = new THREE.LineBasicMaterial({ color: 0xc6c8cc })
       disposed.push({ geometry, material }, { geometry: edges, material })
       const lines = new THREE.LineSegments(edges, material)
-      lines.position.set(room.x, room.y, room.z)
+      lines.position.set(plate.x, plate.y, plate.z)
+      if ('bearingDeg' in plate) lines.rotation.y = ((90 - plate.bearingDeg) * Math.PI) / 180
       scene.add(lines)
     }
     if (layout.phone) {
@@ -428,9 +587,12 @@ export function FieldView({
     scene.add(grid)
     const applyVisibility = () => {
       const toggles = viewState.current
-      reach.visible = toggles.showReach
+      if (reach) reach.visible = toggles.showReach
       layout.spheres.forEach((sphere, index) => {
-        const visible = !toggles.hidden.has(sphere.security)
+        const visible = sphere.kind === 'bluetooth' || !toggles.hidden.has(sphere.security)
+        const line = signalLines.get(sphere.id)
+        if (line) line.visible = visible
+        if (!reach || !core) return
         dummy.position.set(sphere.x, sphere.y, sphere.z)
         dummy.scale.setScalar(visible ? Math.max(sphere.radiusM, 0.3) : 0)
         dummy.updateMatrix()
@@ -439,8 +601,10 @@ export function FieldView({
         dummy.updateMatrix()
         core.setMatrixAt(index, dummy.matrix)
       })
-      reach.instanceMatrix.needsUpdate = true
-      core.instanceMatrix.needsUpdate = true
+      if (reach && core) {
+        reach.instanceMatrix.needsUpdate = true
+        core.instanceMatrix.needsUpdate = true
+      }
     }
     const raycaster = new THREE.Raycaster()
     const pointer = new THREE.Vector2()
@@ -454,15 +618,15 @@ export function FieldView({
       pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1
       raycaster.setFromCamera(pointer, camera)
       const hiddenNow = viewState.current.hidden
-      const hits = raycaster.intersectObjects([core, reach], false)
+      const hits = core && reach ? raycaster.intersectObjects([core, reach], false) : []
       for (const hit of hits) {
         if (hit.instanceId == null) continue
         const sphere = layout.spheres[hit.instanceId]
-        if (sphere && !hiddenNow.has(sphere.security)) return sphere.id
+        if (sphere && (sphere.kind === 'bluetooth' || !hiddenNow.has(sphere.security))) return sphere.id
       }
       let nearest: { id: string; distance: number } | null = null
       for (const sphere of layout.spheres) {
-        if (hiddenNow.has(sphere.security)) continue
+        if (sphere.kind !== 'bluetooth' && hiddenNow.has(sphere.security)) continue
         projected.set(sphere.x, sphere.y, sphere.z).project(camera)
         if (projected.z < -1 || projected.z > 1) continue
         const sx = (projected.x * 0.5 + 0.5) * rect.width
@@ -531,8 +695,8 @@ export function FieldView({
       renderer.domElement.removeEventListener('pointerup', onUp)
       renderer.domElement.removeEventListener('pointerleave', onLeave)
       controls.dispose()
-      reach.dispose()
-      core.dispose()
+      reach?.dispose()
+      core?.dispose()
       grid.dispose()
       for (const item of disposed) {
         item.geometry.dispose()
@@ -553,11 +717,64 @@ export function FieldView({
     })
   }
 
+  async function saveFloor(event: FormEvent) {
+    event.preventDefault()
+    if (!site || demo) return
+    const level = parseSiteFloor(floorText)
+    if (level == null) {
+      setFloorError('Enter a whole number from 1 to 200.')
+      return
+    }
+    const draft = asSiteDraft({
+      name: site.name,
+      boundary: site.boundary,
+      claims: site.claims,
+      walkEveryDays: site.walkEveryDays,
+      floor: level,
+    })
+    if (!draft) {
+      setFloorError('Enter a whole number from 1 to 200.')
+      return
+    }
+    setFloorBusy(true)
+    setFloorError('')
+    try {
+      const saved = await api.updateSite(site.id, draft)
+      onSiteSaved?.(saved)
+    } catch (reason: unknown) {
+      setFloorError(reason instanceof Error ? reason.message : 'The floor could not be saved')
+    } finally {
+      setFloorBusy(false)
+    }
+  }
+
+  const empty = layout.spheres.length === 0 && !layout.phone
+  const floorLevel = parseSiteFloor(floorText)
+
   return (
     <div className="panel fill-view">
       <ScoreStrip score={score} demo={demo} note={scoreNote} />
-      {layout.spheres.length === 0 ? (
-        <p className="note">No located access points yet.</p>
+      {site && site.floor == null && (
+        <form className="floor-ask" onSubmit={(event) => void saveFloor(event)}>
+          <label>
+            Which floor are you on?
+            <input
+              aria-label="Floor"
+              type="number"
+              min={1}
+              max={200}
+              step={1}
+              value={floorText}
+              onChange={(event) => setFloorText(event.target.value)}
+            />
+          </label>
+          <button type="submit" disabled={demo || floorBusy || floorLevel == null}>{floorBusy ? 'Saving…' : 'Save floor'}</button>
+          {floorError && <p className="warn">{floorError}</p>}
+        </form>
+      )}
+      {!site && <p className="note">Choose the floor when you save the site.</p>}
+      {empty ? (
+        <p className="note">No signals in range yet.</p>
       ) : (
         <>
           <div className="field-toolbar">
@@ -584,9 +801,9 @@ export function FieldView({
             <div className="field-labels" ref={labelLayer} aria-hidden="true" />
             {!matched && <p className="note field-filter-note">No access points match this filter.</p>}
             {picked && (
-              <aside className="field-card">
+              <aside className="field-card" data-search-id={picked.id}>
                 <h3>{title}</h3>
-                <p>{picked.security} · {picked.rssi} dBm</p>
+                <p>{picked.kind === 'bluetooth' ? 'Bluetooth' : picked.security} · {picked.rssi} dBm{picked.floor != null ? ` · Floor ${picked.floor}` : ''}</p>
                 <p>{picked.radiusM.toFixed(1)} m reach</p>
               </aside>
             )}

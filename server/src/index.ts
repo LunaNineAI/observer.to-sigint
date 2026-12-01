@@ -17,7 +17,7 @@ import { asOwnedDevice, asOwnedLan, asPlaceFilter } from './intake.js'
 import { DeepSeekEnrichmentClient } from './enrichment/deepseek.js'
 import { enrichmentIdentityHmac } from './enrichment/input.js'
 import { EnrichmentWorker } from './enrichment/worker.js'
-import { lookupPlace } from './geocode.js'
+import { lookupBuilding, lookupPlace } from './geocode.js'
 import { ApiError } from './http.js'
 import { isPaidPlan, isTeamPlan } from '../../shared/plans.js'
 import { asAccountProfile } from '../../shared/profile.js'
@@ -549,7 +549,10 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     const lat = numberOrNull(body.lat)
     const lon = numberOrNull(body.lon)
     if (lat == null || lon == null) throw new ApiError(400, 'lat and lon are required')
-    const lookedUp = await lookupPlace(lat, lon)
+    const [lookedUp, building] = await Promise.all([
+      lookupPlace(lat, lon),
+      lookupBuilding(lat, lon),
+    ])
     await store.rememberPostalCode(dataUser, lat, lon, lookedUp.postalCode)
     const place: PlaceInfo = {
       address: lookedUp.address,
@@ -566,11 +569,11 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     if (body.bssid) {
       const codes = await store.appearanceCodes(dataUser, body.bssid, lat, lon, lookedUp.postalCode)
       const record = await store.saveNetworkPlace(dataUser, body.bssid, place, codes)
-      send(res, 200, { place, network: record, postalCodes: record.postalCodes ?? [] })
+      send(res, 200, { place, building, network: record, postalCodes: record.postalCodes ?? [] })
       return
     }
     const postalCodes = await store.savePhonePlace(dataUser, place, lookedUp.postalCode)
-    send(res, 200, { place, postalCodes })
+    send(res, 200, { place, building, postalCodes })
     return
   }
   if (req.method === 'GET' && url.pathname === '/api/range') {
