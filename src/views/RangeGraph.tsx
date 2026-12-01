@@ -508,7 +508,7 @@ export function RangeGraph({
           }} disabled={!spun(rotation)}>
             North
           </button>
-          <button type="button" onClick={() => setTape((current) => playTape(current))} disabled={waiting === 0 || tape.playing}>
+          <button type="button" onClick={() => setTape((current) => stepTape(playTape(current)))} disabled={waiting === 0 || tape.playing}>
             Play
           </button>
           <button type="button" onClick={() => setTape((current) => pauseTape(current))} disabled={!tape.playing}>
