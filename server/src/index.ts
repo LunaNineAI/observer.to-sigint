@@ -21,6 +21,7 @@ import { lookupPlace } from './geocode.js'
 import { ApiError } from './http.js'
 import { isPaidPlan, isTeamPlan } from '../../shared/plans.js'
 import { asAccountProfile } from '../../shared/profile.js'
+import { anchorDraft, emptyAnchorOverlay, placedAnchor, rotatingBluetoothAddresses, solveAnchor } from '../../shared/anchor.js'
 import { requireOperatingAccount } from './access.js'
 import { createApiToken, handleReadApi } from './readApi.js'
 import { findingsArchiveFor } from './findingsArchiveData.js'
@@ -404,6 +405,16 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     send(res, 200, await store.saveProfile(user.id, profile))
     return
   }
+  if (req.method === 'GET' && url.pathname === '/api/anchor') {
+    send(res, 200, await store.anchorFor(user.id))
+    return
+  }
+  if (req.method === 'POST' && url.pathname === '/api/anchor') {
+    const draft = anchorDraft(JSON.parse(await readBody(req)))
+    if (!draft) throw new ApiError(400, 'anchor is invalid')
+    send(res, 200, await store.saveAnchor(user.id, draft))
+    return
+  }
   if (req.method === 'GET' && url.pathname === '/api/analytics/open') {
     requireOperatingAccount(user.email, 'analytics is limited to operating accounts')
     const code = await store.issueAnalyticsCode(user.id)
@@ -568,6 +579,23 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
   }
   if (req.method === 'GET' && url.pathname === '/api/map') {
     const map = await store.map(dataUser)
+    const overlay = emptyAnchorOverlay()
+    const placed = placedAnchor(await store.anchorFor(user.id))
+    if (placed) {
+      overlay.anchor = placed
+      try {
+        const scans = await store.anchorScans(dataUser)
+        const rotating = rotatingBluetoothAddresses(scans)
+        for (const device of map.devices) {
+          if (device.addressType === 'public') rotating.delete(device.address.trim().toLowerCase())
+        }
+        const solution = solveAnchor(placed, scans, rotating)
+        overlay.fixes = solution.fixes
+        overlay.distances = solution.distances
+      } catch (error) {
+        console.error('anchor fix failed', error)
+      }
+    }
     send(res, 200, {
       phone: map.snapshot.phone,
       postalCodes: map.snapshot.postalCodes ?? [],
@@ -580,6 +608,9 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
       cells: map.cells,
       rooms: map.snapshot.rooms,
       movers: map.snapshot.movers,
+      anchor: overlay.anchor,
+      fixes: overlay.fixes,
+      distances: overlay.distances,
     })
     return
   }

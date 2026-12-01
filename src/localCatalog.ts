@@ -13,6 +13,7 @@ import {
   type JournalScan,
   type LocalCatalog,
 } from '../shared/catalog'
+import { emptyAnchorOverlay, type AnchorOverlay } from '../shared/anchor'
 import { unionPostalCodes } from '../shared/postal'
 import type { MapState, OpenRow, RangeSnapshot } from './types'
 
@@ -117,16 +118,34 @@ async function stampPhonePostalCode(catalog: LocalCatalog): Promise<LocalCatalog
   }
 }
 
-async function fetchServer(): Promise<{ networks: LocalCatalog['networks']; devices: LocalCatalog['devices']; cells: LocalCatalog['cells']; snapshot: RangeSnapshot } | null> {
+async function fetchServer(): Promise<{
+  networks: LocalCatalog['networks']
+  devices: LocalCatalog['devices']
+  cells: LocalCatalog['cells']
+  snapshot: RangeSnapshot
+  overlay: AnchorOverlay
+} | null> {
   try {
     const [snapshot, map] = await Promise.all([api.range(), api.map()])
-    return { networks: map.networks, devices: map.devices ?? [], cells: map.cells ?? [], snapshot }
+    return {
+      networks: map.networks,
+      devices: map.devices ?? [],
+      cells: map.cells ?? [],
+      snapshot,
+      overlay: {
+        anchor: map.anchor ?? null,
+        fixes: map.fixes ?? {},
+        distances: map.distances ?? {},
+      },
+    }
   } catch {
     return null
   }
 }
 
-function presentedView(catalog: LocalCatalog, waiting: number, syncedNow: number): LocalView {
+let cachedOverlay = emptyAnchorOverlay()
+
+function presentedView(catalog: LocalCatalog, waiting: number, syncedNow: number, overlay: AnchorOverlay = emptyAnchorOverlay()): LocalView {
   const presented = presentCatalog(catalog)
   return {
     range: presented.range,
@@ -144,6 +163,9 @@ function presentedView(catalog: LocalCatalog, waiting: number, syncedNow: number
       cells: catalog.cells,
       rooms: presented.range.rooms,
       movers: presented.range.movers,
+      anchor: overlay.anchor,
+      fixes: overlay.fixes,
+      distances: overlay.distances,
     },
     openRows: presented.openRows,
     count: presented.count,
@@ -154,6 +176,7 @@ function presentedView(catalog: LocalCatalog, waiting: number, syncedNow: number
 
 export async function loadView(mode: RefreshMode): Promise<LocalView> {
   if (isDemoMode()) return presentedView(foldScans(emptyCatalog(), demoScans()), 0, 0)
+  if (!sessionToken()) cachedOverlay = emptyAnchorOverlay()
   const first = await readState()
   let journal = first.journal
   let catalog = foldScans(first.catalog, journal)
@@ -178,10 +201,16 @@ export async function loadView(mode: RefreshMode): Promise<LocalView> {
         latest.journal,
         remote,
       )
+      if (remote) cachedOverlay = remote.overlay
       journal = latest.journal
     }
     catalog = await stampPhonePostalCode(catalog)
   }
   await Wardrive.saveLocalCatalog({ catalog: JSON.stringify(catalog) })
-  return presentedView(catalog, journal.filter((scan) => !scan.uploaded).length, syncedNow)
+  return presentedView(
+    catalog,
+    journal.filter((scan) => !scan.uploaded).length,
+    syncedNow,
+    sessionToken() ? cachedOverlay : emptyAnchorOverlay(),
+  )
 }

@@ -727,6 +727,26 @@ th, td { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--bord
   border-radius: 16px;
 }
 .prompt p { margin: 4px 0 0; color: var(--text-secondary); }
+.anchor-prompt {
+  display: grid;
+  gap: 12px;
+  margin: 12px 0;
+  padding: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+}
+.anchor-prompt h2 { margin: 0; font-size: 18px; }
+.anchor-prompt p { margin: 4px 0 0; color: var(--text-secondary); }
+.anchor-map { height: 280px; }
+.anchor-choices { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+.anchor-choices button {
+  display: grid;
+  text-align: left;
+  width: 100%;
+}
+.anchor-choices button span { color: var(--text-muted); font-size: 12px; }
+.anchor-choices button.active { border-color: var(--link); }
 .presence-dialog { margin: 12px 0; align-items: start; }
 .presence-dialog h3 { margin: 0; }
 .diff-list { list-style: none; padding: 0; margin: 8px 0 12px; display: grid; gap: 6px; }
@@ -824,6 +844,7 @@ th, td { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--bord
   max-width: 100%;
 }
 .legal-gate { display: grid; gap: 16px; }
+.app-version { margin: 4px 0 0; color: var(--text-muted); }
 .profile-form { display: grid; gap: 16px; max-width: 40rem; }
 .profile-form fieldset {
   display: grid;

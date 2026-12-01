@@ -122,6 +122,8 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS owned_details boolean NOT NULL DEFAUL
 ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_payload bytea;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_nonce bytea;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_completed_at timestamptz;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS anchor_payload bytea;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS anchor_nonce bytea;
 
 CREATE TABLE IF NOT EXISTS device_profiles (
   user_id uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,

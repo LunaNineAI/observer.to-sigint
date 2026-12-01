@@ -31,6 +31,8 @@ import { ChangesView } from './views/ChangesView'
 import { HostScan } from './views/HostScan'
 import { MacSecurity } from './views/MacSecurity'
 import { OccupancyView } from './views/OccupancyView'
+import { AnchorPrompt } from './AnchorPrompt'
+import { scanOffer, type StoredAnchor } from '../shared/anchor'
 
 type Tab = SearchTab
 
@@ -134,6 +136,9 @@ export function App() {
   ]
   const { nameFor, nameForGroup, draftFor, rename, clear } = useLabels()
   const account = useAccount()
+  const [anchor, setAnchor] = useState<StoredAnchor | null>(null)
+  const [anchorOpen, setAnchorOpen] = useState(false)
+  const [anchorRequired, setAnchorRequired] = useState(false)
   const [keepSensing, setKeepSensing] = useState(false)
   useEffect(() => {
     page(`/app/${tab}`, tab)
@@ -192,6 +197,22 @@ export function App() {
   )
   const focusId = searchFocus?.tab === tab ? searchFocus.id : null
   const demo = isDemoMode()
+  const anchorAsked = useRef(false)
+  const anchorOffer = useMemo(() => scanOffer(range?.history ?? []), [range])
+  useEffect(() => {
+    if (demo || !sessionToken()) return
+    let stop = false
+    void api.anchor().then((next) => {
+      if (!stop) setAnchor(next)
+    }).catch(() => undefined)
+    return () => { stop = true }
+  }, [demo])
+  useEffect(() => {
+    if (demo || embed || !anchor || anchor.status !== 'unset' || !anchorOffer || anchorAsked.current) return
+    anchorAsked.current = true
+    setAnchorRequired(true)
+    setAnchorOpen(true)
+  }, [demo, embed, anchor, anchorOffer])
   const queue = useRef(Promise.resolve())
   const billing = new URLSearchParams(window.location.search).get('billing')
 
@@ -524,6 +545,11 @@ export function App() {
     setFocus(null)
     setSyncedCount(0)
     setEraseStep(0)
+    if (!serverMissed && sessionToken()) {
+      anchorAsked.current = false
+      const next = await api.anchor().catch(() => null)
+      if (next) setAnchor(next)
+    }
     track('account_reset', { server: !serverMissed })
     setNote(serverMissed
       ? sessionToken()
@@ -637,6 +663,19 @@ export function App() {
           </div>
         </div>
       ) : note && <p className="note">{note}</p>}
+      {!demo && !embed && anchorOpen && (
+        <AnchorPrompt
+          history={range?.history ?? []}
+          anchor={anchor}
+          required={anchorRequired}
+          onClose={() => setAnchorOpen(false)}
+          onSaved={(next) => {
+            setAnchor(next)
+            setAnchorOpen(false)
+            void refresh('pull')
+          }}
+        />
+      )}
       {error && <p className="warn">{error}</p>}
       {!embed && <SearchBar
         query={searchQuery}
@@ -697,6 +736,10 @@ export function App() {
           focus={focus}
           focusId={focusId}
           onPlaceSaved={() => void refresh(running ? 'pull' : 'sync')}
+          onEditAnchor={!demo && !embed ? () => {
+            setAnchorRequired(false)
+            setAnchorOpen(true)
+          } : undefined}
           subscribed={account?.alerts.status === 'active'}
           nameFor={nameFor}
           nameForGroup={nameForGroup}

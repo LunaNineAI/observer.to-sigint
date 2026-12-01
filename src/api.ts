@@ -8,6 +8,7 @@ import type { SiteDraft, SiteRecord } from '../shared/sites'
 import type { AccountScore } from '../shared/score'
 import type { TrackFix } from '../shared/replay'
 import type { AccountProfile } from '../shared/profile'
+import type { AnchorDraft, StoredAnchor } from '../shared/anchor'
 import type { EnrichmentQueueStatus, MapState, NetworkRecord, OpenRow, PlaceInfo, RangeSnapshot } from './types'
 
 export interface Workspace {
@@ -157,6 +158,9 @@ export const api = {
       const body = await response.json() as { url: string }
       return body.url
     }),
+  anchor: async (): Promise<StoredAnchor> => request('/api/anchor').then((response) => response.json()),
+  saveAnchor: async (body: AnchorDraft): Promise<StoredAnchor> =>
+    request('/api/anchor', { method: 'POST', body: JSON.stringify(body) }).then((response) => response.json()),
   range: async (): Promise<RangeSnapshot> => request('/api/range').then((response) => response.json()),
   map: async (): Promise<Omit<MapState, 'accessPoints' | 'advertisers'>> => request('/api/map').then((response) => response.json()),
   open: async (): Promise<OpenRow[]> => request('/api/open').then(async (response) => {

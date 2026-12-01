@@ -77,6 +77,14 @@ export async function saveCompactScan(db: Db, userId: string, scan: {
   )
 }
 
+const ANCHOR_LOOKBACK_MS = 24 * 60 * 60 * 1000
+
+export async function recentAnchorScans(db: Db, userId: string, now = new Date()): Promise<CompactScan[]> {
+  const from = new Date(now.getTime() - ANCHOR_LOOKBACK_MS).toISOString()
+  const to = new Date(now.getTime() + 5 * 60 * 1000).toISOString()
+  return replayScans(db, userId, from, to)
+}
+
 export async function replayScans(db: Db, userId: string, from: string, to: string): Promise<CompactScan[]> {
   const hidden = await tombstoneSet(db, userId)
   const result = await db.query<{ payload: Buffer; nonce: Buffer }>(

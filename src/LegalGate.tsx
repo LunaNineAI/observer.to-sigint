@@ -4,6 +4,7 @@ import { page, tagDemo, track } from './analytics'
 import { AccountProfileForm } from './AccountProfileForm'
 import { enterDemo, isDemoMode } from './demo'
 import { SignInForm } from './SignInForm'
+import { AppVersion } from './AppVersion'
 import { BrandMark } from './BrandMark'
 import { ThemeSelect } from './ThemeSelect'
 import { clearSession, sessionToken } from './session'
@@ -92,6 +93,7 @@ export function LegalGate({ children }: { children: ReactNode }) {
             }}
           />
         )}
+        <AppVersion />
       </main>
     )
   }

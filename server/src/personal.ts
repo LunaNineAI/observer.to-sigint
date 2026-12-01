@@ -3,6 +3,7 @@ import { entitledPlan } from './comp.js'
 import { bssidHmac, decryptJson, encryptJson } from './crypto.js'
 import { consentMatches, isAdult } from '../../shared/legal.js'
 import { asAccountProfile, type AccountProfile } from '../../shared/profile.js'
+import { anchorDraft, unsetAnchor, type AnchorDraft, type StoredAnchor } from '../../shared/anchor.js'
 import { normalizeOwnedConsent, type OwnedConsent } from '../../shared/ownedNetwork.js'
 import { cleanPostalCode } from '../../shared/postal.js'
 import { indexedPlace, placeMatches, type IndexedPlace, type PlaceQuery, type StoredPlaceFields } from '../../shared/places.js'
@@ -347,7 +348,9 @@ export async function askExcerpt(
 
 export async function wipePersonal(db: Db, userId: string): Promise<void> {
   await db.query(
-    `UPDATE users SET owned_addresses = false, owned_details = false WHERE id = $1`,
+    `UPDATE users
+     SET owned_addresses = false, owned_details = false, anchor_payload = NULL, anchor_nonce = NULL
+     WHERE id = $1`,
     [userId],
   )
   for (const table of [
@@ -431,6 +434,61 @@ export async function saveProfile(db: Db, userId: string, profile: AccountProfil
   )
   const completedAt = result.rows[0]?.profile_completed_at.toISOString() ?? new Date().toISOString()
   return { completed: true, completedAt, profile }
+}
+
+export async function anchorFor(db: Db, userId: string): Promise<StoredAnchor> {
+  const result = await db.query<{ anchor_payload: Buffer | null; anchor_nonce: Buffer | null }>(
+    'SELECT anchor_payload, anchor_nonce FROM users WHERE id = $1',
+    [userId],
+  )
+  const row = result.rows[0]
+  if (!row?.anchor_payload || !row.anchor_nonce) return unsetAnchor()
+  try {
+    return storedAnchor(decryptJson<unknown>(row.anchor_payload, row.anchor_nonce))
+  } catch {
+    return unsetAnchor()
+  }
+}
+
+export async function saveAnchor(db: Db, userId: string, draft: AnchorDraft): Promise<StoredAnchor> {
+  const stored: StoredAnchor = draft.status === 'skipped'
+    ? { status: 'skipped', ssid: null, bssid: null, lat: null, lon: null, placedAt: null }
+    : {
+        status: 'placed',
+        ssid: draft.ssid,
+        bssid: draft.bssid,
+        lat: draft.lat,
+        lon: draft.lon,
+        placedAt: new Date().toISOString(),
+      }
+  const sealed = encryptJson(stored)
+  await db.query(
+    'UPDATE users SET anchor_payload = $2, anchor_nonce = $3 WHERE id = $1',
+    [userId, sealed.payload, sealed.nonce],
+  )
+  return stored
+}
+
+function storedAnchor(value: unknown): StoredAnchor {
+  if (!value || typeof value !== 'object') return unsetAnchor()
+  const body = value as Partial<StoredAnchor>
+  if (body.status === 'skipped') return { status: 'skipped', ssid: null, bssid: null, lat: null, lon: null, placedAt: null }
+  const draft = anchorDraft({
+    status: 'placed',
+    ssid: body.ssid,
+    bssid: body.bssid,
+    lat: body.lat,
+    lon: body.lon,
+  })
+  if (!draft || draft.status !== 'placed' || typeof body.placedAt !== 'string') return unsetAnchor()
+  return {
+    status: 'placed',
+    ssid: draft.ssid,
+    bssid: draft.bssid,
+    lat: draft.lat,
+    lon: draft.lon,
+    placedAt: body.placedAt,
+  }
 }
 
 export interface AdminProfileRow {

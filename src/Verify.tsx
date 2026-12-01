@@ -5,6 +5,7 @@ import { observerClient, page, track } from './analytics'
 import { clearDemo } from './demo'
 import { sessionToken, setSession } from './session'
 import { useSessionPresence } from './sessionPresence'
+import { AppVersion } from './AppVersion'
 import { BrandMark } from './BrandMark'
 
 const CHALLENGE_KEY = 'observer.login.challenge'
@@ -232,6 +233,7 @@ export function Verify() {
           <button type="button" onClick={continueIn}>I saved these codes</button>
         </div>
       )}
+      <AppVersion />
     </main>
   )
 }

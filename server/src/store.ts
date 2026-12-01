@@ -44,6 +44,7 @@ import {
   parseObservationWindow,
   pruneRetention,
   replayScans,
+  recentAnchorScans,
   retentionFor,
   saveCompactScan,
   trackFixes,
@@ -57,12 +58,14 @@ import { awardObservation, readScore } from './scores.js'
 import {
   acceptLegal,
   adminProfiles,
+  anchorFor,
   consentFor,
   deleteUser,
   ownedConsentFor,
   profileFor,
   saveDeviceProfile,
   saveOwnedConsent,
+  saveAnchor,
   saveProfile,
   searchWifi,
   upsertBluetoothPlaces,
@@ -71,6 +74,7 @@ import {
   wipePersonal,
 } from './personal.js'
 import type { AccountProfile } from '../../shared/profile.js'
+import type { AnchorDraft } from '../../shared/anchor.js'
 import {
   createSite,
   deleteDisposition,
@@ -1472,6 +1476,18 @@ export class Store {
 
   async saveProfile(userId: string, profile: AccountProfile) {
     return saveProfile(this.db, userId, profile)
+  }
+
+  async anchorFor(userId: string) {
+    return anchorFor(this.db, userId)
+  }
+
+  async saveAnchor(userId: string, draft: AnchorDraft) {
+    return saveAnchor(this.db, userId, draft)
+  }
+
+  async anchorScans(userId: string) {
+    return recentAnchorScans(this.db, userId)
   }
 
   async adminProfiles() {

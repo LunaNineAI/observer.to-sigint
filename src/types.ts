@@ -1,4 +1,5 @@
 import type { AccessPoint, AdvertiserGroup } from '../shared/accessPoints'
+import type { PlacedAnchor, RadioFix } from '../shared/anchor'
 import type { CellRecord, DeviceRecord, MotionTrack, NetworkRecord, RangeSnapshot, Room, SecurityLabel } from '../shared/types'
 
 export type { AccessPoint, AdvertiserGroup } from '../shared/accessPoints'
@@ -40,6 +41,9 @@ export interface MapState {
   cells: CellRecord[]
   rooms: Room[]
   movers: MotionTrack[]
+  anchor?: PlacedAnchor | null
+  fixes?: Record<string, RadioFix>
+  distances?: Record<string, number>
 }
 
 export const SECURITY_COLORS: Record<SecurityLabel, string> = {
