@@ -24,6 +24,15 @@ export interface VolumeRadio {
   kind?: 'wifi' | 'bluetooth'
 }
 
+export type VolumeRole = 'object' | 'person'
+
+export interface VolumeMarkInput {
+  id: string
+  label: string
+  role: VolumeRole
+  distanceM: number | null
+}
+
 export interface VolumeRoomInput {
   id: string
   label: string
@@ -31,6 +40,11 @@ export interface VolumeRoomInput {
   lon: number | null
   widthM: number
   depthM: number
+  altitudeM?: number | null
+  verticalAccuracyM?: number | null
+  relativeM?: number | null
+  rssi?: number | null
+  marks?: VolumeMarkInput[]
 }
 
 export interface VolumeShell {
@@ -58,12 +72,21 @@ export interface VolumeSphere extends VolumePoint {
   kind: 'wifi' | 'bluetooth'
 }
 
+export interface VolumeMark extends VolumePoint {
+  id: string
+  label: string
+  role: VolumeRole
+}
+
 export interface VolumeRoom extends VolumePoint {
   id: string
   label: string
   widthM: number
   depthM: number
   heightM: number
+  bearingDeg: number
+  floor: number | null
+  marks: VolumeMark[]
 }
 
 export interface VolumePlate extends VolumePoint {
@@ -258,22 +281,17 @@ export function layoutVolume(input: {
       spheres.push(sphereFrom(radio, point, siteFloor))
     })
   }
-  const rooms: VolumeRoom[] = []
-  if (siteFloor == null) {
-    for (const room of input.rooms) {
-      if (!finitePair(room.lat, room.lon) || room.lat == null || room.lon == null) continue
-      const point = place(origin, room.lat, room.lon, STORY_M / 2)
-      rooms.push({
-        ...point,
-        id: room.id,
-        label: room.label,
-        widthM: Math.max(room.widthM, 1),
-        depthM: Math.max(room.depthM, 1),
-        heightM: STORY_M,
-      })
-    }
-  }
-  const plates = siteFloor == null ? [] : platesFor(origin, siteFloor, storyM, spheres, phone, input.rooms, input.shell ?? null)
+  const rooms = layoutRooms({
+    origin,
+    rooms: input.rooms,
+    siteFloor,
+    storyM,
+    phone: input.phone,
+    device,
+    ground,
+    bearingDeg: siteFloor != null ? input.shell?.bearingDeg ?? 0 : 0,
+  })
+  const plates = siteFloor == null ? [] : platesFor(origin, siteFloor, storyM, spheres, phone, rooms, input.shell ?? null)
   const edges: VolumeEdge[] = phone
     ? spheres.map((sphere) => ({ id: sphere.id, points: [phone, { x: sphere.x, y: sphere.y, z: sphere.z }] }))
     : []
@@ -322,18 +340,103 @@ function sphereFrom(radio: VolumeRadio, point: VolumePoint, floor: number | null
   }
 }
 
+function layoutRooms(input: {
+  origin: VolumeOrigin
+  rooms: VolumeRoomInput[]
+  siteFloor: number | null
+  storyM: number
+  phone: HeightSample | null
+  device: { lat: number; lon: number } | null
+  ground: number | null
+  bearingDeg: number
+}): VolumeRoom[] {
+  const placed: VolumeRoom[] = []
+  for (const room of input.rooms) {
+    if (!finitePair(room.lat, room.lon) || room.lat == null || room.lon == null) continue
+    const size = orientRoom(room.widthM, room.depthM, input.bearingDeg)
+    const level = input.siteFloor == null
+      ? null
+      : signalFloor({
+        siteFloor: input.siteFloor,
+        phone: heightOf(input.phone ?? { altitudeM: null, verticalAccuracyM: null, relativeM: null }),
+        radio: heightOf({
+          altitudeM: room.altitudeM ?? null,
+          verticalAccuracyM: room.verticalAccuracyM ?? null,
+          relativeM: room.relativeM ?? null,
+        }),
+        horizontalM: input.device ? haversineMeters(input.device.lat, input.device.lon, room.lat, room.lon) : Number.POSITIVE_INFINITY,
+        rssi: finite(room.rssi) ?? -50,
+        ground: input.ground,
+        storyM: input.storyM,
+      }).floor
+    const point = place(input.origin, room.lat, room.lon, level == null ? STORY_M / 2 : floorCenterM(level, input.storyM))
+    const box: VolumeRoom = {
+      ...point,
+      id: room.id,
+      label: room.label,
+      widthM: size.widthM,
+      depthM: size.depthM,
+      heightM: level == null ? STORY_M : input.storyM,
+      bearingDeg: size.bearingDeg,
+      floor: level,
+      marks: [],
+    }
+    const marks = room.marks ?? []
+    box.marks = marks.map((mark, index) => ({
+      ...markPoint(box, index, marks.length, mark.distanceM),
+      id: mark.id,
+      label: mark.label,
+      role: mark.role,
+    }))
+    placed.push(box)
+  }
+  return placed
+}
+
+function orientRoom(widthM: number, depthM: number, bearingDeg: number): { widthM: number; depthM: number; bearingDeg: number } {
+  const width = Math.max(widthM, 1)
+  const depth = Math.max(depthM, 1)
+  if (!bearingDeg) return { widthM: width, depthM: depth, bearingDeg: 0 }
+  if (width >= depth) return { widthM: width, depthM: depth, bearingDeg }
+  return { widthM: depth, depthM: width, bearingDeg }
+}
+
+function markPoint(room: VolumeRoom, index: number, count: number, distanceM: number | null): VolumePoint {
+  const angle = (index / Math.max(count, 1)) * Math.PI * 2 - Math.PI / 2
+  const reach = distanceM != null && Number.isFinite(distanceM) ? Math.max(0, distanceM) : Math.min(room.widthM, room.depthM) / 4
+  const limitX = Math.max(room.widthM / 2 - 0.4, 0.2)
+  const limitZ = Math.max(room.depthM / 2 - 0.4, 0.2)
+  const localX = clamp(Math.cos(angle) * reach, -limitX, limitX)
+  const localZ = clamp(Math.sin(angle) * reach, -limitZ, limitZ)
+  const theta = ((90 - room.bearingDeg) * Math.PI) / 180
+  const cos = Math.cos(theta)
+  const sin = Math.sin(theta)
+  return {
+    x: room.x + localX * cos + localZ * sin,
+    y: room.y,
+    z: room.z - localX * sin + localZ * cos,
+  }
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value))
+}
+
 function platesFor(
   origin: VolumeOrigin,
   siteFloor: number,
   storyM: number,
   spheres: VolumeSphere[],
   phone: VolumePoint | null,
-  rooms: VolumeRoomInput[],
+  rooms: VolumeRoom[],
   shell: VolumeShell | null,
 ): VolumePlate[] {
   const floors = new Set<number>([siteFloor])
   for (const sphere of spheres) {
     if (sphere.floor != null) floors.add(sphere.floor)
+  }
+  for (const room of rooms) {
+    if (room.floor != null) floors.add(room.floor)
   }
   const shellPoint = shell ? place(origin, shell.lat, shell.lon, 0) : null
   const spread = plateSpread(spheres, phone, rooms)
@@ -349,7 +452,7 @@ function platesFor(
   }))
 }
 
-function plateSpread(spheres: VolumeSphere[], phone: VolumePoint | null, rooms: VolumeRoomInput[]): { x: number; z: number; widthM: number; depthM: number } {
+function plateSpread(spheres: VolumeSphere[], phone: VolumePoint | null, rooms: VolumeRoom[]): { x: number; z: number; widthM: number; depthM: number } {
   let minX = Infinity
   let maxX = -Infinity
   let minZ = Infinity
@@ -361,6 +464,7 @@ function plateSpread(spheres: VolumeSphere[], phone: VolumePoint | null, rooms: 
     maxZ = Math.max(maxZ, z)
   }
   for (const sphere of spheres) take(sphere.x, sphere.z)
+  for (const room of rooms) take(room.x, room.z)
   if (phone) take(phone.x, phone.z)
   const widthM = Math.max(12, ...(Number.isFinite(minX) ? [maxX - minX + 8] : []), ...rooms.map((room) => room.widthM))
   const depthM = Math.max(12, ...(Number.isFinite(minZ) ? [maxZ - minZ + 8] : []), ...rooms.map((room) => room.depthM))

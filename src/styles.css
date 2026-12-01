@@ -543,6 +543,14 @@ main.observer .fill-view .graph-stage {
   inset: 0;
 }
 
+.field-graph {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background: transparent;
+}
+
 .field-canvas {
   width: 100%;
   height: 100%;

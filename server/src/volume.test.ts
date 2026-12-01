@@ -182,3 +182,47 @@ const fixed = radioPoint({
   spots: [{ lat: 47.9, lon: -122.9, rssi: -30 }],
 })
 assert.equal(fixed?.lat, 47.3)
+
+const hall = layoutVolume({
+  phone: storyPhone,
+  siteFloor: 4,
+  shell: { lat: origin.lat, lon: origin.lon, widthM: 40, depthM: 12, bearingDeg: 90 },
+  radios: [],
+  rooms: [{
+    id: 'hall',
+    label: 'Hall',
+    lat: origin.lat,
+    lon: origin.lon,
+    widthM: 8,
+    depthM: 20,
+    relativeM: 12,
+    rssi: -40,
+    marks: [
+      { id: 'desk', label: 'Desk', role: 'object', distanceM: 100 },
+      { id: 'walker', label: 'Walker', role: 'person', distanceM: 1 },
+    ],
+  }],
+  track: [],
+})
+const hallRoom = hall.rooms[0]
+assert.ok(hallRoom)
+assert.equal(hallRoom.floor, 4)
+assert.equal(hallRoom.y, floorCenterM(4))
+assert.equal(hallRoom.bearingDeg, 90)
+assert.equal(hallRoom.widthM, 20)
+assert.equal(hallRoom.depthM, 8)
+assert.equal(hallRoom.heightM, STORY_M)
+const desk = hallRoom.marks.find((mark) => mark.id === 'desk')
+const walker = hallRoom.marks.find((mark) => mark.id === 'walker')
+assert.equal(desk?.role, 'object')
+assert.equal(walker?.role, 'person')
+const theta = ((90 - hallRoom.bearingDeg) * Math.PI) / 180
+for (const mark of hallRoom.marks) {
+  const dx = mark.x - hallRoom.x
+  const dz = mark.z - hallRoom.z
+  const localX = dx * Math.cos(theta) - dz * Math.sin(theta)
+  const localZ = dx * Math.sin(theta) + dz * Math.cos(theta)
+  assert.ok(Math.abs(localX) <= hallRoom.widthM / 2 + 0.01)
+  assert.ok(Math.abs(localZ) <= hallRoom.depthM / 2 + 0.01)
+}
+assert.ok(hall.plates.some((plate) => plate.floor === 4))

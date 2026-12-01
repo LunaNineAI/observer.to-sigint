@@ -1,17 +1,18 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import cytoscape, { type Core } from 'cytoscape'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js'
 import { labelIds, onlyHeard } from '../../shared/accessPoints'
 import { shellStoryM, type BuildingFootprint } from '../../shared/building'
 import { AWARD_LABEL, titleProgress, type AccountScore } from '../../shared/score'
 import type { TrackFix } from '../../shared/replay'
-import { SECURITY_LABELS } from '../../shared/sites'
-import { asSiteDraft, parseSiteFloor, pointInSite, siteClaimingBssid, type SiteRecord } from '../../shared/sites'
-import { activeDevice } from '../../shared/rangeLayout'
+import { activeDevice, PHONE_ID } from '../../shared/rangeLayout'
+import { asSiteDraft, parseSiteFloor, pointInSite, SECURITY_LABELS, siteClaimingBssid, type SiteRecord } from '../../shared/sites'
 import { SIGNAL_COLORS } from '../../shared/sources'
-import { layoutVolume, radioPoint, type VolumeLayout, type VolumeRadio, type VolumeSphere } from '../../shared/volume'
+import { layoutVolume, radioPoint, type VolumeLayout, type VolumeMarkInput, type VolumeRadio, type VolumeRoomInput, type VolumeSphere } from '../../shared/volume'
 import type { TravelKind, TravelSample } from '../../shared/travel'
-import type { DeviceRecord, NetworkRecord, ScenePing, SecurityLabel } from '../../shared/types'
+import type { DeviceRecord, MotionKind, NetworkRecord, ScenePing, SecurityLabel } from '../../shared/types'
 import { api } from '../api'
 import { isDemoMode } from '../demo'
 import { sessionToken } from '../session'
@@ -21,7 +22,11 @@ import { SECURITY_COLORS, type MapState } from '../types'
 const NO_HISTORY: ScenePing[] = []
 const CORE_MIN_M = 1.2
 const CORE_MAX_M = 2.5
-const LABEL_GAP_PX = 8
+const EYE_M = 1.6
+const WALK_MPS = 3.2
+const AHEAD_DOT = 0.85
+const AHEAD_M = 4
+const PERSON_MOTION = new Set<MotionKind>(['approaching', 'receding', 'body shadow', 'person or vehicle'])
 
 const TRAVEL_COLOR: Record<TravelKind, string> = {
   still: '#989ca3',
@@ -35,6 +40,14 @@ interface ViewToggles {
   showReach: boolean
   hovered: string | null
   selected: string | null
+  walking: boolean
+}
+
+interface WalkKeys {
+  forward: boolean
+  back: boolean
+  left: boolean
+  right: boolean
 }
 
 function heardRadios(input: {
@@ -134,6 +147,56 @@ function siteForRange(
   }
   if (lat != null && lon != null) return sites.find((site) => pointInSite(lat, lon, site.boundary)) ?? null
   return null
+}
+
+function roomInputs(map: MapState | null): VolumeRoomInput[] {
+  if (!map) return []
+  return map.rooms.map((room) => {
+    const network = room.originBssid
+      ? map.networks.find((item) => item.bssid.toLowerCase() === room.originBssid?.toLowerCase())
+      : undefined
+    const memberDevice = network
+      ? undefined
+      : map.devices.find((device) => room.members.some((member) => member.id.toLowerCase() === device.address.toLowerCase()))
+    const seen = new Set<string>()
+    const marks: VolumeMarkInput[] = []
+    for (const member of room.members) {
+      const id = member.id.toLowerCase()
+      if (seen.has(id)) continue
+      seen.add(id)
+      marks.push({
+        id: member.id,
+        label: member.label,
+        role: member.kind === 'carried' ? 'person' : 'object',
+        distanceM: member.distanceM,
+      })
+    }
+    for (const mover of map.movers) {
+      if (mover.roomId !== room.id || !PERSON_MOTION.has(mover.kind)) continue
+      const id = mover.id.toLowerCase()
+      if (seen.has(id)) continue
+      seen.add(id)
+      marks.push({
+        id: mover.id,
+        label: mover.label,
+        role: 'person',
+        distanceM: mover.distanceM,
+      })
+    }
+    return {
+      id: room.id,
+      label: room.originLabel,
+      lat: room.lat,
+      lon: room.lon,
+      widthM: room.widthM,
+      depthM: room.depthM,
+      altitudeM: network?.bestAltitudeM ?? memberDevice?.bestAltitudeM ?? null,
+      verticalAccuracyM: network?.bestVerticalAccuracyM ?? memberDevice?.bestVerticalAccuracyM ?? null,
+      relativeM: network?.bestRelativeM ?? memberDevice?.bestRelativeM ?? null,
+      rssi: network?.bestRssi ?? memberDevice?.bestRssi ?? null,
+      marks,
+    }
+  })
 }
 
 function trackFromHistory(history: ScenePing[]): TravelSample[] {
@@ -293,89 +356,137 @@ interface VolumePointLike {
   z: number
 }
 
-function syncLabels(layer: HTMLElement, layout: VolumeLayout, titles: Map<string, string>) {
-  const existing = new Map<string, HTMLElement>()
-  for (const child of [...layer.children]) {
-    if (!(child instanceof HTMLElement) || !child.dataset.id) {
-      child.remove()
-      continue
-    }
-    existing.set(child.dataset.id, child)
-  }
-  const ids = new Set(layout.spheres.map((sphere) => sphere.id))
-  for (const [id, el] of existing) {
-    if (!ids.has(id)) el.remove()
-  }
-  for (const sphere of layout.spheres) {
-    let el = existing.get(sphere.id)
-    if (!el) {
-      el = document.createElement('span')
-      el.className = 'field-label'
-      el.dataset.id = sphere.id
-      layer.appendChild(el)
-    }
-    const name = titles.get(sphere.id) ?? sphere.label
-    if (el.textContent !== name) el.textContent = name
-  }
+function screenPoint(camera: THREE.Camera, point: { x: number; y: number; z: number }, width: number, height: number, target: THREE.Vector3): { x: number; y: number } | null {
+  target.set(point.x, point.y, point.z).project(camera)
+  if (target.z < -1 || target.z > 1) return null
+  return { x: (target.x * 0.5 + 0.5) * width, y: (-target.y * 0.5 + 0.5) * height }
 }
 
-function placeLabels(
-  layer: HTMLElement,
+function mountGraph(host: HTMLElement | null, layout: VolumeLayout, titles: Map<string, string>): Core | null {
+  if (!host) return null
+  host.replaceChildren()
+  const elements: cytoscape.ElementDefinition[] = []
+  if (layout.phone) {
+    elements.push({ data: { id: PHONE_ID, label: 'This device', color: SIGNAL_COLORS.gps, size: 16 } })
+  }
+  for (const sphere of layout.spheres) {
+    elements.push({
+      data: {
+        id: sphere.id,
+        label: titles.get(sphere.id) ?? sphere.label,
+        color: sphere.color,
+        size: 18,
+      },
+    })
+    if (layout.phone) elements.push({ data: { id: `edge-${sphere.id}`, source: PHONE_ID, target: sphere.id } })
+  }
+  const graph = cytoscape({
+    container: host,
+    elements,
+    style: [
+      {
+        selector: 'node',
+        style: {
+          label: 'data(label)',
+          'background-color': 'data(color)',
+          color: '#f1f1f2',
+          'font-size': 11,
+          'text-valign': 'bottom',
+          'text-margin-y': 6,
+          width: 'data(size)',
+          height: 'data(size)',
+          'text-outline-width': 2,
+          'text-outline-color': '#111214',
+        },
+      },
+      {
+        selector: 'node.selected',
+        style: {
+          'border-width': 3,
+          'border-color': '#f1f1f2',
+        },
+      },
+      {
+        selector: 'node.hot',
+        style: {
+          width: 28,
+          height: 28,
+          'border-width': 3,
+          'border-color': '#f5d76e',
+        },
+      },
+      {
+        selector: 'edge',
+        style: {
+          width: 1,
+          'line-color': '#3d4046',
+          opacity: 0.85,
+        },
+      },
+    ],
+    layout: { name: 'preset', fit: false },
+    userZoomingEnabled: false,
+    userPanningEnabled: false,
+    boxSelectionEnabled: false,
+    autoungrabify: true,
+  })
+  graph.zoom(1)
+  graph.pan({ x: 0, y: 0 })
+  host.style.position = 'absolute'
+  host.style.inset = '0'
+  host.style.width = '100%'
+  host.style.height = '100%'
+  host.style.background = 'transparent'
+  return graph
+}
+
+function paintGraph(
+  graph: Core,
   camera: THREE.Camera,
   layout: VolumeLayout,
-  hidden: Set<SecurityLabel>,
-  hovered: string | null,
-  selected: string | null,
+  toggles: ViewToggles,
+  hotIds: Set<string>,
   width: number,
   height: number,
 ) {
-  const byId = new Map<string, HTMLElement>()
-  for (const child of layer.children) {
-    if (child instanceof HTMLElement && child.dataset.id) byId.set(child.dataset.id, child)
-  }
+  graph.resize()
+  graph.zoom(1)
+  graph.pan({ x: 0, y: 0 })
   const projected = new THREE.Vector3()
-  const candidates: { x: number; y: number; rssi: number; pinned: boolean; el: HTMLElement }[] = []
-  for (const sphere of layout.spheres) {
-    const el = byId.get(sphere.id)
-    if (!el) continue
-    if (sphere.kind !== 'bluetooth' && hidden.has(sphere.security)) {
-      el.classList.remove('is-placed', 'is-hot')
-      continue
-    }
-    projected.set(sphere.x, sphere.y, sphere.z).project(camera)
-    const x = (projected.x * 0.5 + 0.5) * width
-    const y = (-projected.y * 0.5 + 0.5) * height
-    const onScreen = projected.z >= -1 && projected.z <= 1 && x >= 0 && y >= 0 && x <= width && y <= height
-    if (!onScreen) {
-      el.classList.remove('is-placed', 'is-hot')
-      continue
-    }
-    candidates.push({
-      x,
-      y,
-      rssi: sphere.rssi,
-      pinned: sphere.id === hovered || sphere.id === selected,
-      el,
-    })
+  const shown = (id: string) => {
+    if (id === PHONE_ID) return layout.phone != null
+    const sphere = layout.spheres.find((item) => item.id === id)
+    if (!sphere) return false
+    return sphere.kind === 'bluetooth' || !toggles.hidden.has(sphere.security)
   }
-  candidates.sort((left, right) => Number(right.pinned) - Number(left.pinned) || right.rssi - left.rssi)
-  const kept: { x: number; y: number; w: number; h: number }[] = []
-  for (const candidate of candidates) {
-    candidate.el.style.transform = `translate(${candidate.x}px, ${candidate.y}px) translate(-50%, calc(-100% - 6px))`
-    const w = candidate.el.offsetWidth || 72
-    const h = candidate.el.offsetHeight || 20
-    const overlaps = kept.some((other) =>
-      Math.abs(other.x - candidate.x) < (other.w + w) / 2 + LABEL_GAP_PX
-      && Math.abs(other.y - candidate.y) < (other.h + h) / 2 + LABEL_GAP_PX,
-    )
-    if (overlaps && !candidate.pinned) {
-      candidate.el.classList.remove('is-placed', 'is-hot')
-      continue
+  const placeNode = (id: string, point: { x: number; y: number; z: number } | null) => {
+    const node = graph.getElementById(id)
+    if (node.empty()) return
+    const screen = point && shown(id) ? screenPoint(camera, point, width, height, projected) : null
+    if (!screen) {
+      node.style('display', 'none')
+      return
     }
-    candidate.el.classList.add('is-placed')
-    candidate.el.classList.toggle('is-hot', candidate.pinned)
-    kept.push({ x: candidate.x, y: candidate.y, w, h })
+    node.style('display', 'element')
+    node.position(screen)
+    node.toggleClass('selected', id === toggles.selected)
+    node.toggleClass('hot', hotIds.has(id))
   }
+  if (layout.phone) placeNode(PHONE_ID, layout.phone)
+  for (const sphere of layout.spheres) placeNode(sphere.id, sphere)
+  graph.edges().forEach((edge) => {
+    const visible = edge.source().style('display') !== 'none' && edge.target().style('display') !== 'none'
+    edge.style('display', visible ? 'element' : 'none')
+  })
+}
+
+function setWalkKey(keys: WalkKeys, event: KeyboardEvent, down: boolean) {
+  if (event.code === 'KeyW' || event.code === 'ArrowUp') keys.forward = down
+  else if (event.code === 'KeyS' || event.code === 'ArrowDown') keys.back = down
+  else if (event.code === 'KeyA' || event.code === 'ArrowLeft') keys.left = down
+  else if (event.code === 'KeyD' || event.code === 'ArrowRight') keys.right = down
+  else return
+  if (down) event.preventDefault()
 }
 
 export function FieldView({
@@ -404,12 +515,16 @@ export function FieldView({
   const samples = history ?? NO_HISTORY
   const demo = isDemoMode()
   const host = useRef<HTMLDivElement>(null)
-  const labelLayer = useRef<HTMLDivElement>(null)
-  const viewState = useRef<ViewToggles>({ hidden: new Set(), showReach: false, hovered: null, selected: null })
+  const graphHost = useRef<HTMLDivElement>(null)
+  const stageRef = useRef<{ camera: THREE.PerspectiveCamera; orbit: OrbitControls; walk: PointerLockControls; eyeY: number } | null>(null)
+  const walkRef = useRef(false)
+  const keysRef = useRef<WalkKeys>({ forward: false, back: false, left: false, right: false })
+  const viewState = useRef<ViewToggles>({ hidden: new Set(), showReach: false, hovered: null, selected: null, walking: false })
   const [selected, setSelected] = useState<string | null>(null)
   const [hovered, setHovered] = useState<string | null>(null)
   const [hidden, setHidden] = useState<Set<SecurityLabel>>(() => new Set())
   const [showReach, setShowReach] = useState(false)
+  const [walking, setWalking] = useState(false)
   const [track, setTrack] = useState<TrackFix[]>([])
   const [score, setScore] = useState<AccountScore | null>(null)
   const [scoreNote, setScoreNote] = useState('')
@@ -435,14 +550,7 @@ export function FieldView({
   const layout = useMemo(() => layoutVolume({
     phone: map?.phone ? { ...map.phone, lat: here?.lat ?? null, lon: here?.lon ?? null } : null,
     radios,
-    rooms: (map?.rooms ?? []).map((room) => ({
-      id: room.id,
-      label: room.originLabel,
-      lat: room.lat,
-      lon: room.lon,
-      widthM: room.widthM,
-      depthM: room.depthM,
-    })),
+    rooms: roomInputs(map),
     track: track.length > 0 ? trackFromFixes(track) : trackFromHistory(samples),
     siteFloor: site?.floor ?? null,
     storyM: building ? shellStoryM(building) : undefined,
@@ -459,7 +567,7 @@ export function FieldView({
     if (!focusId) return
     if (layout.spheres.some((sphere) => sphere.id === focusId)) setSelected(focusId)
   }, [focusId, layout])
-  viewState.current = { hidden, showReach, hovered, selected }
+  viewState.current = { hidden, showReach, hovered, selected, walking }
   const titles = useMemo(() => {
     const names = new Map<string, string>()
     for (const sphere of layout.spheres) {
@@ -550,14 +658,37 @@ export function FieldView({
       signalLines.set(edge.id, line)
       scene.add(line)
     }
-    for (const plate of [...layout.rooms, ...layout.plates]) {
+    for (const room of layout.rooms) {
+      const geometry = new THREE.BoxGeometry(room.widthM, room.heightM, room.depthM)
+      const fill = new THREE.MeshBasicMaterial({ color: 0xc6c8cc, transparent: true, opacity: 0.08, depthWrite: false, side: THREE.DoubleSide })
+      const shell = new THREE.Mesh(geometry, fill)
+      shell.position.set(room.x, room.y, room.z)
+      shell.rotation.y = ((90 - room.bearingDeg) * Math.PI) / 180
+      scene.add(shell)
+      const edges = new THREE.EdgesGeometry(geometry)
+      const wire = new THREE.LineBasicMaterial({ color: 0xc6c8cc })
+      disposed.push({ geometry, material: fill }, { geometry: edges, material: wire })
+      const lines = new THREE.LineSegments(edges, wire)
+      lines.position.copy(shell.position)
+      lines.rotation.copy(shell.rotation)
+      scene.add(lines)
+      for (const mark of room.marks) {
+        const markGeometry = new THREE.SphereGeometry(mark.role === 'person' ? 0.35 : 0.22, 12, 8)
+        const markMaterial = new THREE.MeshBasicMaterial({ color: mark.role === 'person' ? 0xf5d76e : 0x989ca3 })
+        disposed.push({ geometry: markGeometry, material: markMaterial })
+        const body = new THREE.Mesh(markGeometry, markMaterial)
+        body.position.set(mark.x, mark.y, mark.z)
+        scene.add(body)
+      }
+    }
+    for (const plate of layout.plates) {
       const geometry = new THREE.BoxGeometry(plate.widthM, plate.heightM, plate.depthM)
       const edges = new THREE.EdgesGeometry(geometry)
       const material = new THREE.LineBasicMaterial({ color: 0xc6c8cc })
       disposed.push({ geometry, material }, { geometry: edges, material })
       const lines = new THREE.LineSegments(edges, material)
       lines.position.set(plate.x, plate.y, plate.z)
-      if ('bearingDeg' in plate) lines.rotation.y = ((90 - plate.bearingDeg) * Math.PI) / 180
+      lines.rotation.y = ((90 - plate.bearingDeg) * Math.PI) / 180
       scene.add(lines)
     }
     if (layout.phone) {
@@ -585,6 +716,7 @@ export function FieldView({
     const center = box.getCenter(new THREE.Vector3())
     grid.position.set(center.x, 0, center.z)
     scene.add(grid)
+    const hotIds = new Set<string>()
     const applyVisibility = () => {
       const toggles = viewState.current
       if (reach) reach.visible = toggles.showReach
@@ -593,17 +725,22 @@ export function FieldView({
         const line = signalLines.get(sphere.id)
         if (line) line.visible = visible
         if (!reach || !core) return
+        const hot = visible && hotIds.has(sphere.id)
         dummy.position.set(sphere.x, sphere.y, sphere.z)
         dummy.scale.setScalar(visible ? Math.max(sphere.radiusM, 0.3) : 0)
         dummy.updateMatrix()
         reach.setMatrixAt(index, dummy.matrix)
-        dummy.scale.setScalar(visible ? marker : 0)
+        dummy.scale.setScalar(visible ? (hot ? marker * 1.7 : marker) : 0)
         dummy.updateMatrix()
         core.setMatrixAt(index, dummy.matrix)
+        const color = new THREE.Color(sphere.color)
+        if (hot) color.offsetHSL(0, 0, 0.22)
+        core.setColorAt(index, color)
       })
       if (reach && core) {
         reach.instanceMatrix.needsUpdate = true
         core.instanceMatrix.needsUpdate = true
+        if (core.instanceColor) core.instanceColor.needsUpdate = true
       }
     }
     const raycaster = new THREE.Raycaster()
@@ -667,21 +804,70 @@ export function FieldView({
     renderer.domElement.addEventListener('pointermove', onMove)
     renderer.domElement.addEventListener('pointerup', onUp)
     renderer.domElement.addEventListener('pointerleave', onLeave)
+    const eyeY = layout.plates.length > 0
+      ? (layout.phone?.y ?? layout.spheres[0]?.y ?? layout.storyM / 2) - layout.storyM / 2 + EYE_M
+      : (layout.phone?.y ?? EYE_M)
+    const walker = new PointerLockControls(camera, renderer.domElement)
+    stageRef.current = { camera, orbit: controls, walk: walker, eyeY }
+    const onUnlock = () => {
+      const direction = new THREE.Vector3()
+      camera.getWorldDirection(direction)
+      controls.target.copy(camera.position).addScaledVector(direction, 4)
+      controls.enabled = true
+      walkRef.current = false
+      setWalking(false)
+    }
+    walker.addEventListener('unlock', onUnlock)
+    const onLock = () => {
+      walkRef.current = true
+      setWalking(true)
+    }
+    const onLockError = () => {
+      controls.enabled = true
+      walkRef.current = false
+      setWalking(false)
+    }
+    walker.addEventListener('lock', onLock)
+    document.addEventListener('pointerlockerror', onLockError)
+    const graph = mountGraph(graphHost.current, layout, titlesRef.current)
+    const onKeyDown = (event: KeyboardEvent) => setWalkKey(keysRef.current, event, true)
+    const onKeyUp = (event: KeyboardEvent) => setWalkKey(keysRef.current, event, false)
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('keyup', onKeyUp)
     const observer = new ResizeObserver(resize)
     observer.observe(canvasHost)
     let frame = 0
     let stopped = false
+    let last = performance.now()
+    const look = new THREE.Vector3()
     const tick = () => {
       if (stopped) return
-      applyVisibility()
-      controls.update()
-      const layer = labelLayer.current
-      const rect = renderer.domElement.getBoundingClientRect()
-      if (layer && rect.width > 1 && rect.height > 1) {
-        const toggles = viewState.current
-        syncLabels(layer, layout, titlesRef.current)
-        placeLabels(layer, camera, layout, toggles.hidden, toggles.hovered, toggles.selected, rect.width, rect.height)
+      const now = performance.now()
+      const dt = Math.min(0.05, (now - last) / 1000)
+      last = now
+      hotIds.clear()
+      if (walker.isLocked) {
+        const keys = keysRef.current
+        const step = WALK_MPS * dt
+        if (keys.forward) walker.moveForward(step)
+        if (keys.back) walker.moveForward(-step)
+        if (keys.right) walker.moveRight(step)
+        if (keys.left) walker.moveRight(-step)
+        camera.position.y = eyeY
+        camera.getWorldDirection(look)
+        const hiddenNow = viewState.current.hidden
+        for (const sphere of layout.spheres) {
+          if (sphere.kind !== 'wifi' || hiddenNow.has(sphere.security)) continue
+          const offset = look.clone().set(sphere.x - camera.position.x, sphere.y - camera.position.y, sphere.z - camera.position.z)
+          const distance = offset.length()
+          if (distance < AHEAD_M || (distance > 0.05 && offset.normalize().dot(look) > AHEAD_DOT)) hotIds.add(sphere.id)
+        }
+      } else {
+        controls.update()
       }
+      const rect = renderer.domElement.getBoundingClientRect()
+      if (graph && rect.width > 1 && rect.height > 1) paintGraph(graph, camera, layout, viewState.current, hotIds, rect.width, rect.height)
+      applyVisibility()
       renderer.render(scene, camera)
       frame = window.requestAnimationFrame(tick)
     }
@@ -689,12 +875,22 @@ export function FieldView({
     return () => {
       stopped = true
       window.cancelAnimationFrame(frame)
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keyup', onKeyUp)
       observer.disconnect()
       renderer.domElement.removeEventListener('pointerdown', onDown)
       renderer.domElement.removeEventListener('pointermove', onMove)
       renderer.domElement.removeEventListener('pointerup', onUp)
       renderer.domElement.removeEventListener('pointerleave', onLeave)
+      walker.removeEventListener('unlock', onUnlock)
+      walker.removeEventListener('lock', onLock)
+      document.removeEventListener('pointerlockerror', onLockError)
+      if (walker.isLocked) walker.unlock()
+      walker.dispose()
+      stageRef.current = null
       controls.dispose()
+      graph?.destroy()
+      graphHost.current?.replaceChildren()
       reach?.dispose()
       core?.dispose()
       grid.dispose()
@@ -704,9 +900,28 @@ export function FieldView({
       }
       renderer.dispose()
       canvasHost.replaceChildren()
-      labelLayer.current?.replaceChildren()
     }
   }, [layout])
+
+  function toggleWalk() {
+    const stage = stageRef.current
+    if (!stage) return
+    if (stage.walk.isLocked) {
+      stage.walk.unlock()
+      return
+    }
+    const here = layout.phone
+    stage.camera.position.set(here?.x ?? 0, stage.eyeY, (here?.z ?? 0) + 0.4)
+    stage.camera.lookAt(here?.x ?? 0, stage.eyeY, (here?.z ?? 0) - 4)
+    stage.orbit.enabled = false
+    stage.walk.lock()
+    window.setTimeout(() => {
+      if (stageRef.current !== stage || stage.walk.isLocked) return
+      stage.orbit.enabled = true
+      walkRef.current = false
+      setWalking(false)
+    }, 400)
+  }
 
   function toggleSecurity(label: SecurityLabel) {
     setHidden((current) => {
@@ -778,6 +993,7 @@ export function FieldView({
       ) : (
         <>
           <div className="field-toolbar">
+            <button type="button" className={walking ? 'active' : ''} aria-pressed={walking} onClick={toggleWalk}>Walk</button>
             <button type="button" className={showReach ? 'active' : ''} aria-pressed={showReach} onClick={() => setShowReach((current) => !current)}>Reach</button>
             {presentSecurities.map((label) => {
               const on = !hidden.has(label)
@@ -798,7 +1014,7 @@ export function FieldView({
           </div>
           <div className="field-stage">
             <div className="field-canvas-host" ref={host} />
-            <div className="field-labels" ref={labelLayer} aria-hidden="true" />
+            <div className="field-graph" ref={graphHost} />
             {!matched && <p className="note field-filter-note">No access points match this filter.</p>}
             {picked && (
               <aside className="field-card" data-search-id={picked.id}>
@@ -815,6 +1031,8 @@ export function FieldView({
         <li><i style={{ background: TRAVEL_COLOR.drive }} />Drive</li>
         <li><i style={{ background: TRAVEL_COLOR.fly }} />Fly</li>
         <li><i style={{ background: TRAVEL_COLOR.still }} />Still</li>
+        <li><i style={{ background: '#f5d76e' }} />Person</li>
+        <li><i style={{ background: '#989ca3' }} />Object</li>
       </ul>
       <p className="note">Sphere size is how far the signal reached from where the phone heard it.</p>
     </div>
