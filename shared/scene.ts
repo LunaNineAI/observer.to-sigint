@@ -285,9 +285,33 @@ function wallFrom(probes: Probe[], id: string): Room['walls'] {
   }]
 }
 
-function applyEnclosure(room: Room, pings: ScenePing[], indexes: number[]): Room {
+function cloneWalls(walls: Room['walls']): NonNullable<Room['walls']> {
+  return (walls ?? []).map((wall) => ({ ...wall }))
+}
+
+function copyRoom(room: Room): Room {
+  return {
+    ...room,
+    members: room.members.map((member) => ({ ...member })),
+    walls: cloneWalls(room.walls),
+  }
+}
+
+const GRID_M = 10
+
+function gridId(room: Room): string {
+  if (room.lat == null || room.lon == null) return `${room.id}@open`
+  const latStep = GRID_M / 110540
+  const lonStep = GRID_M / (111320 * Math.max(Math.cos((room.lat * Math.PI) / 180), 0.2))
+  const lat = Math.round(room.lat / latStep) * latStep
+  const lon = Math.round(room.lon / lonStep) * lonStep
+  return `${room.id}@${lat.toFixed(5)},${lon.toFixed(5)}`
+}
+
+function applyEnclosure(room: Room, pings: ScenePing[], indexes: number[], keptWalls?: Room['walls']): Room {
   const probes = probesFor(pings, indexes, room.originBssid, room.members.map((member) => member.id))
-  if (probes.length < 3) return { ...room, enclosure: 'room', walls: [] }
+  const frozen = cloneWalls(keptWalls)
+  if (probes.length < 3) return { ...room, enclosure: 'room', walls: frozen }
   const spans = walkSpans(probes)
   const bounce = bounced(probes)
   const fade = dissipated(probes)
@@ -309,7 +333,7 @@ function applyEnclosure(room: Room, pings: ScenePing[], indexes: number[]): Room
       depthM = Math.max(spans.north, 8)
     }
   }
-  return { ...room, widthM, depthM, enclosure, walls: wallFrom(probes, room.id) }
+  return { ...room, widthM, depthM, enclosure, walls: frozen.length > 0 ? frozen : wallFrom(probes, room.id) }
 }
 
 function shellReach(room: Room): number {
@@ -373,26 +397,53 @@ interface RoomDraft {
 
 function holdDrafts(pings: ScenePing[], drafts: RoomDraft[], priorRooms: Room[]): Room[] {
   const settled = priorRooms.filter((room) => room.settled)
+  const walled = priorRooms.filter((room) => (room.walls?.length ?? 0) > 0)
   const claimed = new Set<Room>()
   const matches = new Map<RoomDraft, Room>()
-  const take = (pick: (draft: RoomDraft, room: Room) => boolean) => {
+  const take = (rooms: Room[], pick: (draft: RoomDraft, room: Room) => boolean) => {
     for (const draft of drafts) {
       if (matches.has(draft)) continue
-      const hit = settled.find((room) => !claimed.has(room) && pick(draft, room))
+      const hit = rooms.find((room) => !claimed.has(room) && pick(draft, room))
       if (!hit) continue
       claimed.add(hit)
       matches.set(draft, hit)
     }
   }
-  take((draft, room) => room.id === draft.room.id && !centerLeft(room, draft.room))
-  take((draft, room) => sameOrigin(room, draft.room) && !centerLeft(room, draft.room))
-  take((draft, room) => memberOverlap(room, draft.room) && !centerLeft(room, draft.room))
-  take((draft, room) => centerInside(room, draft.room))
-  return drafts.map((draft) => {
+  const samePlace = (draft: RoomDraft, room: Room) => room.id === draft.room.id && !centerLeft(room, draft.room)
+  const sameSignal = (draft: RoomDraft, room: Room) => sameOrigin(room, draft.room) && !centerLeft(room, draft.room)
+  const sameMembers = (draft: RoomDraft, room: Room) => memberOverlap(room, draft.room) && !centerLeft(room, draft.room)
+  take(settled, samePlace)
+  take(walled, samePlace)
+  take(settled, sameSignal)
+  take(walled, sameSignal)
+  take(settled, sameMembers)
+  take(walled, sameMembers)
+  take(settled, (draft, room) => centerInside(room, draft.room))
+  const kept = walled.filter((room) => !claimed.has(room))
+  const keptIds = new Set(kept.map((room) => room.id))
+  const consumed = new Set<Room>()
+  const placed = drafts.map((draft) => {
     const prior = matches.get(draft)
-    if (prior) return holdShell(draft.room, prior)
-    return settleFitted(applyEnclosure(draft.room, pings, draft.indexes), pings, draft.indexes)
+    if (prior?.settled) return holdShell(draft.room, prior)
+    let room = draft.room
+    let walls = prior?.walls
+    if (!prior && keptIds.has(room.id)) {
+      const nextId = gridId(room)
+      const collided = kept.find((item) => item.id === nextId)
+      if (collided) {
+        consumed.add(collided)
+        if (collided.settled) return holdShell(draft.room, collided)
+        room = { ...room, id: collided.id }
+        walls = collided.walls
+      } else {
+        room = { ...room, id: nextId }
+      }
+    }
+    const fitted = settleFitted(applyEnclosure(room, pings, draft.indexes, walls), pings, draft.indexes)
+    if (walls?.length) return { ...fitted, id: prior?.id ?? room.id, walls: cloneWalls(walls) }
+    return fitted
   })
+  return [...placed, ...kept.filter((room) => !consumed.has(room)).map(copyRoom)]
 }
 
 function signalRoom(

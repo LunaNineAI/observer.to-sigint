@@ -60,7 +60,11 @@ function heardRadios(input: {
   anchor: MapState['anchor']
   fixes: NonNullable<MapState['fixes']>
 }): VolumeRadio[] {
-  const heardAps = onlyHeard(input.accessPoints, input.heard.map((network) => network.bssid))
+  const heardKeys = [
+    ...input.heard.map((network) => network.bssid),
+    ...Object.keys(input.fixes).flatMap((key) => (key.startsWith('wifi:') ? [key.slice(5)] : [])),
+  ]
+  const heardAps = onlyHeard(input.accessPoints, heardKeys)
   const joined = input.anchor
     ? input.accessPoints.find((ap) => ap.networks.some((network) => network.bssid.toLowerCase() === input.anchor?.bssid.toLowerCase()))
     : undefined

@@ -16,6 +16,7 @@ import {
 } from './workspaces.js'
 import { addDestination, listDestinations, markDestination, readDestinations, removeDestination, type StoredDestination } from './destinations.js'
 import { sealPlaintextColumns } from './atRest.js'
+import { splitSql } from './schemaSql.js'
 import { bssidHmac, decryptJson, emailHmac, encryptJson } from './crypto.js'
 import { sessionIsLive } from './sessionLife.js'
 import { deleteOccupantRoom, insertOccupantAlerts, listOccupantAlerts, listOccupantRooms, readOccupantSettings, saveOccupantRoom, saveOccupantSettings } from './occupancyStore.js'
@@ -198,6 +199,29 @@ function userKey(userId: string, suffix: string): string {
   return `u:${userId}:${suffix}`
 }
 
+const MIGRATION_LOCK = 81420126
+
+function deadlock(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === '40P01'
+}
+
+async function queryUntilSettled(client: pg.PoolClient, text: string, values?: unknown[]): Promise<pg.QueryResult> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return values ? await client.query(text, values) : await client.query(text)
+    } catch (error) {
+      if (!deadlock(error) || attempt >= 5) throw error
+      await new Promise((resolve) => setTimeout(resolve, attempt * 100))
+    }
+  }
+}
+
+function retryingDb(client: pg.PoolClient): Pick<pg.Pool, 'query'> {
+  return {
+    query: ((text: string, values?: unknown[]) => queryUntilSettled(client, text, values)) as pg.Pool['query'],
+  }
+}
+
 function enrichmentErrorMessage(error: unknown): string {
   const message = error instanceof Error ? error.message : ''
   const status = /DeepSeek request failed \((\d{3})\)/.exec(message)
@@ -262,22 +286,33 @@ export class Store {
   }
 
   async migrate(): Promise<void> {
-    const legacy = await this.db.query<{ legacy: number; scoped: number }>(`
-      SELECT
-        (SELECT count(*)::int FROM information_schema.columns
-          WHERE table_schema = 'public' AND table_name = 'networks' AND column_name = 'bssid_hmac') AS legacy,
-        (SELECT count(*)::int FROM information_schema.columns
-          WHERE table_schema = 'public' AND table_name = 'networks' AND column_name = 'user_id') AS scoped
-    `)
-    if ((legacy.rows[0]?.legacy ?? 0) > 0 && (legacy.rows[0]?.scoped ?? 0) === 0) {
-      await this.db.query('DROP TABLE IF EXISTS networks, devices, cells, applied_scans, range_snapshot CASCADE')
-      await this.deleteLegacyRedis()
+    const client = await this.db.connect()
+    let unlockFailed = false
+    try {
+      await client.query('SELECT pg_advisory_lock($1)', [MIGRATION_LOCK])
+      const db = retryingDb(client)
+      const legacy = await db.query<{ legacy: number; scoped: number }>(`
+        SELECT
+          (SELECT count(*)::int FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'networks' AND column_name = 'bssid_hmac') AS legacy,
+          (SELECT count(*)::int FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'networks' AND column_name = 'user_id') AS scoped
+      `)
+      if ((legacy.rows[0]?.legacy ?? 0) > 0 && (legacy.rows[0]?.scoped ?? 0) === 0) {
+        await db.query('DROP TABLE IF EXISTS networks, devices, cells, applied_scans, range_snapshot CASCADE')
+        await this.deleteLegacyRedis()
+      }
+      const sql = readFileSync(new URL('../schema.sql', import.meta.url), 'utf8')
+      for (const statement of splitSql(sql)) await db.query(statement)
+      await sealPlaintextColumns(db)
+      await this.redis.config('SET', 'save', '').catch(() => undefined)
+      await this.redis.config('SET', 'appendonly', 'no').catch(() => undefined)
+    } finally {
+      await client.query('SELECT pg_advisory_unlock($1)', [MIGRATION_LOCK]).catch(() => {
+        unlockFailed = true
+      })
+      client.release(unlockFailed ? new Error('migration lock') : undefined)
     }
-    const sql = readFileSync(new URL('../schema.sql', import.meta.url), 'utf8')
-    await this.db.query(sql)
-    await sealPlaintextColumns(this.db)
-    await this.redis.config('SET', 'save', '').catch(() => undefined)
-    await this.redis.config('SET', 'appendonly', 'no').catch(() => undefined)
   }
 
   private async deleteLegacyRedis(): Promise<void> {

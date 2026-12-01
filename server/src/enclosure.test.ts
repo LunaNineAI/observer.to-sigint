@@ -83,6 +83,33 @@ assert.equal(held.rooms[0]?.lon, walled.rooms[0]?.lon)
 assert.equal(held.rooms[0]?.walls?.[0]?.lat, walled.rooms[0]?.walls?.[0]?.lat)
 assert.equal(held.rooms[0]?.walls?.[0]?.lon, walled.rooms[0]?.walls?.[0]?.lon)
 
+const earlyWallPings = [
+  ping(0, 0, 0, -50),
+  ping(2, 0, 0, -51),
+  ping(4, 0, 0, -50),
+  ping(6, 4, 0, -68),
+  ping(8, 4, 0, -69),
+]
+const earlyWall = inferScene(earlyWallPings)
+const earlyDrawn = earlyWall.rooms[0]?.walls?.[0]
+assert.equal(earlyWall.rooms[0]?.settled, false)
+assert.ok(earlyDrawn)
+const louderDrop = [
+  ...earlyWallPings,
+  ping(10, 6, 0, -67),
+  ping(12, 6, 0, -66),
+  ping(14, 9, 0, -92),
+  ping(16, 9, 0, -93),
+  ping(18, 9, 1, -91),
+]
+const redrawn = inferScene(louderDrop)
+const stuck = inferScene(louderDrop, earlyWall.rooms)
+assert.notEqual(redrawn.rooms[0]?.walls?.[0]?.lon, earlyDrawn.lon)
+const stuckWall = stuck.rooms.flatMap((room) => room.walls ?? []).find((wall) => wall.lat === earlyDrawn.lat && wall.lon === earlyDrawn.lon)
+assert.ok(stuckWall)
+assert.equal(stuckWall.bearingDeg, earlyDrawn.bearingDeg)
+assert.equal(stuckWall.lengthM, earlyDrawn.lengthM)
+
 const early = inferScene([
   ping(0, 0, 0, -50),
   ping(2, 1, 0, -62),
@@ -99,16 +126,34 @@ const grown = inferScene([
 assert.equal(grown.rooms[0]?.settled, false)
 assert.notEqual(grown.rooms[0]?.widthM, early.rooms[0]?.widthM)
 
-const far = inferScene([
+const farPings = [
   ping(0, 40, 0, -50),
   ping(2, 42, 0, -51),
   ping(4, 44, 0, -50),
   ping(6, 46, 0, -68),
   ping(8, 48, 0, -69),
   ping(10, 50, 1, -67),
-], walled.rooms)
-assert.notEqual(far.rooms[0]?.lon, walled.rooms[0]?.lon)
-assert.notEqual(far.rooms[0]?.walls?.[0]?.lon, walled.rooms[0]?.walls?.[0]?.lon)
+]
+const originWall = walled.rooms[0]?.walls?.[0]
+assert.ok(originWall)
+const far = inferScene(farPings, walled.rooms)
+const kept = far.rooms.find((room) => room.walls?.some((wall) => wall.lat === originWall.lat && wall.lon === originWall.lon))
+assert.ok(kept)
+assert.equal(kept.walls?.[0]?.bearingDeg, originWall.bearingDeg)
+assert.equal(kept.walls?.[0]?.lengthM, originWall.lengthM)
+const spawned = far.rooms.find((room) => room.id !== kept.id)
+assert.ok(spawned)
+assert.notEqual(spawned.lon, walled.rooms[0]?.lon)
+assert.equal(spawned.walls?.length, 1)
+assert.notEqual(spawned.walls?.[0]?.lon, originWall.lon)
+const again = inferScene(farPings, far.rooms)
+assert.equal(again.rooms.length, far.rooms.length)
+const keptAgain = again.rooms.find((room) => room.id === kept.id)
+const spawnedAgain = again.rooms.find((room) => room.id === spawned.id)
+assert.equal(keptAgain?.walls?.[0]?.lat, originWall.lat)
+assert.equal(keptAgain?.walls?.[0]?.lon, originWall.lon)
+assert.equal(spawnedAgain?.walls?.[0]?.lat, spawned.walls?.[0]?.lat)
+assert.equal(spawnedAgain?.walls?.[0]?.lon, spawned.walls?.[0]?.lon)
 
 const placed = layoutVolume({
   phone: { lat: origin.lat, lon: origin.lon, altitudeM: null, verticalAccuracyM: null, relativeM: null },

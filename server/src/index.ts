@@ -22,6 +22,7 @@ import { ApiError } from './http.js'
 import { isPaidPlan, isTeamPlan } from '../../shared/plans.js'
 import { asAccountProfile } from '../../shared/profile.js'
 import { anchorDraft, emptyAnchorOverlay, placedAnchor, rotatingBluetoothAddresses, solveAnchor } from '../../shared/anchor.js'
+import { mergeStationaryFixes } from '../../shared/stationary.js'
 import { requireOperatingAccount } from './access.js'
 import { createApiToken, handleReadApi } from './readApi.js'
 import { findingsArchiveFor } from './findingsArchiveData.js'
@@ -632,7 +633,7 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
       rooms: map.snapshot.rooms,
       movers: map.snapshot.movers,
       anchor: overlay.anchor,
-      fixes: overlay.fixes,
+      fixes: mergeStationaryFixes(overlay.fixes, map.snapshot.history ?? []),
       distances: overlay.distances,
     })
     return

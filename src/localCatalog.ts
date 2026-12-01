@@ -15,6 +15,7 @@ import {
 } from '../shared/catalog'
 import { packScanBatches } from '../shared/scanBatch'
 import { emptyAnchorOverlay, type AnchorOverlay } from '../shared/anchor'
+import { mergeStationaryFixes } from '../shared/stationary'
 import { unionPostalCodes } from '../shared/postal'
 import type { MapState, OpenRow, RangeSnapshot } from './types'
 import type { Room } from '../shared/types'
@@ -183,7 +184,7 @@ function presentedView(
       rooms: presented.range.rooms,
       movers: presented.range.movers,
       anchor: overlay.anchor,
-      fixes: overlay.fixes,
+      fixes: mergeStationaryFixes(overlay.fixes, presented.range.history ?? []),
       distances: overlay.distances,
     },
     openRows: presented.openRows,
