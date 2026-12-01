@@ -62,6 +62,7 @@ assert.match(markdown, /heard as open/)
 assert.match(markdown, /High-risk research/)
 assert.match(markdown, /Recorder name appeared: lobby camera/)
 assert.match(markdown, /does not grant access to another account/)
+assert.match(markdown, /observer\.to\/sigint\/1/)
 assert.equal(markdown.includes('share token'), false)
 
 const pack = pciReportText(report, {

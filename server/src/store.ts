@@ -1325,6 +1325,10 @@ export class Store {
     return listReviews(this.db, userId)
   }
 
+  async tombstones(userId: string): Promise<Set<string>> {
+    return tombstoneSet(this.db, userId)
+  }
+
   async saveReview(userId: string, digest: Parameters<typeof saveReview>[2]) {
     return saveReview(this.db, userId, digest)
   }

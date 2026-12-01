@@ -103,5 +103,6 @@ assert.match(markdown, /ada@example.com/)
 assert.match(markdown, /review-1/)
 assert.match(markdown, /aa:bb:cc:dd:ee:10/)
 assert.match(markdown, /not a shared link/)
+assert.match(markdown, /observer\.to\/sigint\/1/)
 
 console.log('evidence checks passed')

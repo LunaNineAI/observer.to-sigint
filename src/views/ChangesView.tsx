@@ -22,11 +22,13 @@ import { sessionToken } from '../session'
 
 export function ChangesView({
   focusId = null,
+  paid = false,
   dispositions,
   onDisposition,
   onOpen,
 }: {
   focusId?: string | null
+  paid?: boolean
   dispositions: Disposition[]
   onDisposition: (kind: DispositionKind, id: string, status: DispositionStatus | null, note: string) => Promise<void>
   onOpen: (radio: ReviewRadio) => void
@@ -116,6 +118,9 @@ export function ChangesView({
         {!sample && (
           <div className="actions">
             <button type="button" onClick={() => void build()} disabled={busy}>{busy ? 'Building…' : digest ? 'Build again' : 'Build review'}</button>
+            <button type="button" onClick={() => void downloadArchive(paid, setError)}>
+              {paid ? 'Download findings archive' : 'Findings archive is on Pro'}
+            </button>
             {reviewId && (
               <>
                 <button type="button" onClick={() => void download(reviewId, 'md')}>Download review</button>
@@ -278,6 +283,26 @@ function openNetworkText(row: ReviewOpen): string {
 
 function countLabel(count: number, singular: string, plural = `${singular}s`): string {
   return `${count} ${count === 1 ? singular : plural}`
+}
+
+async function downloadArchive(paid: boolean, setError: (message: string) => void) {
+  if (!paid) {
+    setError('The findings archive is on Pro and Team.')
+    return
+  }
+  try {
+    const blob = await api.findingsArchive()
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'findings.zip'
+    link.click()
+    URL.revokeObjectURL(url)
+    track('findings_archive_downloaded')
+    setError('')
+  } catch (reason: unknown) {
+    setError(reason instanceof Error ? reason.message : 'The archive could not be downloaded')
+  }
 }
 
 async function download(id: string, kind: 'md' | 'csv') {

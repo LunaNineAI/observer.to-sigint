@@ -1,6 +1,7 @@
 import { accessPointByBssid, groupAccessPoints, groupAdvertisers, type AccessPoint } from './accessPoints.js'
 import { catalogBundleCsv } from './csv.js'
 import { gpsGround, plottedHeight } from './height.js'
+import { sigintFence, sigintRecord, type SigintRecord } from './sigintMap.js'
 import type { CellRecord, DeviceEnrichment, DeviceRecord, NetworkRecord, Room } from './types.js'
 
 export interface CatalogExtras {
@@ -139,6 +140,65 @@ function span(values: string[]): { first: string | null; last: string | null } {
   }
 }
 
+function research(enrichment: DeviceEnrichment | null | undefined): { cisaKev?: boolean; risk?: string } {
+  if (!enrichment) return {}
+  return {
+    cisaKev: enrichment.vulnerabilities.some((item) => item.cisaKev),
+    risk: enrichment.risk.level,
+  }
+}
+
+export function catalogSigintRecords(records: NetworkRecord[], extras: CatalogExtras = {}): SigintRecord[] {
+  const devices = extras.devices ?? []
+  const cells = extras.cells ?? []
+  const rooms = extras.rooms ?? []
+  return [
+    ...records.map((record) => sigintRecord({
+      kind: 'wifi',
+      id: record.bssid,
+      label: record.hidden || !record.ssid ? 'Hidden' : record.ssid,
+      ssid: record.ssid,
+      bssid: record.bssid,
+      security: record.security,
+      channel: record.channel,
+      rssi: record.bestRssi,
+      lat: record.bestLat,
+      lon: record.bestLon,
+      firstSeen: record.firstSeen,
+      lastSeen: record.lastSeen,
+      ...research(record.enrichment),
+    })),
+    ...devices.map((device) => sigintRecord({
+      kind: 'bluetooth',
+      id: device.address,
+      label: device.name?.trim() || 'Unnamed advertiser',
+      rssi: device.bestRssi,
+      lat: device.bestLat,
+      lon: device.bestLon,
+      firstSeen: device.firstSeen,
+      lastSeen: device.lastSeen,
+      ...research(device.enrichment),
+    })),
+    ...cells.map((cell) => sigintRecord({
+      kind: 'cell',
+      id: cell.key,
+      label: `${cell.radio.toUpperCase()} ${cell.cellId}`.trim(),
+      rssi: cell.bestRssi,
+      lat: cell.bestLat,
+      lon: cell.bestLon,
+      firstSeen: cell.firstSeen,
+      lastSeen: cell.lastSeen,
+    })),
+    ...rooms.map((room) => sigintRecord({
+      kind: 'room',
+      id: room.id,
+      label: room.originLabel,
+      lat: room.lat,
+      lon: room.lon,
+    })),
+  ]
+}
+
 async function sha256(text: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
@@ -163,6 +223,8 @@ export async function catalogForensicsMarkdown(
   const accessPointOf = accessPointByBssid(accessPoints)
   const parts = [
     '# Digital forensics report',
+    '',
+    sigintFence({ kind: 'catalog', generatedAt, records: catalogSigintRecords(records, extras) }),
     '',
     `Generated: ${shown(generatedAt)}`,
     '',

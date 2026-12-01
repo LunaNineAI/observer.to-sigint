@@ -2,6 +2,7 @@ import type { Disposition, DispositionStatus } from './disposition.js'
 import { dispositionLabel } from './disposition.js'
 import { boundaryLabel, siteDiff, type HeardBeacon, type SiteEvent, type SiteRecord } from './sites.js'
 import { ownedChangeText, type OwnedChange } from './ownedDiff.js'
+import { macId, sigintFence, sigintRecord, type SigintRecord } from './sigintMap.js'
 
 export interface ReportRisk {
   name: string
@@ -45,12 +46,105 @@ function block(title: string, rows: string[]): string[] {
   return [title, '', ...(rows.length ? rows.map(line) : [line('None')]), '']
 }
 
+export function siteReportRecords(report: SiteReport): SigintRecord[] {
+  const diff = siteDiff(report.site)
+  const site = report.site.name
+  const records: SigintRecord[] = []
+  for (const event of report.site.events ?? []) {
+    const radio = (report.site.radios ?? []).find((item) => item.bssid === event.bssid)
+    records.push(sigintRecord({
+      kind: event.kind,
+      id: event.bssid,
+      label: event.detail,
+      ssid: event.ssid,
+      bssid: macId(event.bssid),
+      channel: event.channel ?? undefined,
+      site,
+      severity: event.severity,
+      firstSeen: radio?.firstSeen ?? event.at,
+      lastSeen: radio?.lastSeen ?? event.at,
+    }))
+  }
+  for (const beacon of [...diff.heardAndExpected, ...diff.heardNotListed]) {
+    records.push(heardRecord(site, beacon, diff.heardNotListed.includes(beacon) ? 'not_listed' : 'heard'))
+  }
+  for (const claim of diff.expectedMissing) {
+    records.push(sigintRecord({
+      kind: 'missing',
+      id: claim.bssid ?? claim.ssid,
+      label: claim.ssid.trim() || 'Hidden network',
+      ssid: claim.ssid,
+      bssid: macId(claim.bssid),
+      security: claim.baseline,
+      site,
+    }))
+  }
+  for (const change of diff.securityChanges) {
+    records.push(sigintRecord({
+      kind: 'security',
+      id: change.beacon.bssid,
+      label: `${change.beacon.ssid.trim() || 'Hidden network'} heard as ${change.beacon.security}, baseline ${change.baseline}`,
+      ssid: change.beacon.ssid,
+      bssid: macId(change.beacon.bssid),
+      security: change.beacon.security,
+      channel: change.beacon.channel ?? undefined,
+      rssi: change.beacon.rssi ?? undefined,
+      site,
+    }))
+  }
+  for (const row of report.openNetworks) {
+    records.push(sigintRecord({ kind: 'open', label: row.label, security: row.security, site }))
+  }
+  for (const row of report.highRisk) {
+    records.push(sigintRecord({
+      kind: 'high_risk',
+      id: row.name,
+      label: row.reason,
+      site,
+      risk: 'high',
+    }))
+  }
+  for (const row of report.dispositions) {
+    records.push(sigintRecord({
+      kind: 'disposition',
+      id: row.name,
+      label: [dispositionLabel(row.status), row.note].filter(Boolean).join('. '),
+      site,
+    }))
+  }
+  for (const change of report.ownedChanges) {
+    records.push(sigintRecord({
+      kind: change.kind,
+      id: change.ip,
+      label: ownedChangeText(change),
+      site,
+    }))
+  }
+  return records
+}
+
+function heardRecord(site: string, beacon: HeardBeacon, kind: 'heard' | 'not_listed'): SigintRecord {
+  return sigintRecord({
+    kind,
+    id: beacon.bssid,
+    label: beacon.ssid.trim() || (kind === 'not_listed' ? 'Hidden network' : beacon.bssid),
+    ssid: beacon.ssid,
+    bssid: macId(beacon.bssid),
+    security: beacon.security,
+    channel: beacon.channel ?? undefined,
+    rssi: beacon.rssi ?? undefined,
+    site,
+  })
+}
+
 export function siteReportMarkdown(report: SiteReport): string {
   const diff = siteDiff(report.site)
   const walked = report.site.lastWalk?.walkedAt ?? 'not walked yet'
   const claimed = report.site.claims.filter((claim) => claim.bssid).length
   return [
     `# ${report.site.name}`,
+    '',
+    sigintFence({ kind: 'site_report', generatedAt: report.generatedAt, records: siteReportRecords(report) }),
     '',
     'Observer.to site report. This pack is an export of one site on the signed-in account. It does not grant access to another account.',
     '',

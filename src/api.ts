@@ -267,6 +267,7 @@ export const api = {
     request('/api/review', { method: 'POST' }).then((response) => response.json()),
   reviewFile: (id: string, kind: 'md' | 'csv'): Promise<Blob> =>
     request(`/api/review.${kind}?id=${encodeURIComponent(id)}`).then((response) => response.blob()),
+  findingsArchive: (): Promise<Blob> => request('/api/findings.zip').then((response) => response.blob()),
   score: async (): Promise<AccountScore> => request('/api/score').then((response) => response.json()),
   track: async (): Promise<TrackFix[]> => {
     const body = await request('/api/track').then((response) => response.json() as Promise<{ fixes: TrackFix[] }>)

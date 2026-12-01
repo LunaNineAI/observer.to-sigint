@@ -769,6 +769,7 @@ export function App() {
       {tab === 'changes' && (
         <ChangesView
           focusId={focusId}
+          paid={paidAccount(account)}
           dispositions={dispositions}
           onDisposition={saveDisposition}
           onOpen={(radio) => {

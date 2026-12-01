@@ -22,6 +22,7 @@ import { isPaidPlan, isTeamPlan } from '../../shared/plans.js'
 import { asAccountProfile } from '../../shared/profile.js'
 import { requireOperatingAccount } from './access.js'
 import { createApiToken, handleReadApi } from './readApi.js'
+import { findingsArchiveFor } from './findingsArchiveData.js'
 import { siteReportFor, siteReportPdfFor } from './siteReportData.js'
 import { Store, type ScanInput } from './store.js'
 import type { PlaceInfo, ScanAp, ScanCell, ScanDevice } from './types.js'
@@ -822,6 +823,13 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
   if (req.method === 'POST' && url.pathname === '/api/ask') {
     if (!paid) throw new ApiError(402, 'subscription required')
     send(res, 200, await askAccount(store, dataUser, JSON.parse(await readBody(req)) as unknown, undefined, scope.billingUserId))
+    return
+  }
+  if (req.method === 'GET' && url.pathname === '/api/findings.zip') {
+    if (!paid) throw new ApiError(402, 'subscription required')
+    const zip = await findingsArchiveFor(store, dataUser, user.email)
+    res.setHeader('Content-Disposition', 'attachment; filename="findings.zip"')
+    send(res, 200, Buffer.from(zip), 'application/zip')
     return
   }
   if (req.method === 'GET' && url.pathname === '/api/export.csv') {

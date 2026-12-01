@@ -1,7 +1,7 @@
 # Privacy Policy
 
 Last updated: 30 November 2026
-Version: 2026-11-30.2
+Version: 2026-11-30.3
 
 This policy explains what Observer.to stores, who can see it, and how to delete it. It covers the Mac app, the Android app, the website, and the account API. Read it with the Terms of Service. You must accept the current version of both before an app opens your data or the website shows stored data.
 
@@ -100,7 +100,7 @@ Server logs may keep operational errors for as long as the host keeps process lo
 
 ## 9. Deletion and access
 
-Delete all data in the app removes your scans and the records described in the Terms from the device and, when the server is reachable, from the server. You can also delete one drive, one Wi-Fi radio, or one Bluetooth advertiser, and you can revoke a session. You can export a CSV of your beacon catalog while you are signed in. On Pro or Team you can also download a markdown report of the catalog, the PCI DSS 11.2.1 PDF and markdown report of one site, and a markdown or CSV file of one stored review. A read API token is stored as a hash, shown once, and can be revoked. The review file includes the time it was built and your email. It is a download, not a link someone else can open.
+Delete all data in the app removes your scans and the records described in the Terms from the device and, when the server is reachable, from the server. You can also delete one drive, one Wi-Fi radio, or one Bluetooth advertiser, and you can revoke a session. You can export a CSV of your beacon catalog while you are signed in. On Pro or Team you can also download a markdown report of the catalog, the PCI DSS 11.2.1 PDF and markdown report of one site, a markdown or CSV file of one stored review, and a zip archive of every current finding. A read API token is stored as a hash, shown once, and can be revoked. The review file and the findings archive include the time they were built and your email. Each file is a download, not a link someone else can open. Observer.to does not send the archive to an agency.
 
 You may ask for a copy of the email and acceptance record associated with your account by using the contact below.
 

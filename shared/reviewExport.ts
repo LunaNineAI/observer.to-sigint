@@ -1,4 +1,63 @@
 import type { WeeklyReview } from './review.js'
+import { macId, sigintFence, sigintRecord, type SigintRecord } from './sigintMap.js'
+
+export function reviewSigintRecords(digest: WeeklyReview): SigintRecord[] {
+  return [
+    ...(digest.newRadios ?? []).map((row) => sigintRecord({
+      kind: row.kind,
+      id: row.id,
+      label: row.label,
+      bssid: row.kind === 'ap' ? macId(row.id) : undefined,
+      lat: row.lat,
+      lon: row.lon,
+      firstSeen: row.firstSeen,
+    })),
+    ...digest.openNetworks.map((row) => sigintRecord({
+      kind: 'open',
+      label: row.name,
+      security: row.security,
+      lastSeen: row.lastSeen,
+    })),
+    ...digest.highRisk.map((row) => sigintRecord({
+      kind: 'high_risk',
+      id: row.id ?? undefined,
+      label: row.reason,
+      risk: 'high',
+    })),
+    ...(digest.siteFindings ?? []).map((row) => sigintRecord({
+      kind: row.kind,
+      id: row.detail,
+      label: row.label,
+      bssid: macId(row.detail),
+      site: row.site,
+    })),
+    ...(digest.siteEvents ?? []).map((row) => sigintRecord({
+      kind: row.kind,
+      id: row.bssid,
+      label: row.label,
+      bssid: macId(row.bssid),
+      site: row.site,
+      severity: row.severity,
+      firstSeen: row.at,
+    })),
+    ...(digest.ownedChanges ?? []).map((row) => sigintRecord({
+      kind: 'owned',
+      label: row.text,
+    })),
+    ...(digest.occupantAlerts ?? []).map((row) => sigintRecord({
+      kind: 'occupant',
+      label: row.detail,
+      site: row.site,
+      firstSeen: row.at,
+    })),
+    ...(digest.overdueWalks ?? []).map((row) => sigintRecord({
+      kind: 'walk',
+      label: `due ${row.dueAt}`,
+      site: row.site,
+      lastSeen: row.walkedAt ?? undefined,
+    })),
+  ]
+}
 
 export function reviewMarkdown(input: {
   email: string
@@ -12,6 +71,8 @@ export function reviewMarkdown(input: {
   if (remainder > 0) radios.push(`- ${remainder} more`)
   return [
     '# Observer.to review',
+    '',
+    sigintFence({ kind: 'review', generatedAt: input.builtAt, records: reviewSigintRecords(digest) }),
     '',
     `Account: ${input.email}`,
     `Built: ${input.builtAt}`,

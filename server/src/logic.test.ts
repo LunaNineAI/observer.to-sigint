@@ -702,6 +702,7 @@ const forensicsExtras = { devices: [beaconAgain], cells: [], rooms: [] }
 const report = await catalogForensicsMarkdown([forensicsNetwork], forensicsExtras, '2026-01-02T00:00:00.000Z')
 const reportHash = createHash('sha256').update(catalogBundleCsv([forensicsNetwork], forensicsExtras)).digest('hex')
 assert.match(report, /^# Digital forensics report/)
+assert.match(report, /observer\.to\/sigint\/1/)
 assert.ok(report.includes('aa:bb:cc:dd:ee:01'))
 assert.ok(report.includes('aa:bb:cc:00:00:10'))
 assert.ok(report.includes(`SHA-256 of the companion CSV: ${reportHash}`))
