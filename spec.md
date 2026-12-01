@@ -1,0 +1,496 @@
+# Observer.to specification
+
+This specification defines each application capability as a module. It describes the information that feeds the observer and the records that populate it. It does not specify screens, controls, layout, or visual design.
+
+Implementation notes, source files, hardware, and the polish ranking are in [CAPABILITY-MAP.md](CAPABILITY-MAP.md). Where this document and that map disagree about behavior, the map describes the current code and this document is the contract that code is aiming at. Today they agree.
+
+The product records public wireless beacons and the observer's own position around a place the account is responsible for. It does not join another party's network, capture data frames, test credentials, or read cellular subscriber identity.
+
+## Feature list
+
+| Id | Module | Category | Information product |
+| --- | --- | --- | --- |
+| M1 | Sweep clock | Signal | When the next sweep is due |
+| M2 | Position fix | Signal | Where the observer was, and how it was moving |
+| M3 | Wi-Fi beacon survey | Signal | One reading per visible access-point radio |
+| M4 | Bluetooth advertisement survey | Signal | One reading per public advertiser |
+| M5 | Handset cell survey | Signal | Tower identity the handset is already measuring |
+| M6 | Remote identification | Signal | Aircraft identity carried in a public broadcast |
+| M7 | Channel load | Signal | Optional congestion fields from a beacon |
+| M8 | Sweep journal and catalog merge | Pipeline | The account's lasting radio catalog |
+| M9 | Radio identity | Network | One access point or advertiser, across radios |
+| M10 | Security classification | Network | A single security label, and the open set |
+| M11 | Best fix and place | Network | A pin and a postal description |
+| M12 | Range picture | Network | Positions relative to the observer |
+| M13 | Anchor calibration | Network | A fitted range model for one sitting |
+| M14 | Floor and volume | Network | Height and a spatial arrangement |
+| M15 | Site | Network | A place, its claimed radios, and its walks |
+| M16 | Rogue radio | Network | Findings against a site claim |
+| M17 | Owned-network inventory | Network | Hosts on a network the account owns |
+| M18 | Local host posture | Network | This computer's configuration, never uploaded |
+| M19 | Rooms | Subject | Enclosures inferred from who is heard together |
+| M20 | Motion | Subject | Approach, recession, or travel of a radio |
+| M21 | Body shadow | Subject | A room-level flag that a body crossed several links |
+| M22 | Rotating addresses | Subject | One physical radio behind successive addresses |
+| M23 | Occupancy | Subject | Presence and a coarse body class from channel state |
+| M24 | Enrichment | Analysis | Public identity, support, and risk for a named radio |
+| M25 | Account questions | Analysis | An answer drawn only from this account's records |
+| M26 | Review and export | Analysis | A folded report and portable copies of it |
+| M27 | Disposition | Analysis | A human decision attached to a finding |
+| M28 | Search | Analysis | Hits across the catalog, still inside the account |
+| M29 | Reputation | Analysis | Points for resurveying, not a new observation |
+| M30 | Fixture feed | Analysis | A stand-in catalog when no radio is present |
+
+## Shared records
+
+Modules pass these records. Names are conceptual. A language may use structs, documents, or tables.
+
+**Fix.** Time, latitude, longitude, horizontal accuracy, altitude, vertical accuracy, barometric height relative to the start of the drive, and ground speed. Any field may be absent.
+
+**Sweep.** One observation instant: a fix, whether Wi-Fi, Bluetooth, and cellular sensing were on, the Wi-Fi readings, the Bluetooth readings, the cell readings, and any remote-identification hits parsed from those readings.
+
+**Radio.** The merged history of one Wi-Fi BSSID, one Bluetooth advertiser, or one cell. It keeps the latest reading, the strongest reading, the fix at each of those moments, first and last time heard, and how many times it has been heard.
+
+**Catalog.** The account's radios, the recent sweep history, inferred rooms, inferred motion, sites, and enrichment already fetched. Every catalog belongs to one account. Other accounts cannot read it.
+
+**Site.** A named boundary, the radios the account claims there, the walks through it, and the events raised inside it.
+
+A drive is a sequence of sweeps from one scanner. The scanner keeps a local journal and uploads sweeps in batches. The catalog is updated by folding each new sweep into the previous catalog. The same fold can run on the device, so the observer can show a journal that has not been uploaded yet.
+
+## M1. Sweep clock
+
+**Category.** Signal intelligence.
+
+**Populates.** The time of the next sweep. It does not itself add a radio.
+
+**Inputs.** The observer's current ground speed, or an unknown speed.
+
+**How it works.** While the observer is still, walking, or running, sweep every three seconds. Above a run, shorten the period in proportion to speed so the distance between sweeps stays roughly constant. Never sweep faster than ten times a second. An unknown speed uses the three-second period.
+
+**Output.** A period in seconds.
+
+**Boundaries.** The clock does not decide what a sweep contains. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#gps-altitude-speed-and-the-scan-clock).
+
+## M2. Position fix
+
+**Category.** Signal intelligence.
+
+**Populates.** The track, the pin attached to every radio heard in that sweep, and the travel class of each leg.
+
+**Inputs.** The observer's own positioning receiver: satellite fix, barometer if the device has one, and the receiver's speed.
+
+**How it works.** Attach the fix to the sweep. Remember the lowest confident altitude as the local ground. Classify the leg since the previous fix as still, walk, drive, or fly. Drop the leg when the gap is longer than half an hour, the jump is farther than a few hundred meters, or the reported speed disagrees with the speed implied by the two fixes. Those dropped legs are not one outing.
+
+**Output.** A fix on the sweep, a travel class and a distance for the accepted leg, and an updated ground height.
+
+**Boundaries.** This is the observer's own receiver. It is not a position taken from another device. Vertical accuracy worse than about one story is too uncertain for a floor. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#gps-altitude-speed-and-the-scan-clock).
+
+## M3. Wi-Fi beacon survey
+
+**Category.** Signal intelligence.
+
+**Populates.** The Wi-Fi readings on a sweep, which M8 merges into radios.
+
+**Inputs.** The device Wi-Fi radio's view of beacon frames. No association.
+
+**How it works.** For each visible beacon, record the network name, the radio address, received power, channel, band, channel width, security capability bits, Wi-Fi generation, vendor prefixes, multi-link fields when present, and congestion fields when present. A hidden name is stored as hidden, not invented. Collapse duplicate radios inside one sweep to a single reading.
+
+**Output.** A list of Wi-Fi readings on the sweep.
+
+**Boundaries.** Do not capture data frames, do not record deauthentication frames, and do not attempt to join. A beacon is used because it is already a public broadcast. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#wi-fi-beacon-survey).
+
+## M4. Bluetooth advertisement survey
+
+**Category.** Signal intelligence.
+
+**Populates.** The Bluetooth readings on a sweep, which M8 merges into radios.
+
+**Inputs.** Public advertisements. No connection and no pairing.
+
+**How it works.** For each advertisement, record an identifier, whether that identifier is a public hardware address or a rotating one, the advertised name, received power, transmit power when the advertisement includes it, and service identifiers. If the platform does not reveal the hardware address, keep the stable identifier the platform gives this scanner, and do not pretend it is a hardware address. If the address is visible and locally administered, mark it random.
+
+**Output.** A list of Bluetooth readings on the sweep.
+
+**Boundaries.** Do not read connection contents. Names and service identifiers may later be sent for enrichment. Full addresses stay in the account record. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#bluetooth-advertisement-survey).
+
+## M5. Handset cell survey
+
+**Category.** Signal intelligence.
+
+**Populates.** Cell radios, and a coarse tower region once the observer has moved.
+
+**Inputs.** The identities and signal levels the handset already uses to display service: radio generation, country and network codes, tracking area, cell identity, physical cell id, received power, whether the cell is the serving cell, and timing advance when the modem reports it.
+
+**How it works.** Record those fields. Do not record a subscriber identity and do not demodulate traffic. Estimate a tower position only after readings of the same cell come from fixes that are far enough apart. Each reading is a range circle: timing advance when present, otherwise a coarse curve from received power. Keep the intersection that best fits the other readings, and keep the residual as the error. One sitting, or a spread that is too small, leaves the tower position unknown.
+
+**Output.** Cell readings on the sweep, and on the merged radio an optional tower pin with an error radius.
+
+**Boundaries.** A device with no cellular modem records cellular sensing as off and contributes no cells. The range is a region, not a surveyed coordinate. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#handset-cell-identity).
+
+## M6. Remote identification
+
+**Category.** Signal intelligence.
+
+**Populates.** Aircraft hits that occupancy and the review can place inside a site.
+
+**Inputs.** Vendor fields inside a Wi-Fi beacon, or service data inside a Bluetooth advertisement, when they carry a public remote-identification payload.
+
+**How it works.** If the payload is present, lift aircraft identity, position, altitude, and speed to the extent those fields are filled. Attach the hit to the sweep and note which transport carried it. A payload with no coordinates remains a channel hit only.
+
+**Output.** Zero or more remote-identification hits on the sweep.
+
+**Boundaries.** Do not transmit, and do not query the aircraft. The air-sweep model used with occupancy understands the 2.4 and 5 GHz bands. It ignores 6 GHz even if a beacon on that band is stored by M3. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#remote-id-on-a-beacon-or-advert).
+
+## M7. Channel load
+
+**Category.** Signal intelligence.
+
+**Populates.** An optional load line on a Wi-Fi radio.
+
+**Inputs.** Congestion fields already collected by M3: associated-station count, channel utilization, admission capacity.
+
+**How it works.** If none of the three are present, produce nothing. If any are present, keep them on the radio and format a short factual line. Utilization is a fraction of the beacon's full-scale value, not a measurement the observer made itself.
+
+**Output.** The load line, or an empty result.
+
+**Boundaries.** This is not a traffic capture. Many beacons omit the fields. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#channel-load).
+
+## M8. Sweep journal and catalog merge
+
+**Category.** Pipeline. Every later module reads the catalog this module writes.
+
+**Populates.** The account catalog that the rest of the product reads.
+
+**Inputs.** Sweeps from M3, M4, M5, and M6, each stamped by M1 and M2. An existing catalog.
+
+**How it works.** Append the sweep to a local journal before upload so a delay does not drop it. Upload in batches. Folding a sweep into a radio keeps the latest values, and replaces the best received power and the best fix only when the new reading is stronger. The fix on that sweep becomes the location of the reading. Recompute rooms and motion from the recent history after the fold. The same fold on the device and on the account must agree. A sweep that was already stored is a no-op.
+
+**Output.** An updated catalog: radios, recent history, rooms, and motion.
+
+**Boundaries.** The journal is per scanner. The catalog is per account. Delete-all removes that account's radios, sweeps, names, and imports, on the device and on the account. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#how-it-is-built).
+
+## M9. Radio identity
+
+**Category.** Network mapping.
+
+**Populates.** Access-point groups, advertiser groups, and the set of radios heard for the first time.
+
+**Inputs.** Merged Wi-Fi and Bluetooth radios from M8.
+
+**How it works.** Treat two Wi-Fi addresses as one router when they differ only in the way vendors derive virtual radios from one base address, or when a multi-link beacon names them as affiliated. Treat Bluetooth radios that advertise the same name and whose best fixes lie near each other as one advertiser. Compare the grouped set with the grouped set already known. The difference is the newly heard set.
+
+**Output.** Groups, each with a stable id and a display name, and the newly heard subset.
+
+**Boundaries.** Two far-apart networks with the same name stay two groups. A newly heard group is an arrival candidate for M16. It is not by itself a rogue finding. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#access-point-and-advertiser-identity).
+
+## M10. Security classification
+
+**Category.** Network mapping.
+
+**Populates.** One security label on each Wi-Fi radio, and the set of radios that are open to association.
+
+**Inputs.** The capability text and security-type list from M3.
+
+**How it works.** Map the bits onto one label, in this order of preference: enterprise, WPA3, WPA2, WPA, OWE, WEP, otherwise open. Group the open and OWE radios by name. A hidden radio stays its own row. Keep the strongest reading and the latest time heard for the group.
+
+**Output.** A label per radio, and the open set.
+
+**Boundaries.** OWE is encrypted and unauthenticated, so it belongs in the open set. WEP stays distinct because the cipher is weak, not because a key was tested. Do not associate. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#security-label-and-the-open-list).
+
+## M11. Best fix and place
+
+**Category.** Network mapping.
+
+**Populates.** The map pin for each radio, plus an address, postal code, and optional building outline.
+
+**Inputs.** The best fix on a radio from M8. A public geocoder and a public map database.
+
+**How it works.** Place the radio at the fix where it was heard loudest. Ask the geocoder for the address, locality, region, postal code, and ground elevation of that point. Ask the map database for the building outline that contains the point, and for nearby road names. A building outline may later shrink a site circle to the building.
+
+**Output.** A pin, a place description, and an optional outline.
+
+**Boundaries.** The loudest fix is a good pin for a radio that stays still while the observer moves past it. It is a poor pin for a radio that travels with the observer. Place text is only as good as the public sources, and the lookup needs outbound network access from the account service. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#best-fix-map-and-place).
+
+## M12. Range picture
+
+**Category.** Network mapping.
+
+**Populates.** A relative arrangement of the radios currently heard, and a short history of those arrangements.
+
+**Inputs.** Current readings, the position fix, an optional placed anchor from M13, and recent sweeps.
+
+**How it works.** Put the observer at the center. Place a radio the account has pinned at that pin. Place other radios by received-power order around the center. After an anchor is saved, move the center by the change in the observer's fix since the pin was saved, so a wandering satellite fix does not drag the picture. Keep a short tape of distinct frames so the arrangement can be replayed. Frames that look the same are not stored twice.
+
+**Output.** A list of relative positions for one moment, and the tape.
+
+**Boundaries.** This is an ordering picture, not a survey. Absolute meters come from M13 and are capped. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#in-range-layout-and-the-replay-tape).
+
+## M13. Anchor calibration
+
+**Category.** Network mapping.
+
+**Populates.** A fitted path-loss exponent and a range fix for radios heard while the observer was still.
+
+**Inputs.** One access point the operator places at a known spot, received power of radios heard in that sitting, and the observer's fix when it is available.
+
+**How it works.** Convert received power to distance with a log-distance model. Until a sitting is calibrated, assume a typical transmit power and a single indoor exponent, and clamp the distance to room scale. When the operator has placed an anchor and the observer also has a fix, fit the exponent to that known distance, inside a plausible indoor range. Reject samples that disagree with the fix. Use M22 first so a rotating address is not several ranges.
+
+**Output.** An exponent for the sitting, and for each accepted radio a position and a radius.
+
+**Boundaries.** One sitting cannot observe bearing. A fallback that must still draw a pin may park the radio on a stable angle derived from its address. That angle is not a measurement. Beyond room scale the distance saturates on purpose. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#anchor-calibration) and the stationary-placement note in the ranking of [CAPABILITY-MAP.md](CAPABILITY-MAP.md#ranked-from-most-polished-to-least).
+
+## M14. Floor and volume
+
+**Category.** Network mapping.
+
+**Populates.** A floor number for a radio, and a three-dimensional arrangement of observer, radios, rooms, and track.
+
+**Inputs.** Site floor if the operator set one, altitude of the observer and of the radio, horizontal separation, and received power.
+
+**How it works.** A story is ten feet. When both heights are confident, the radio's floor is the site floor plus the rounded story difference. When height is uncertain, treat range that cannot be explained by the horizontal separation as vertical, and drop one floor only when that excess covers at least half a story. Otherwise keep the site floor. Arrange accepted positions in a local east, up, north frame whose origin is the observer.
+
+**Output.** A floor, whether it came from altitude or from received power, and the spatial arrangement.
+
+**Boundaries.** The received-power floor is a hint. The same extra range can be a wall. Uncertain height is drawn on the site floor rather than invented. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#floor-and-the-3d-field).
+
+## M15. Site
+
+**Category.** Network mapping.
+
+**Populates.** The place record that rogue-radio detection, walks, and review all read.
+
+**Inputs.** A name, a boundary, claimed network names and optional radio addresses with a baseline security label, and fixes from sweeps that fall inside the boundary.
+
+**How it works.** A boundary is either a circle or a corridor walked by the observer. The default circle is a city block. The operator may tighten it, including to a building outline from M11. A claim is the allowlist: a name, the radios that are allowed to advertise it, and the security those radios should meet. A walk is the path of fixes inside the boundary, retained at a limited point count. The operator sets how often a walk is due. Radios heard inside the boundary are remembered, including arrival, departure, and a small area for an unclaimed radio once several separated samples exist.
+
+**Output.** The site, its claims, its walks, its heard radios, and a due time for the next walk.
+
+**Boundaries.** A beacon is "at this place" only inside the boundary. A second band of a claimed router is the same router, not a stranger. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#site-boundary-claims-and-walks).
+
+## M16. Rogue radio
+
+**Category.** Network mapping.
+
+**Populates.** Site events and the arrival notices a review can send.
+
+**Inputs.** A site from M15, a beacon from M3, and the router identity from M9.
+
+**How it works.** A beacon is an evil twin when its name is claimed and its radio address is neither a claimed address nor a sibling of one. A claimed radio that changes channel, or that is heard open or as WEP against a stronger baseline, is a finding. An unclaimed open network inside the boundary is its own finding. Each finding has a severity and a time. The first sighting of an evil twin or of a new radio can be emitted immediately. The rest wait for the review in M26.
+
+**Output.** Events attached to the site, and immediate notices for the severe arrivals.
+
+**Boundaries.** The name is not the identity. The radio address is. Do not associate, and do not test whether the radio would accept a password. A site with no claims cannot raise an evil twin. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#rogue-radio-evil-twin-channel-open-wep).
+
+## M17. Owned-network inventory
+
+**Category.** Network mapping.
+
+**Populates.** A host list for a network the account owns, and the changes since the previous list.
+
+**Inputs.** The scanner must already be joined to that network. A separate consent, distinct from the account sign-in, must be on. The local address table, announcements hosts make on that network, and the previous inventory.
+
+**How it works.** List the host addresses of the local subnet. Note which ones answer and the names they announce. Remember hardware addresses the local network stack has already learned. Classify a host as a recorder only from its announced name and from announced recorder services. Diff the new list against the previous one: new address, new announced name, recorder classification appeared, recorder classification disappeared. Store the list on the account so only that account can read it.
+
+**Output.** An inventory, and a list of changes.
+
+**Boundaries.** Run this only on a network the account owns or is allowed to inventory. Do not open video, do not try passwords, and do not record traffic. A scanner that is not joined produces nothing. The phone is the collector. A desktop scanner is not required to implement collection, but it must accept the same inventory record if one is uploaded. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#owned-lan-inventory).
+
+## M18. Local host posture
+
+**Category.** Network mapping.
+
+**Populates.** A posture report that stays on the computer that produced it.
+
+**Inputs.** Local configuration of that computer: persistence entries, login items, scheduled tasks, kernel and system extensions, and the on/off state of the platform's own security switches.
+
+**How it works.** Read those facts. Flag entries whose labels or programs match known unwanted software, or whose shape is unusual for a persistence entry. Separately, read a fixed checklist of security switches and, when the operator asks, apply the secure value of each switch the operator is allowed to change. Do not upload the report. On startup, discard any older local logs of processes or connections so those logs are not part of the product.
+
+**Output.** A report of checks and findings, and a checklist result. Both remain on the device. Search on that device may index them.
+
+**Boundaries.** This is a checklist of one computer, not a scan of the network. Several switches require an administrator. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#this-mac-kept-on-the-mac).
+
+## M19. Rooms
+
+**Category.** Subject mapping.
+
+**Populates.** Room records on the catalog: who shares an enclosure, and whether that enclosure is a room, a hallway, or outside.
+
+**Inputs.** Recent sweeps from M8, at most a few dozen.
+
+**How it works.** Bluetooth advertisers heard in the same sweep are one group. A Wi-Fi radio that stays loud and steady across most of those sweeps becomes the group's origin. If no such radio exists, the group stays a Bluetooth room. Sweeps with no Bluetooth fall through to a shared cell, then to the position fix. Label the group from how far the observer moved and how the signals behaved.
+
+**Output.** Rooms, each with members, an origin, and an enclosure kind.
+
+**Boundaries.** Co-hearing works where walls separate signals. It fails in an open plan and when the observer is the thing that moved. A room is a picture of recent sweeps, not a long-term identity of a person. Nothing in this module attaches a legal name to anyone. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#rooms-from-who-is-heard-together).
+
+## M20. Motion
+
+**Category.** Subject mapping.
+
+**Populates.** Motion tracks on the catalog.
+
+**Inputs.** Recent sweeps, rooms from M19, and the path-loss distance from M13.
+
+**How it works.** For each Bluetooth advertiser, Wi-Fi radio, and cell, turn received power into a rough distance and split the series into short spans. If the observer is still and the distance rises or falls smoothly, the track is approaching or receding, and the speed is only a lower bound along the link. If the observer's own fix is moving, and more than one radio agrees, the speed is ground speed: faster than a run is a vehicle, otherwise the label is "person or vehicle." A Bluetooth span whose distances move with a Wi-Fi span in the same sweeps is one track with both radios. The observer's own speed is a track of this device.
+
+**Output.** Tracks with a label, a room when one matches, a speed, and whether that speed is ground speed or a radial lower bound.
+
+**Boundaries.** Motion across the link is invisible to received power, which is why a radial speed is a lower bound. Received power does not separate a person from a slow vehicle, so the ground label stays ambiguous below a run. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#motion-of-a-radio-and-of-this-device).
+
+## M21. Body shadow
+
+**Category.** Subject mapping.
+
+**Populates.** At most one extra track on a room.
+
+**Inputs.** A room from M19 whose members are already classified as fixed, and the received-power series of those members while the observer is still.
+
+**How it works.** If at least three fixed members all jump by a large step, and no approach or recession track already explains them, emit one body-shadow track for that room.
+
+**Output.** One room-level track, or nothing.
+
+**Boundaries.** There is no count and no identity. One jumpy device is not enough. A door or an appliance can false the flag. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#body-shadow).
+
+## M22. Rotating addresses
+
+**Category.** Subject mapping.
+
+**Populates.** Groups of addresses that ranging and display should treat as one radio.
+
+**Inputs.** Wi-Fi and Bluetooth readings from a still observer.
+
+**How it works.** Link two locally administered addresses when their received power is steady, they do not overlap in time, and the gap between them is short. Store a confidence on the group. Use the group so M13 does not range the same radio twice. Do not use the group as an identity across days, and do not award reputation points for Bluetooth addresses.
+
+**Output.** Groups of addresses, each with a confidence.
+
+**Boundaries.** Two people standing together can be linked by mistake. Modern address randomization is what makes a long track fail. This module does not try to defeat randomization beyond the still, short-gap case. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#rotating-addresses-collapsed-to-one-radio).
+
+## M23. Occupancy
+
+**Category.** Subject mapping.
+
+**Populates.** A per-room roster and occupant alerts.
+
+**Inputs.** Frames from sensing nodes the operator has allowlisted. Each frame carries a node id, antenna and subcarrier samples, received power, and a sequence number. Also the remote-identification hits from M6, and rooms the operator defines as lists of node ids with an expected roster.
+
+**How it works.** Ignore any sender that is not allowlisted, and ignore oversized frames. Turn the phase of the strongest subcarriers into a motion score. Calibrate an empty scene, then call presence only after the score stays well above that empty scene for several frames in a row. A sudden received-power step together with a high score is interference, not a person. Classify a present body from the rhythm of the score: a walking cadence, a faster smaller motion, a very steady emitter, or unknown when the bands overlap. Confidence is never higher than medium. Count bodies in a room from nodes whose rhythms differ. A count above the room or organization cap, or an unknown body in a room that asked to be told, is an alert. A remote-identification hit inside the site is a drone on the same roster.
+
+**Output.** A snapshot per room, drone hits, and alerts. Alerts may be folded into M26.
+
+**Boundaries.** This module needs nodes that are not part of the phone or the computer. The computer only listens. It does not identify a person. The current application defines the record and the listener. It does not place the roster on the main observer surface. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#csi-occupancy).
+
+## M24. Enrichment
+
+**Category.** Analysis.
+
+**Populates.** A public-source dossier and a risk level on a named Wi-Fi or Bluetooth radio.
+
+**Inputs.** The radio's title, kind, vendor prefixes, service identifiers, Wi-Fi generation, and whether its address is public or random. Not the full address, not the position, and not the history.
+
+**How it works.** Skip hidden names, names that are only an address, and generic names. Look up the identity in public sources, preferring the maker's support pages, vendor advisories, vulnerability databases, and the known-exploited catalog. Fill manufacturer, model, category, support status, published releases, and vulnerabilities. Cache the lookup, and do not call out again inside the refresh window. Keep a public exploit page only as a labeled link. Do not download its source, payload, or executable content. Assign a high risk only when the identity is strong and the public record shows end of support, known exploitation, or an official latest release that is several years old. Label every release as the latest public release, and every vulnerability as potentially applicable, until a person verifies the installed version. Attach a remediation note that asks for a vendor-supported update and rejects exploit development.
+
+**Output.** A dossier on the radio, a risk level with reasons, and the remediation note.
+
+**Boundaries.** A passive scan cannot see installed firmware. Without the research service configured, this module produces nothing and the rest of the catalog still works. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#enrichment-and-risk).
+
+## M25. Account questions
+
+**Category.** Analysis.
+
+**Populates.** A stored question and answer for this account.
+
+**Inputs.** A question, and an excerpt built from this account's catalog only. An active paid entitlement.
+
+**How it works.** Build the excerpt from the account's own records. Send the question and the excerpt to the language service with an instruction to answer only from that excerpt and to say when the excerpt does not contain the answer. Store the question, the answer, and the excerpt on the account.
+
+**Output.** An answer, or a refusal when the entitlement or the service is absent.
+
+**Boundaries.** The service must not be given another account's records. This module adds no observation. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#questions-about-this-account).
+
+## M26. Review and export
+
+**Category.** Analysis.
+
+**Populates.** A periodic digest, immediate notices already raised by M16, and portable copies of the findings.
+
+**Inputs.** The catalog, site events from M16, enrichment risk from M24, owned-network changes from M17, overdue walks from M15, occupant alerts from M23, and dispositions from M27.
+
+**How it works.** Fold those inputs into one digest: open networks, high-risk radios, counts of new radios, the new radios themselves, site findings and events, owned-network changes, overdue walks, and occupant alerts. Store the digest for every account. When the account is entitled, also deliver it on a weekly schedule, and deliver a critical site finding as soon as it opens. Entitled delivery may be mail or a signed outbound webhook the account configured. Render the same digest as a table, as prose, as a forensic write-up, as a fenced machine-readable block, as a control-assessment document for rogue-access-point review, and as an archive of the current findings.
+
+**Output.** A stored digest, optional deliveries, and the exported documents.
+
+**Boundaries.** The account holder chooses who receives an export. The product does not send the file to an agency on its own. The digest adds no observation. It only folds observations other modules already made. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#weekly-review-alerts-and-exports).
+
+## M27. Disposition
+
+**Category.** Analysis.
+
+**Populates.** A decision on a radio, a cell, a site event, or an owned-network host.
+
+**Inputs.** The target id, a status, and optional note, model, firmware version, assignee, and due day.
+
+**How it works.** Accept only the statuses verified, false match, patched, and accepted. A target with no decision, or with verified, is still open. Any other status closes it. Closing a finding is what M29 counts. The model and firmware recorded here are the operator's verification, which M24 cannot see from a beacon.
+
+**Output.** The decision, stored on the account and attached to the target.
+
+**Boundaries.** A disposition does not change the underlying radio record. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#dispositions).
+
+## M28. Search
+
+**Category.** Analysis.
+
+**Populates.** A grouped list of catalog hits for one query.
+
+**Inputs.** A query string, the local catalog, the account catalog once it has been loaded, and, on the computer that ran M18, that computer's local posture report.
+
+**How it works.** Match the query against names, addresses, and the short text of radios, rooms, sites, findings, owned hosts, and the local posture report. Group hits by the information product they belong to, rank closer title matches first, and cap each group. Do not send the query outside the account.
+
+**Output.** Groups of hits, each hit pointing at a catalog id.
+
+**Boundaries.** Search reads. It does not create observations. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#search).
+
+## M29. Reputation
+
+**Category.** Analysis.
+
+**Populates.** A point total and a title for the account.
+
+**Inputs.** New Wi-Fi radios, new cells, accepted travel distance from M2, a completed site walk, a model and firmware recorded by M27, and a finding closed by M27.
+
+**How it works.** Award points for those events. Cap the points that come from motion on a single day. Award nothing for a Bluetooth address, so a rotating address cannot be farmed. Map the total onto a small set of titles.
+
+**Output.** Points, the counters that produced them, and a title.
+
+**Boundaries.** The score does not change what is recorded. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#reputation-score).
+
+## M30. Fixture feed
+
+**Category.** Analysis.
+
+**Populates.** A catalog-shaped stand-in so the other modules can be read with no radio attached.
+
+**Inputs.** None. The fixture is constant.
+
+**How it works.** When the fixture is selected, every module that reads a catalog reads the fixture instead of a live journal. The fixture includes sweeps, a site, a digest, and an owned-network change, in the same shapes M8 through M26 produce. Leaving the fixture returns the observer to the account catalog.
+
+**Output.** A catalog that satisfies the same records as a live account.
+
+**Boundaries.** The fixture must be obvious as a fixture. It must not be uploaded as if it were a drive. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#demo-replay-and-sessions).
+
+## Account boundary
+
+These rules apply to every module above. They are not a separate sensing feature.
+
+- Every uploaded record belongs to one account. A module must not read or write another account's catalog.
+- The account record is encrypted at rest. Hardware addresses are indexed by a keyed digest so a lookup does not require storing the address in the clear as an index.
+- A session exists only while the observer is open. Catalog modules refuse a caller that has not accepted the current terms and an age requirement.
+- M17 consent is separate. Owning an account does not consent to an owned-network inventory.
+- M18 never uploads.
+- M24 and M25, when they call an external language service, send the narrow excerpt defined in those modules and nothing else.
+
+## What is out of scope
+
+- Screens, navigation, copy, and visual design.
+- Billing, seating, and entitlement, except where M25 and M26 refuse to deliver without an active paid account.
+- Transmitting in a licensed band, capturing cellular subscriber identity, demodulating cellular traffic, capturing Wi-Fi data frames, and testing credentials.
+- Identifying a person from a radio address. Subject modules emit a radio, a room, or a coarse body class only.

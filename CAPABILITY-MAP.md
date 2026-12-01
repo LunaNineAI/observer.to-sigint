@@ -1,0 +1,380 @@
+# Observer.to capability map
+
+Observer.to is a place-scoped observer. A Mac or Android scanner records public wireless beacons and the phone or Mac's own position, uploads those scans to an account, and the browser turns them into a map, a site record, and a review. It does not join other people's networks, capture data frames, or read subscriber identity.
+
+The four groups below are the capabilities in this checkout: signal intelligence, network mapping, subject mapping, and analysis. Each entry names the relevant files, how the mechanism works, and why it works. Shared hardware and software dependencies are listed once, then called out again where a capability needs something the others do not. A polish ranking is at the end.
+
+## How it is built
+
+Three programs share one TypeScript model in `shared/`.
+
+| Piece | Role |
+| --- | --- |
+| `macos/addon/scanner.mm` plus `electron/` | Mac scanner. CoreWLAN beacons, CoreBluetooth advertisements, CoreLocation. Electron keeps the drive alive and uploads. |
+| `android/` | Optional phone scanner. Wi-Fi, BLE, handset cell identity, GPS, barometer, and an owned-LAN catalog. |
+| `src/` | Signed-in observer. Vite and React. Tabs: In range, Map, Open, Log, Sites, Changes, and on the Mac app, This Mac. |
+| `server/` | API. Postgres for the account record, Redis for a short snapshot. Encrypts records, runs enrichment, reviews, and billing. |
+| `site/` | Public Next.js site at observer.to. The observer is mounted at `/app`. |
+
+A drive is a loop. The native scanner emits one JSON sweep. `shared/dwell.ts` sets the period: three seconds at a run or slower, shorter as speed rises, never under a tenth of a second, so a faster pass still samples about the same distance. Sweeps are journaled on the device (`electron/catalog.ts`, `shared/catalog.ts`), packed (`shared/scanBatch.ts`), and posted as scans. `server/src/ingestBatch.ts` and `server/src/store.ts` merge them into networks, Bluetooth devices, cells, rooms, and motion tracks. The browser reads that catalog back through `src/api.ts` and `src/localCatalog.ts`.
+
+Records are per account. `server/src/crypto.ts` encrypts JSON with AES-256-GCM (`DATA_KEY`) and indexes hardware addresses with HMAC (`HMAC_KEY`). Sign-in is a magic link plus an authenticator code, then a JWT that stays alive only while a tab or the app is open (`server/src/auth.ts`, `server/src/sessionLife.ts`). Catalog routes also require the current terms, the privacy policy, and age 18 or older (`shared/legal.ts`).
+
+The README points at a separate Mac app repository. This checkout already contains the Electron shell and the native addon that the packaged app builds from.
+
+## Dependencies
+
+### Hardware that does the sensing
+
+- Mac Wi-Fi and Bluetooth radios, plus a GPS receiver. CoreLocation supplies latitude, longitude, altitude, and speed. The Mac has no cell-tower API, so towers show up only after a phone scan syncs. CoreBluetooth does not reveal a BLE hardware address, so each advertisement is keyed by the identifier CoreBluetooth gives this app. The built-in radio reads public beacons. It does not capture packets and it does not see deauthentication frames.
+- Android phone: Wi-Fi, BLE, a cellular modem that reports tower identity to the handset, GPS, and a barometer for relative height. API 29 or newer, SDK 35 to build.
+- Optional CSI nodes, not in this repo. They send a small binary frame to UDP port 5005 on the Mac, and only from an allowlisted address (`electron/occupancy.ts`).
+- No software-defined radio, no extra antenna, and no transmit path.
+
+### Software
+
+- Node 20 or newer locally, Node 22 on Render. React 19, Vite, Leaflet, and Three.js. Electron and electron-builder for the Mac app. Capacitor for Android. The native Mac addon is an N-API module linked to CoreWLAN, CoreBluetooth, CoreLocation, and AppKit.
+- Server: Postgres 17, Redis 7, `pg`, `ioredis`, `jose`, `stripe`, and `pdfkit`. Mail is Resend. Enrichment and questions are DeepSeek. Place lookup is public Nominatim and Overpass. Production is the Render blueprint in `render.yaml`: web service, hourly review cron, Postgres, Key Value, and a 1 GB disk for the Mac disk image.
+- Local only: Docker Compose for Postgres and Redis, and a dev certificate from `npm run setup`.
+
+## Signal intelligence
+
+Passive reception of broadcasts the operating system already surfaces. Each capability below says what is heard, which files do it, and why the measurement is usable.
+
+### Wi-Fi beacon survey
+
+Files: `macos/addon/scanner.mm`, `android/app/src/main/java/com/wifimapping/app/ScanParser.kt`, `android/app/src/main/java/com/wifimapping/app/WardriveService.kt`, `shared/merge.ts`, `shared/types.ts` (`ScanAp`, `NetworkRecord`), `electron/main.ts`.
+
+The Mac asks CoreWLAN for the visible networks and reads beacon information elements. Android uses `WifiManager` scan results and, on current APIs, the same information elements. Each sweep keeps SSID, BSSID, RSSI, channel, band, width, security capabilities, Wi-Fi standard, vendor OUIs, MLO link fields, and QBSS load when the beacon carries it (station count, channel utilization, admission capacity).
+
+This works because a beacon is an unencrypted public broadcast. The APIs return it without associating. RSSI is the received power of that beacon, so a louder reading means the phone was closer, all else equal. `mergeRecord` keeps the strongest fix as the best location and the latest fix as the last location. Hidden networks stay in the catalog under a label derived from the BSSID (`shared/security.ts`).
+
+Depends on a Wi-Fi radio and location permission. No extra hardware.
+
+### Bluetooth advertisement survey
+
+Files: `macos/addon/scanner.mm` (CoreBluetooth `scanForPeripherals`, duplicates allowed), `android/app/src/main/java/com/wifimapping/app/RadioSurvey.kt` (`advertJson`), `shared/radios.ts` (`mergeDevice`).
+
+Each advert keeps the address or platform identifier, a public-versus-random flag, the advertised name, RSSI, transmit power when present, and service UUIDs. Android marks a locally administered address as random. The Mac cannot, because it never sees the hardware address.
+
+This works for the same reason as beacons: an advertisement is a public broadcast. Transmit power, when the advertiser includes it, makes the later range estimate less dependent on the default assumed power. Names and service UUIDs are what enrichment is allowed to research. Full addresses stay on the server.
+
+Depends on Bluetooth permission. On the Mac, Bluetooth must be allowed always.
+
+### Handset cell identity
+
+Files: `android/app/src/main/java/com/wifimapping/app/RadioSurvey.kt` (`cellTowers`), `shared/radios.ts` (`mergeCell`, `estimateSite`), `shared/pathloss.ts` (`coarseCellRangeM`).
+
+The phone reads `TelephonyManager.allCellInfo` for LTE, NR, WCDMA, and GSM: MCC, MNC, area, cell id, PCI, RSSI, registered-or-not, and timing advance when the modem reports it. That is the tower the handset is already measuring. The catalog does not collect IMSI or TMSI and does not demodulate cellular traffic. The Mac records `cellOn: false`.
+
+A tower position is estimated only after the phone has moved. Two observations become range circles, using timing advance when present and a coarse RSSI curve otherwise. The intersection that best fits the other points is kept, along with the residual as `siteErrorM`. One sitting, or a spread that is too small, leaves the site unknown. The range curve is intentionally coarse, so the pin is a region, not a surveyed coordinate.
+
+Depends on an Android radio and location permission. No extra hardware.
+
+### GPS, altitude, speed, and the scan clock
+
+Files: `macos/addon/scanner.mm` (CoreLocation), `android/app/src/main/java/com/wifimapping/app/WardriveService.kt` (fused location and barometer), `shared/dwell.ts`, `shared/height.ts`, `shared/travel.ts`.
+
+Every sweep carries the device fix: latitude, longitude, horizontal accuracy, altitude, vertical accuracy, barometric relative altitude, and speed. The first altitude in a drive is a reference. Travel between fixes is classified as still, walk, drive, or fly. A jump over 500 m, a gap over half an hour, or a reported speed that disagrees with the implied speed is dropped rather than drawn as one leg.
+
+This works because the fix is the observer's own receiver, not a signal taken from another device. Speed scales the scan period so a drive does not outrun the sample spacing. Barometric relative altitude is what makes a floor guess possible indoors, where GPS height is often too uncertain (`CERTAIN_VERTICAL_M` is 8 m).
+
+Depends on location permission. The phone also needs the barometer for relative height. The Mac uses CoreLocation altitude.
+
+### Remote ID on a beacon or advert
+
+Files: `shared/channel.ts`, `macos/addon/scanner.mm` (`ReadElements`), `server/src/channel.test.ts`.
+
+Some drones put ASTM remote ID in a Wi-Fi vendor information element (OUI `FA:0B:BC:0D`) or in BLE service data. The parser lifts aircraft id, latitude, longitude, altitude, and speed when those fields are present. `shared/occupancy.ts` can then place a drone inside a site boundary.
+
+This works because remote ID is itself a public broadcast the aircraft transmits so receivers can see it. The observer does not transmit and does not query the aircraft. A hit without coordinates stays a channel observation only. The air-sweep model keeps 2.4 and 5 GHz beacons and drops 6 GHz (`channelObservation` returns null for band `6`).
+
+Depends on the same Wi-Fi or BLE radio. No separate drone receiver.
+
+### Channel load
+
+Files: `shared/qbss.ts`, beacon fields on `ScanAp` in `shared/types.ts`.
+
+When a beacon includes QBSS, the catalog stores station count, utilization (0-255), and admission capacity, and the UI can show them as a short line. This is a reading of the beacon, not a traffic capture. Many networks omit it, and then the line is absent.
+
+Depends on the Wi-Fi beacon survey. No extra hardware.
+
+## Network mapping
+
+These capabilities turn beacons into a catalog of radios, places, and claimed sites.
+
+### Access-point and advertiser identity
+
+Files: `shared/accessPoints.ts`, `shared/presence.ts`, `server/src/accessPoints.test.ts`, `server/src/presence.test.ts`.
+
+One physical router often announces several BSSIDs. `sameRouter` treats two addresses as the same router when every octet matches except the first, or when the vendor prefix and the last octet stay put and the fourth octet moves only a few steps. Radios are also grouped by an MLO address and affiliated links when the beacon carries them. Advertisers with the same advertised name and a best fix within 150 m form one group. `heardPresence` then reports a newly heard access point or advertiser against the catalog you already have.
+
+This works because vendors allocate virtual BSSIDs from one base address. The 150 m gate stops two shops with the same SSID, far apart, from collapsing into one pin. Presence is a set difference, so the first time a radio is heard it can raise an arrival notice.
+
+Depends only on the beacon and advert surveys above.
+
+### Security label and the open list
+
+Files: `shared/security.ts`, `src/views/OpenList.tsx`.
+
+Capability strings and security types are ranked into open, OWE, WEP, WPA, WPA2, WPA3, or enterprise. The Open tab lists open and OWE networks, grouped by SSID, with the best RSSI and the best fix. OWE is encrypted but unauthenticated, so it sits with open for the "anyone can join" review. WEP is kept distinct because it is a known-weak cipher, not because the observer tests the key.
+
+Depends on the beacon capability bits. No association and no handshake.
+
+### Best-fix map and place
+
+Files: `src/views/DriveMap.tsx`, `shared/catalog.ts`, `server/src/geocode.ts`, `shared/building.ts`, `shared/postal.ts`.
+
+Each network, device, and cell is drawn at its strongest-RSSI fix. The map is Leaflet. The API reverse-geocodes that fix through Nominatim (address, postal code) and asks Overpass for a building footprint and nearby roads. A footprint can tighten a site radius so the site matches the building rather than a default circle (`ringContains` in `shared/building.ts`).
+
+The strongest fix is a good pin when you walk or drive past a fixed radio: the loudest beacon is the closest approach. It is a poor pin for a radio that moves with you. Place text is only as good as the public geocoder, and it needs outbound HTTPS from the API.
+
+Depends on GPS plus the surveys. Software: Leaflet, Nominatim, Overpass.
+
+### In-range layout and the replay tape
+
+Files: `shared/rangeLayout.ts`, `shared/rangeTape.ts`, `shared/anchor.ts`, `shared/replay.ts`, `src/views/FieldView.tsx`, `src/SignalStack.tsx`.
+
+In range is a plan view centered on this device. A placed anchor (the access point you say you are standing next to) pins that BSSID. Other radios sit on rings from RSSI. After the anchor is saved, later GPS movement is applied as an east/north shift from that pin, so the picture stays stable if the GPS fix wanders. The tape keeps the last 120 distinct frames and can play them back at 600 ms a step. `shared/replay.ts` keeps a compact form of recent sweeps (limit 500, track window of 6 hours) for that tape and for the track.
+
+This works as a relative picture, not a survey. RSSI order is meaningful at one spot even when absolute meters are not. The anchor removes the worst error, which is treating a GPS fix of the phone as the position of the router.
+
+Depends on the Wi-Fi and BLE surveys and, for a stable center, a GPS fix or a placed anchor.
+
+### Anchor calibration
+
+Files: `shared/anchor.ts`, `shared/pathloss.ts`, `src/AnchorPrompt.tsx`, `server/src/anchor.test.ts`.
+
+Path loss is `distance = 10 ^ ((txPower - rssi) / (10 * 2.2))`, with tx power defaulting to -59 dBm, clamped between 0.3 m and 30 m. If you place an anchor and the phone also has GPS, the solver fits the path-loss exponent between 1.6 and 4 against that known baseline, then writes a fix and a radius for other radios heard in the same sitting. Samples that disagree with the GPS baseline by too much are left out. Rotating Bluetooth addresses are gathered first so one wearer does not become several ranges (`shared/rotation.ts`).
+
+The exponent is the free parameter that absorbs walls. A single known distance is enough to stop the default -59 dBm from dominating. The 30 m cap is why this is a room-scale estimate. Beyond that the number saturates on purpose.
+
+Depends on one known access point you can stand next to, plus RSSI. No extra hardware.
+
+### Floor and the 3D field
+
+Files: `shared/height.ts`, `shared/signalFloor.ts`, `shared/volume.ts`, `src/views/FieldView.tsx`, `server/src/volume.test.ts`, `server/src/signalFloor.test.ts`.
+
+A story is 10 feet. If both the phone and the radio have a confident altitude, the floor is the site floor plus the rounded story difference. If altitude is uncertain, extra path beyond the horizontal separation is treated as vertical: enough excess to cover half a story drops the radio one floor. `layoutVolume` places the phone, radios, rooms, and the track in a Three.js scene, in meters east, up, and north.
+
+Altitude works when the barometer or GPS height is stable. The RSSI fallback works only as a hint, because the same excess range can be a wall instead of a floor. Uncertain height is drawn at the site floor rather than invented.
+
+Depends on GPS or barometer height, a site floor if you set one, and the range estimates above. Software: Three.js.
+
+### Site boundary, claims, and walks
+
+Files: `shared/sites.ts`, `src/views/SitesView.tsx`, `server/src/defender.ts`, `shared/lanSite.ts`, `server/src/sites.test.ts`.
+
+A site is a named place: a circle (default 150 m, from 50 m to 2 km) or a walked corridor. You claim SSIDs and, when you know them, BSSIDs, each with a baseline security label. A walk is the path of fixes inside the site. The schedule defaults to every 7 days. Radios heard inside the boundary are tracked for arrival, departure, channel change, and security weaker than the claim. An unclaimed open network inside the site is its own finding. Up to 12 samples of an unclaimed radio are kept and turned into a small area estimate.
+
+The boundary is what makes a beacon "at this place" instead of "somewhere in the catalog." Claimed BSSIDs are the allowlist. `sameRouter` stops a second band of your own router from looking like a stranger.
+
+Depends on GPS and the Wi-Fi survey. A building footprint from Overpass can shrink the circle.
+
+### Rogue radio: evil twin, channel, open, WEP
+
+Files: `shared/sites.ts` (`isEvilTwinRadio`, `arrivalNotice`, `evilTwinNotices`), `src/App.tsx` (arrival notices), `server/src/alerts.ts`.
+
+A beacon is an evil twin when its SSID is one you claimed and its BSSID is not a claimed radio and not a sibling of one. A claimed radio that changes channel, or that is heard open or as WEP against a stronger baseline, becomes a critical or review event. A new arrival of either kind can notify immediately. On Android, an evil twin also notifies the phone that uploaded the scan. Pro can email a critical finding at once. The weekly review includes the rest.
+
+This works because the name is not the identity. The BSSID is. A second radio advertising your SSID is visible in the beacon list without associating to it, and without testing whether it would accept a password.
+
+Depends on a site with at least one claimed SSID, and on the beacon survey. No active probe.
+
+### Owned-LAN inventory
+
+Files: `android/app/src/main/java/com/wifimapping/app/SubnetCatalog.kt`, `shared/subnet.ts`, `shared/ownedNetwork.ts`, `shared/recorders.ts`, `shared/ownedDiff.ts`, `server/src/intake.ts`, `server/src/ownedNetwork.test.ts`, `server/src/recorders.test.ts`, `server/src/ownedDiff.test.ts`.
+
+This runs only after a separate consent, and only while the phone is joined to a network you own. The phone lists host addresses in its own subnet, notes which ones answer, reads the local ARP table for hardware addresses already on the LAN, and records names those hosts announce, including camera and recorder names. It does not open video, try passwords, or record traffic. The next catalog is diffed: new address, new announced name, recorder classification appeared, recorder classification disappeared. Those lines show up in the weekly review. The disclaimer in `ownedNetwork.ts` states the limit, and the account stores the list so other accounts cannot see it.
+
+The collection side is Android. The shared modules and the API accept, store, and diff the catalog. There is no matching collector in `electron/`.
+
+Depends on being associated to a LAN you own. That is the one place the product joins a network, and it is the network the phone is already on.
+
+### This Mac, kept on the Mac
+
+Files: `electron/hostScan.ts`, `shared/hostScan.ts`, `electron/macSecurity.ts`, `shared/macSecurity.ts`, `src/views/HostScan.tsx`, `src/views/MacSecurity.tsx`, `server/src/hostScan.test.ts`, `server/src/macSecurity.test.ts`.
+
+The host scan reads local persistence and OS security state: launch agents, launch daemons, privileged helpers, login items, cron, kernel extensions, system extensions, SIP, Gatekeeper, FileVault, the application firewall, and whether XProtect is present. Findings are labels and paths that look like known unwanted software or unusual launch mechanisms. The security checklist reads and can apply a fixed set of Mac settings (firewall, stealth mode, Gatekeeper, locks, guest, remote login, FileVault, SIP, and others). The report is not uploaded. `electron/main.ts` also deletes an older set of process and connection logs on startup, so that older local logging is not part of the current app.
+
+This works because those facts are local configuration, readable with `plutil`, `csrutil`, `spctl`, `fdesetup`, and the firewall tool. It is a checklist of this computer, not a scan of the network.
+
+Depends on macOS and, for several toggles, an administrator password. No radio.
+
+## Subject mapping
+
+Subject in this code is a radio, a room, or a body class at a place you operate. Nothing here attaches a legal name to a person. Bluetooth addresses are worth zero points in the reputation score specifically so a rotating address cannot be farmed (`shared/score.ts`).
+
+### Rooms from who is heard together
+
+Files: `shared/scene.ts` (`inferRooms`), `server/src/store.ts` (runs `inferScene` on ingest), `shared/catalog.ts` (runs it again on the device journal), `server/src/logic.test.ts`, `server/src/enclosure.test.ts`.
+
+Bluetooth addresses heard in the same sweep are unioned into a group. A Wi-Fi BSSID that stays loud (mean stronger than -67 dBm) and steady (deviation under 6 dB) for most of those sweeps becomes the room's origin. If no such access point exists, the group stays a Bluetooth room. Sweeps with no Bluetooth fall through to a shared cell identity, then to a GPS room. A room is labeled `room`, `hallway`, or `outside` from how much the phone moved and how the signal behaved.
+
+Co-hearing works indoors because walls attenuate beacons, so a set of wearables and a loud access point that rise and fall together are usually the same enclosure. It fails in an open plan or when the phone is the thing that is moving. History is trimmed to 40 sweeps, so a room is a recent picture, not a long-term identity.
+
+Depends on BLE advertisements plus either Wi-Fi, cell, or GPS. Computed on the server and again in the local catalog. No extra sensor.
+
+### Motion of a radio, and of this device
+
+Files: `shared/scene.ts` (`inferMotion`), `shared/pathloss.ts`, `shared/travel.ts`, `server/src/logic.test.ts`.
+
+For each Bluetooth address, BSSID, and cell, RSSI is turned into a rough distance and split into short spans. If the phone is still and that distance falls or rises smoothly, the track is approaching or receding, and the speed is a lower bound along the line of sight, not a ground speed. If several radios move together and the phone's GPS also moves, the track is ground speed: above 10 m/s it is labeled vehicle, otherwise "person or vehicle." A Bluetooth track whose RSSI trend matches a Wi-Fi track in the same sweeps is one subject with both radios. The phone itself is a track when its own GPS speed is above a slow walk.
+
+The radial reading works because, with the receiver still, a monotone change in received power is motion along the link. It cannot see motion across the link, which is why the speed is a lower bound. The 10 m/s cut is a run. Faster than that, a person on foot is the wrong label. Matched Wi-Fi and Bluetooth trends are evidence of one body carrying both, or of one access point and a device moving relative to a still phone. The label stays "person or vehicle" unless the speed is high, because RSSI alone does not distinguish a person from a slow vehicle.
+
+Depends on repeated sweeps, RSSI, and GPS speed when the claim is ground motion.
+
+### Body shadow
+
+Files: `shared/scene.ts` (the `shadow:` track at the end of `inferMotion`).
+
+If a room has at least three members already classified as fixed, and at least three of them jump by 8 dB or more while the phone is still, and no approach or recede track already explains them, the room gets one "body shadow" track.
+
+A body between a still receiver and several still transmitters changes several paths at once. One jumpy device is just that device. Three, with the phone still, is the cue the code uses. It is a single room-level flag, with no count and no identity.
+
+Depends on a room that already has several steady BLE members. Easy to miss, and easy to false on a microwave or a door.
+
+### Rotating addresses collapsed to one radio
+
+Files: `shared/rotation.ts`, used by `shared/anchor.ts`.
+
+Phones rotate the locally administered Wi-Fi and BLE address. While the observer is still, two addresses are linked when their RSSI is steady, they do not overlap in time, and the gap is short. The group is one radio for ranging and for display. It is not a cross-day identity, and it is not scored.
+
+This works only in the easy case: one sitter, addresses that take turns, similar level. Two people standing together can be linked by mistake, which is why the confidence is stored on the group and why the score ignores Bluetooth.
+
+Depends on a still observer and repeated advertisements. Modern randomization is what makes a long track fail, and the code does not try to defeat that.
+
+### CSI occupancy
+
+Files: `shared/csi.ts`, `electron/occupancy.ts`, `electron/main.ts` (occupancy IPC), `electron/preload.ts`, `shared/occupancy.ts`, `server/src/occupancyStore.ts`, `server/src/index.ts` (`/api/occupancy`), `src/views/OccupancyView.tsx`, `server/src/csi.test.ts`, `server/src/occupancy.test.ts`.
+
+A node you allow sends UDP datagrams to port 5005. The frame is a custom header (`CSI_MAGIC`) plus complex samples per antenna and subcarrier. `PresenceDetector` turns phase variance of the strongest subcarriers into a score, calibrates an empty-room mean and sigma, and calls presence only after the score stays above mean plus three sigma for several frames. A large RSSI step with a high score is marked interference and does not count as a person. `classifyBody` looks at the score's rhythm: energy between 0.6 and 2.5 Hz versus 2.5 to 6 Hz, plus how large the motion is. Overlapping bands stay `unknown`. Confidence is only `low` or `medium`. Rooms you define map node ids to a roster. A count above the room or organization cap, or an unknown body when the room asks for that alert, becomes an occupant alert and can enter the weekly review. Drone remote-ID hits are folded into the same roster.
+
+Phase variance works because a moving body changes multipath, and the empty-room calibration is what "changed" is measured against. Gait rhythm is a weak separator of a walking person from a smaller, faster mover, which is why the code refuses a high confidence and returns unknown when both bands are hot. The listener drops any source that is not on the allowlist, and it drops oversized datagrams.
+
+Depends on separate CSI hardware that speaks this frame format. The Mac only listens. `OccupancyView` is not imported by `src/App.tsx`, so this path is not on the main tab bar. The Electron bridge, the API, and the tests are in place.
+
+## Analysis
+
+These capabilities interpret the catalog after it is stored. They do not hear anything new.
+
+### Enrichment and risk
+
+Files: `server/src/enrichment/input.ts`, `server/src/enrichment/worker.ts`, `server/src/enrichment/deepseek.ts`, `server/src/enrichment/cache.ts`, `shared/types.ts` (`DeviceEnrichment`), `server/src/enrichment.test.ts`.
+
+A named Wi-Fi or Bluetooth record is queued. The lookup key is radio kind, title, vendor OUIs, service UUIDs, Wi-Fi standard, and address type. Hidden networks, address-only records, and generic names are skipped. DeepSeek Search and Fetch gather public pages, then a schema-constrained response fills manufacturer, model, category, support status, releases, and vulnerabilities. Official support pages, vendor advisories, CVE/NVD, and CISA KEV are preferred. A public exploit page can be kept as a labeled link. Its source, payload, and executable content are not downloaded. Results refresh after 30 days unless `ENRICHMENT_REFRESH_DAYS` says otherwise. The same lookup inside that window is a cache hit. Full BSSIDs, Bluetooth addresses, coordinates, and history are not sent.
+
+Risk is conservative. High Risk needs a strong identity plus end of support, a CISA KEV or official active exploitation, or an official latest release older than three years. Firmware on the device is not visible in a passive scan, so releases are labeled as the latest public release and vulnerabilities stay "potentially applicable" until someone verifies the model and version. Each entry includes a remediation prompt aimed at vendor-supported update and rollback. Returned enrichment is also cached in the local catalog so it remains visible offline.
+
+Depends on `DEEPSEEK_API_KEY`. Without it, enrichment and questions stay off. No extra hardware.
+
+### Questions about this account
+
+Files: `server/src/ask.ts`, `server/src/askExcerpt.ts`, `src/AskBox.tsx`.
+
+A paid, active subscription can ask a question. The server builds an excerpt from that account's records only and sends the question plus the excerpt to DeepSeek. The instruction on the call tells the model to use only that excerpt and not to invent other accounts. This is a retrieval answer over data you already uploaded, not a new sensor.
+
+Depends on the same DeepSeek key and an active Pro or Team subscription. Questions use `deepseek-chat` when `DEEPSEEK_MODEL` is unset. Enrichment uses `deepseek-flash` in that same case.
+
+### Weekly review, alerts, and exports
+
+Files: `shared/review.ts`, `shared/reviewExport.ts`, `shared/forensics.ts`, `shared/sigintMap.ts`, `shared/csv.ts`, `shared/pciReport.ts`, `server/src/alerts.ts`, `server/src/review-cron.ts`, `server/src/pciPdf.ts`, `server/src/findingsArchiveData.ts`, `server/src/siteReportData.ts`, `src/views/ChangesView.tsx`.
+
+The review rolls up open networks, high-risk enrichment, new access points, advertisers, and cells, site findings and events, owned-LAN changes, overdue walks, and occupant alerts. Free accounts store it for the Changes tab. An active subscription emails one review a week. Production sends that mail from the hourly cron, not from the web process. Critical site findings can email immediately. Pro destinations are Slack, Teams, PagerDuty, and a signed webhook (`server/src/destinations.ts`). Exports are CSV, Markdown, a forensic Markdown write-up, a fenced `observer.to/sigint/1` JSON block, a PCI DSS 11.2.1 PDF, and a zip of current findings. The account holder chooses the reviewer. The product does not send that file to an agency.
+
+The review is a fold of events the other capabilities already raised. The sigint fence is a portable encoding of those records, not a second collector.
+
+Depends on the catalog and, for mail and chat, Resend or the destination you configure. PDF uses pdfkit.
+
+### Dispositions
+
+Files: `shared/disposition.ts`, `src/DispositionControl.tsx`.
+
+An access point, advertiser, cell, site event, or LAN host can be marked verified, false match, patched, or accepted, with a note, model, firmware, and assignee. Open findings are those with no status or "verified." Closing one is what the reputation score counts as a closed finding. This is workflow state on top of the catalog.
+
+### Search
+
+Files: `shared/search.ts`, `src/searchIndex.ts`, `src/SearchBar.tsx`, `server/src/search.test.ts`.
+
+One query searches the local catalog and, once loaded, the account: networks, devices, cells, rooms, sites, findings, owned hosts, and on the Mac app the local host-scan and security checks. Hits are grouped by tab and capped. Search does not leave the account.
+
+### Reputation score
+
+Files: `shared/score.ts`, `server/src/scores.ts`, `server/src/score.test.ts`.
+
+Points come from new access points, new cells, distance walked, driven, or flown, a completed site walk, recording a model and firmware, and closing a finding. Daily motion points are capped. Bluetooth is worth zero. Titles run from Observer to Pilot. The score is an incentive to resurvey, not a sensor.
+
+### Demo, replay, and sessions
+
+Files: `src/demoData.ts`, `src/demo.ts`, `shared/replay.ts`, `src/sessionPresence.ts`, `server/src/sessionSweep.ts`, `server/src/demo.test.ts`.
+
+Demo mode is a fixed catalog so the UI can be shown with no radio. Replay keeps a compact form of recent sweeps for the tape and the track. The session ends when the app or the tab stops pinging, and a sweeper clears abandoned sessions. These keep the product honest about scope. They do not add observations.
+
+## Capability index
+
+| Category | Capability |
+| --- | --- |
+| Signal intelligence | Wi-Fi beacon survey |
+| Signal intelligence | Bluetooth advertisement survey |
+| Signal intelligence | Handset cell identity |
+| Signal intelligence | GPS, altitude, speed, and the scan clock |
+| Signal intelligence | Remote ID on a beacon or advert |
+| Signal intelligence | Channel load |
+| Network mapping | Access-point and advertiser identity |
+| Network mapping | Security label and the open list |
+| Network mapping | Best-fix map and place |
+| Network mapping | In-range layout and the replay tape |
+| Network mapping | Anchor calibration |
+| Network mapping | Floor and the 3D field |
+| Network mapping | Site boundary, claims, and walks |
+| Network mapping | Rogue radio: evil twin, channel, open, WEP |
+| Network mapping | Owned-LAN inventory |
+| Network mapping | This Mac, kept on the Mac |
+| Subject mapping | Rooms from who is heard together |
+| Subject mapping | Motion of a radio, and of this device |
+| Subject mapping | Body shadow |
+| Subject mapping | Rotating addresses collapsed to one radio |
+| Subject mapping | CSI occupancy |
+| Analysis | Enrichment and risk |
+| Analysis | Questions about this account |
+| Analysis | Weekly review, alerts, and exports |
+| Analysis | Dispositions |
+| Analysis | Search |
+| Analysis | Reputation score |
+| Analysis | Demo, replay, and sessions |
+
+## Ranked from most polished to least
+
+Polished here means: on the main path, covered by the server test suite, and doing the job with hardware the Mac or phone already has. Lower ranks are coarser heuristics, platform-limited, or built but not mounted in the app.
+
+| Rank | Capability | Why this rank |
+| --- | --- | --- |
+| 1 | Sign-in, consent, encryption, account scope | Production path. Magic link, TOTP, JWT lifetime, legal gate, and AES-GCM are tested and wired through every catalog route. |
+| 2 | Wi-Fi beacon survey and catalog merge | Core of the product on both Mac and Android. Beacon fields, including information elements, land in one `NetworkRecord`. |
+| 3 | BLE advertisement survey | Same loop as Wi-Fi. The Mac identifier limit is handled explicitly rather than papered over. |
+| 4 | GPS, altitude, speed, scan timing | Drives the sample clock and every pin. Bad legs are rejected instead of drawn. |
+| 5 | Site claims, walks, evil twin, channel, open, WEP | Deepest tested domain logic in `shared/sites.ts`. This is the rogue-radio product. |
+| 6 | Security labels and the Open tab | Small, deterministic, and on a main tab. |
+| 7 | Access-point and advertiser grouping | Sibling-BSSID rules plus presence diffs. Tested, and used by arrivals. |
+| 8 | Map, geocode, building footprint | Shipped map. Quality depends on Nominatim and Overpass, which are outside the repo. |
+| 9 | In-range layout and replay tape | Shipped and tested. A relative picture, with the anchor as the stable center. |
+| 10 | Search | Cross-tab, account-scoped, including the Mac-only checks. |
+| 11 | Enrichment and risk | Worker, cache, redaction of addresses and coordinates, and a conservative high-risk rule. Idle without a DeepSeek key. |
+| 12 | Weekly review, alerts, exports, PCI PDF | Cron, mail, destinations, and several export shapes. Free accounts still get the stored review. |
+| 13 | Billing and team workspaces | Stripe webhook is the source of truth for Pro and Team. Needed for alerts and questions, not for sensing. |
+| 14 | This Mac checklist and host scan | Finished Mac-only tools. They stay on the machine. |
+| 15 | Anchor and path-loss range | Tested solver, but the model caps at 30 m and assumes a default transmit power until you calibrate. |
+| 16 | Floor and 3D field | Tested layout. Altitude is solid when vertical accuracy is good. The RSSI floor guess is a hint. |
+| 17 | Rooms and motion tracks | Tested heuristics, recomputed on ingest. Labels are deliberately coarse: "person or vehicle," radial speed as a lower bound. |
+| 18 | Cell identity and tower estimate | Real on Android, absent on Mac. The site pin needs movement and stays an error radius. |
+| 19 | Owned-LAN inventory and recorder diff | Consent-gated, Android collector only, shared diff tested. It is an inventory of a network you are joined to, not a traffic record. |
+| 20 | Remote ID | Parser and tests are done. Useful only when an aircraft actually broadcasts the element. |
+| 21 | Rotating-address grouping | Correct for a still observer and a short gap. Not a long-term identity, and easy to over-link. |
+| 22 | Questions | Thin wrapper over an excerpt of your own records. Paid, and empty without DeepSeek. |
+| 23 | Reputation score | Complete and tested, and it does not change what gets recorded. |
+| 24 | Channel load line | Display of optional beacon fields. Often blank. |
+| 25 | Body shadow | One rule at the end of motion inference. No count, no identity, easy to miss. |
+| 26 | Stationary radio placement | `shared/stationary.ts` says a single sitting cannot observe bearing, so it parks each access point on a bearing hashed from the BSSID. Honest, and not a fix. |
+| 27 | CSI occupancy | Detector, UDP listener, roster, alerts, and tests are real, and confidence never exceeds medium. The view is not mounted in the app, and it needs hardware this repo does not contain. |
+| 28 | 6 GHz air sweep | Explicitly discarded in `channelObservation`. The rest of the beacon survey can still store a 6 GHz network. The occupancy channel model cannot. |
