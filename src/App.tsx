@@ -59,6 +59,7 @@ const NO_DEVICES: RangeSnapshot['heardDevices'] = []
 const NO_ACCESS_POINTS: MapState['accessPoints'] = []
 const NO_ADVERTISERS: MapState['advertisers'] = []
 const NO_FIXES: NonNullable<MapState['fixes']> = {}
+const NO_HISTORY: RangeSnapshot['history'] = []
 
 interface SiteArrival {
   key: string
@@ -770,6 +771,7 @@ export function App() {
           phone={map?.phone ?? range?.phone ?? null}
           anchor={map?.anchor ?? null}
           fixes={map?.fixes ?? NO_FIXES}
+          history={range?.history ?? NO_HISTORY}
           nameFor={nameFor}
           nameForGroup={nameForGroup}
           draftFor={draftFor}
@@ -781,6 +783,7 @@ export function App() {
           map={map}
           focus={focus}
           focusId={focusId}
+          history={range?.history ?? NO_HISTORY}
           onPlaceSaved={() => void refresh(running ? 'pull' : 'sync')}
           onEditAnchor={!demo && !embed ? () => {
             setAnchorRequired(false)

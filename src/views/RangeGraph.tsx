@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import cytoscape, { type Core } from 'cytoscape'
 import { labelIds, onlyHeard } from '../../shared/accessPoints'
 import { channelLoadText } from '../../shared/qbss'
-import { connectedBssid, rangeLayout, type RangeAnchor, type RangeFix } from '../../shared/rangeLayout'
+import { activeDevice, connectedBssid, PHONE_ID, rangeLayout, type RangeAnchor, type RangeFix } from '../../shared/rangeLayout'
 import { SIGNAL_COLORS, type SignalRow } from '../../shared/sources'
 import { Wardrive } from '../native/drive'
 import { useScrollToSearch } from '../searchFocus'
@@ -54,6 +54,7 @@ export function RangeGraph({
   phone,
   anchor,
   fixes,
+  history = [],
   nameFor,
   nameForGroup,
   draftFor,
@@ -67,6 +68,7 @@ export function RangeGraph({
   phone: { lat: number | null; lon: number | null } | null
   anchor: RangeAnchor | null
   fixes: Record<string, RangeFix>
+  history?: { observedAt: string; lat: number | null; lon: number | null }[]
   nameFor: (id: string, fallback: string) => string
   nameForGroup: (ids: string[], fallback: string) => string
   draftFor: (id: string, fallback: string) => string
@@ -78,6 +80,7 @@ export function RangeGraph({
   const [joined, setJoined] = useState<JoinedNetwork>(null)
   const heardAps = useMemo(() => onlyHeard(accessPoints, heard.map((network) => network.bssid)), [accessPoints, heard])
   const heardGroups = useMemo(() => onlyHeard(advertisers, devices.map((device) => device.address)), [advertisers, devices])
+  const here = useMemo(() => activeDevice(phone, anchor, history), [phone, anchor, history])
   const connected = useMemo(() => connectedBssid(
     heardAps.flatMap((ap) => ap.networks.map((network) => ({ bssid: network.bssid, ssid: network.ssid }))),
     joined,
@@ -141,11 +144,12 @@ export function RangeGraph({
         }
       }),
     ]
-    const points = new Map(rangeLayout({ phone, anchor, fixes, spots }).map((point) => [point.id, point]))
+    const points = new Map(rangeLayout({ phone: here, anchor, fixes, spots }).map((point) => [point.id, point]))
+    const device = points.get(PHONE_ID)
     const cy = cytoscape({
       container: host.current,
       elements: [
-        { data: { id: 'phone', label: nameFor('phone', 'This device'), color: SIGNAL_COLORS.gps, size: 36 }, position: { x: 0, y: 0 } },
+        { data: { id: 'phone', label: nameFor('phone', 'This device'), color: SIGNAL_COLORS.gps, size: 36 }, position: { x: device?.x ?? 0, y: device?.y ?? 0 } },
         ...spots.flatMap((spot) => {
           const point = points.get(spot.id)
           return [
@@ -223,7 +227,7 @@ export function RangeGraph({
       cy.destroy()
       graph.current = null
     }
-  }, [heardAps, heardGroups, nameFor, nameForGroup, phone, anchor, fixes, connected])
+  }, [heardAps, heardGroups, nameFor, nameForGroup, here, anchor, fixes, connected])
 
   const wifi = selected?.kind === 'wifi' ? heardAps.find((ap) => ap.id === selected.id) ?? null : null
   const bluetooth = selected?.kind === 'bluetooth' ? heardGroups.find((group) => group.id === selected.id) ?? null : null

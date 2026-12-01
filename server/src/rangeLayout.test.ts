@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { RANGE_OUTER_PX, connectedBssid, rangeLayout, type RangeAnchor, type RangeSpot } from '../../shared/rangeLayout.js'
+import { RANGE_OUTER_PX, activeDevice, connectedBssid, rangeLayout, type RangeAnchor, type RangeSpot } from '../../shared/rangeLayout.js'
 
 const ORIGIN = { lat: 47.62, lon: -122.35 }
 const JOINED = 'aa:bb:cc:dd:ee:01'
@@ -58,13 +58,27 @@ const even = rangeLayout({
   fixes: {},
   spots: [spot({ id: 'near', rssi: -40 }), spot({ id: 'far', rssi: -80 })],
 })
+const near = even.find((point) => point.id === 'near')!
+const far = even.find((point) => point.id === 'far')!
 assert.equal(even.some((point) => point.bound), false)
-assert.ok(Math.abs(even[0].x) < 1)
-assert.ok(even[0].y < 0)
-assert.ok(Math.abs(radius(even[0]) - 240) < 1)
-assert.ok(Math.abs(even[1].x) < 1)
-assert.ok(even[1].y > 0)
-assert.ok(Math.abs(radius(even[1]) - RANGE_OUTER_PX) < 1)
+assert.ok(Math.abs(near.x) < 1)
+assert.ok(near.y < 0)
+assert.ok(Math.abs(radius(near) - 240) < 1)
+assert.ok(Math.abs(far.x) < 1)
+assert.ok(far.y > 0)
+assert.ok(Math.abs(radius(far) - RANGE_OUTER_PX) < 1)
+
+const eastOfDevice = rangeLayout({
+  phone: ORIGIN,
+  anchor: { bssid: JOINED, ...place(80, 0), deviceLat: ORIGIN.lat, deviceLon: ORIGIN.lon },
+  fixes: {},
+  spots: [spot({ id: 'joined', addresses: [JOINED] })],
+})
+const eastAp = eastOfDevice.find((point) => point.id === 'joined')!
+const eastDevice = eastOfDevice.find((point) => point.id === 'phone')!
+assert.ok(Math.abs(eastAp.x) < 1 && Math.abs(eastAp.y) < 1, 'the access point is the reference')
+assert.ok(eastAp.x > eastDevice.x, 'an access point to the east is on the right')
+assert.ok(Math.abs(eastAp.y - eastDevice.y) < 1)
 
 const north = place(0, 80)
 const laid = rangeLayout({
@@ -85,19 +99,23 @@ const laid = rangeLayout({
   ],
 })
 const joinedPoint = laid.find((point) => point.id === 'joined')!
+const phonePoint = laid.find((point) => point.id === 'phone')!
 const southPoint = laid.find((point) => point.id === 'south')!
 const groupPoint = laid.find((point) => point.id === 'group')!
 const speakerPoint = laid.find((point) => point.id === 'speaker')!
 const heardPoint = laid.find((point) => point.id === 'heard')!
-assert.ok(joinedPoint.y < 0 && Math.abs(joinedPoint.x) < Math.abs(joinedPoint.y))
-assert.ok(Math.abs(radius(joinedPoint) - (80 / 200) * RANGE_OUTER_PX) < 1)
+assert.ok(Math.abs(joinedPoint.x) < 1 && Math.abs(joinedPoint.y) < 1)
+assert.ok(phonePoint.y > joinedPoint.y, 'this device is south of the access point, so the access point is up')
 assert.ok(southPoint.y > 0 && Math.abs(southPoint.x) < 1)
 assert.ok(Math.abs(radius(southPoint) - RANGE_OUTER_PX) < 1)
-assert.ok(groupPoint.y < 0, 'the tighter fix is north, so the pin for the other radio is ignored')
-assert.ok(speakerPoint.x < 0 && Math.abs(speakerPoint.y) < Math.abs(speakerPoint.x))
+assert.ok(groupPoint.y < 0, 'the tighter fix is north of the access point')
+assert.ok(speakerPoint.x < 0)
 assert.equal(heardPoint.located, false)
-assert.ok(Math.abs(radius(heardPoint) - 370) < 1)
-assert.ok(angleBetween(Math.atan2(heardPoint.y, heardPoint.x), Math.atan2(joinedPoint.y, joinedPoint.x)) >= Math.PI / 9 - 0.001)
+assert.ok(Math.abs(Math.hypot(heardPoint.x - phonePoint.x, heardPoint.y - phonePoint.y) - 370) < 1)
+assert.ok(angleBetween(
+  Math.atan2(heardPoint.y - phonePoint.y, heardPoint.x - phonePoint.x),
+  Math.atan2(joinedPoint.y - phonePoint.y, joinedPoint.x - phonePoint.x),
+) >= Math.PI / 9 - 0.001)
 assert.equal(laid.filter((point) => point.bound).length, 4)
 assert.ok(laid.some((point) => point.id === 'bound-north' && point.y === -RANGE_OUTER_PX))
 
@@ -107,10 +125,10 @@ const closer = rangeLayout({
   fixes: {},
   spots: [spot({ id: 'joined', addresses: [JOINED] })],
 })
-const closerPoint = closer.find((point) => point.id === 'joined')!
-assert.ok(closerPoint.y < 0)
-assert.ok(radius(closerPoint) < radius(joinedPoint))
-assert.ok(Math.abs(radius(closerPoint) - (30 / 150) * RANGE_OUTER_PX) < 1)
+const closerPhone = closer.find((point) => point.id === 'phone')!
+assert.ok(closerPhone.y > 0)
+assert.ok(radius(closerPhone) < radius(phonePoint))
+assert.ok(Math.abs(radius(closerPhone) - (30 / 150) * RANGE_OUTER_PX) < 1)
 
 const pinned = rangeLayout({
   phone: { lat: null, lon: null },
@@ -118,8 +136,8 @@ const pinned = rangeLayout({
   fixes: {},
   spots: [spot({ id: 'joined', addresses: [JOINED] })],
 })
-const pinnedPoint = pinned.find((point) => point.id === 'joined')!
-assert.ok(pinnedPoint.y > 0, 'with no phone fix, the pinned device is south of the access point')
+const pinnedPhone = pinned.find((point) => point.id === 'phone')!
+assert.ok(pinnedPhone.y < 0, 'with no phone fix, the pinned device is north of the access point')
 
 const live = rangeLayout({
   phone: ORIGIN,
@@ -127,4 +145,22 @@ const live = rangeLayout({
   fixes: {},
   spots: [spot({ id: 'joined', addresses: [JOINED] })],
 })
-assert.ok(live.find((point) => point.id === 'joined')!.y < 0)
+assert.ok(live.find((point) => point.id === 'phone')!.y > live.find((point) => point.id === 'joined')!.y)
+
+const sample = { observedAt: 't0', ...ORIGIN }
+const devicePin = place(-30, 0)
+const placedAnchor = {
+  deviceLat: devicePin.lat,
+  deviceLon: devicePin.lon,
+  deviceObservedAt: 't0',
+}
+const stayed = activeDevice(ORIGIN, placedAnchor, [sample])!
+assert.ok(Math.abs(stayed.lat - devicePin.lat) < 1e-8)
+assert.ok(Math.abs(stayed.lon - devicePin.lon) < 1e-8)
+const walked = activeDevice(place(0, 10), placedAnchor, [sample])!
+const expected = place(-30, 10)
+assert.ok(Math.abs(walked.lat - expected.lat) < 1e-6)
+assert.ok(Math.abs(walked.lon - expected.lon) < 1e-6)
+const pinnedOnly = activeDevice(ORIGIN, { ...placedAnchor, deviceObservedAt: null }, [])!
+assert.ok(Math.abs(pinnedOnly.lat - devicePin.lat) < 1e-8)
+assert.equal(activeDevice(ORIGIN, null, [])?.lat, ORIGIN.lat)

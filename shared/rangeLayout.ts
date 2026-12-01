@@ -1,5 +1,5 @@
 import { joinedChoice, joinedSsid } from './anchor.js'
-import { eastNorthMeters } from './height.js'
+import { eastNorthMeters, latLonFromEastNorth } from './height.js'
 import { DEFAULT_SITE_RADIUS_M } from './sites.js'
 
 const RING_STEP_PX = 130
@@ -10,12 +10,15 @@ const REDACTED_BSSID = new Set(['00:00:00:00:00:00', '02:00:00:00:00:00'])
 
 export const RANGE_OUTER_PX = (5 - 1) * RING_STEP_PX + RING_BASE_PX
 
+export const PHONE_ID = 'phone'
+
 export interface RangeAnchor {
   bssid: string
   lat: number
   lon: number
   deviceLat: number | null
   deviceLon: number | null
+  deviceObservedAt?: string | null
 }
 
 export interface RangeFix {
@@ -48,6 +51,23 @@ export function deviceOrigin(
   return anchor ? pair(anchor.deviceLat, anchor.deviceLon) : null
 }
 
+// The placed device pin is where this device sits relative to the access point.
+// Later movement is the change in GPS since that pin was saved.
+export function activeDevice(
+  phone: { lat: number | null; lon: number | null } | null,
+  anchor: Pick<RangeAnchor, 'deviceLat' | 'deviceLon' | 'deviceObservedAt'> | null,
+  history: { observedAt: string; lat: number | null; lon: number | null }[] = [],
+): { lat: number; lon: number } | null {
+  const pin = anchor ? pair(anchor.deviceLat, anchor.deviceLon) : null
+  const live = pair(phone?.lat, phone?.lon)
+  if (!pin) return live
+  if (!live) return pin
+  const sample = gpsAt(history, anchor?.deviceObservedAt ?? null)
+  if (!sample) return pin
+  const shift = eastNorthMeters(sample.lat, sample.lon, live.lat, live.lon)
+  return latLonFromEastNorth(pin.lat, pin.lon, shift.east, shift.north)
+}
+
 export function connectedBssid(
   networks: { bssid: string; ssid: string }[],
   joined: { ssid?: string | null; bssid?: string | null } | null,
@@ -67,7 +87,11 @@ export function rangeLayout(input: {
   fixes: Record<string, RangeFix>
   spots: RangeSpot[]
 }): RangePoint[] {
-  const origin = deviceOrigin(input.phone, input.anchor)
+  const active = deviceOrigin(input.phone, input.anchor)
+  const accessPoint = input.anchor ? pair(input.anchor.lat, input.anchor.lon) : null
+  // The access point is the reference. This device is drawn from that pin.
+  // With no pin, this device stays at the center and radios are drawn around it.
+  const origin = accessPoint ?? active
   const located = origin
     ? input.spots.flatMap((spot) => {
       const place = locationOf(spot, input.anchor, input.fixes)
@@ -76,23 +100,30 @@ export function rangeLayout(input: {
       return [{ spot, ...offset, meters: Math.hypot(offset.east, offset.north) }]
     })
     : []
+  const deviceOffset = origin && active ? eastNorthMeters(origin.lat, origin.lon, active.lat, active.lon) : null
+  const deviceMeters = deviceOffset ? Math.hypot(deviceOffset.east, deviceOffset.north) : 0
 
-  if (!origin || located.length === 0) {
-    return input.spots.map((spot, index) => ({
-      id: spot.id,
-      located: false,
-      ...evenPoint(index, input.spots.length, spot.rssi),
-    }))
+  if (!origin || (located.length === 0 && deviceMeters < 1)) {
+    return [
+      { id: PHONE_ID, x: 0, y: 0, located: false },
+      ...input.spots.map((spot, index) => ({
+        id: spot.id,
+        located: false,
+        ...evenPoint(index, input.spots.length, spot.rssi),
+      })),
+    ]
   }
 
-  const scaleM = Math.max(DEFAULT_SITE_RADIUS_M, ...located.map((item) => item.meters))
+  const scaleM = Math.max(DEFAULT_SITE_RADIUS_M, deviceMeters, ...located.map((item) => item.meters), 1)
   const placed = new Map<string, RangePoint>()
-  const blocked: number[] = []
+  const device = pointAt(PHONE_ID, deviceOffset?.east ?? 0, deviceOffset?.north ?? 0, scaleM, true)
   for (const item of located) {
-    const x = (item.east / scaleM) * RANGE_OUTER_PX
-    const y = (-item.north / scaleM) * RANGE_OUTER_PX
-    placed.set(item.spot.id, { id: item.spot.id, x, y, located: true })
-    if (item.meters >= 1) blocked.push(Math.atan2(y, x))
+    placed.set(item.spot.id, pointAt(item.spot.id, item.east, item.north, scaleM, true))
+  }
+  const blocked: number[] = []
+  for (const item of placed.values()) {
+    if (Math.hypot(item.x - device.x, item.y - device.y) < 1) continue
+    blocked.push(Math.atan2(item.y - device.y, item.x - device.x))
   }
 
   const unlocated = input.spots.filter((spot) => !placed.has(spot.id))
@@ -103,19 +134,38 @@ export function rangeLayout(input: {
     blocked.push(angle)
     placed.set(spot.id, {
       id: spot.id,
-      x: Math.cos(angle) * distance,
-      y: Math.sin(angle) * distance,
+      x: device.x + Math.cos(angle) * distance,
+      y: device.y + Math.sin(angle) * distance,
       located: false,
     })
   })
 
   return [
+    device,
     ...input.spots.map((spot) => placed.get(spot.id)!),
     { id: 'bound-north', x: 0, y: -RANGE_OUTER_PX, located: false, bound: true },
     { id: 'bound-east', x: RANGE_OUTER_PX, y: 0, located: false, bound: true },
     { id: 'bound-south', x: 0, y: RANGE_OUTER_PX, located: false, bound: true },
     { id: 'bound-west', x: -RANGE_OUTER_PX, y: 0, located: false, bound: true },
   ]
+}
+
+function pointAt(id: string, east: number, north: number, scaleM: number, located: boolean): RangePoint {
+  return {
+    id,
+    x: (east / scaleM) * RANGE_OUTER_PX,
+    y: (-north / scaleM) * RANGE_OUTER_PX,
+    located,
+  }
+}
+
+function gpsAt(
+  history: { observedAt: string; lat: number | null; lon: number | null }[],
+  observedAt: string | null,
+): { lat: number; lon: number } | null {
+  if (!observedAt) return null
+  const sample = history.find((ping) => ping.observedAt === observedAt)
+  return sample ? pair(sample.lat, sample.lon) : null
 }
 
 function reportsJoin(joined: { ssid?: string | null; bssid?: string | null } | null): boolean {

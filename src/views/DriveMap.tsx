@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import L from 'leaflet'
+import { activeDevice } from '../../shared/rangeLayout'
 import { radioAreas, type RadioArea } from '../../shared/sites'
 import { sessionToken } from '../session'
 import { labelIds } from '../../shared/accessPoints'
@@ -312,6 +313,7 @@ export function DriveMap({
   map,
   focus,
   focusId = null,
+  history = [],
   onPlaceSaved,
   onEditAnchor,
   subscribed,
@@ -323,6 +325,7 @@ export function DriveMap({
   map: MapState | null
   focus: { lat: number; lon: number; label: string } | null
   focusId?: string | null
+  history?: { observedAt: string; lat: number | null; lon: number | null }[]
   onPlaceSaved?: () => void
   onEditAnchor?: () => void
   subscribed: boolean
@@ -419,14 +422,16 @@ export function DriveMap({
       return pin
     }
     const circleBssids = new Set(map.circle.map((network) => network.bssid))
-    if (kinds.has('gps') && map.phone.lat != null && map.phone.lon != null) {
-      L.circle([map.phone.lat, map.phone.lon], {
+    const shown = activeDevice(map.phone, map.anchor ?? null, history)
+    const relative = map.anchor?.deviceLat != null && map.anchor.deviceLon != null
+    if (kinds.has('gps') && shown) {
+      L.circle([shown.lat, shown.lon], {
         radius: map.radiusM,
         color: '#7dcea0',
         weight: 1,
         fillOpacity: 0.08,
       }).addTo(group)
-      const phone = L.circleMarker([map.phone.lat, map.phone.lon], {
+      const phone = L.circleMarker([shown.lat, shown.lon], {
         radius: 8,
         color: '#f1f1f2',
         fillColor: SIGNAL_COLORS.gps,
@@ -436,8 +441,24 @@ export function DriveMap({
       track(phone, title, 'phone')
       phone.on('click', () => {
         setPickedKey('phone')
-        const target = pinForCard(map, 'phone')
-        if (target) void openCard(title, target)
+        const target = pinForCard(map, 'phone') ?? {
+          pinKey: 'phone',
+          lat: shown.lat,
+          lon: shown.lon,
+          place: null,
+          level: null,
+          codes: [],
+          ssids: [],
+          bestRssi: null,
+          lastSeen: null,
+          estimate: null,
+        }
+        void openCard(title, {
+          ...target,
+          lat: shown.lat,
+          lon: shown.lon,
+          estimate: relative ? 'Placed relative to the access point.' : target.estimate,
+        })
       })
     }
     if (map.anchor?.deviceLat != null && map.anchor.deviceLon != null) {
@@ -575,8 +596,12 @@ export function DriveMap({
       }).addTo(group)
       circle.bindTooltip(`${item.label}. Approximate area from the walks. Transmit power is unknown.`, { sticky: true })
     }
-    if (!viewed.current && map.phone.lat != null && map.phone.lon != null) {
-      mapView.setView([map.phone.lat, map.phone.lon], 16)
+    if (!viewed.current && shown) {
+      if (map.anchor) {
+        mapView.fitBounds(L.latLngBounds([shown.lat, shown.lon], [map.anchor.lat, map.anchor.lon]), { padding: [48, 48], maxZoom: 18 })
+      } else {
+        mapView.setView([shown.lat, shown.lon], 16)
+      }
       viewed.current = true
     }
     pins.current = placed
@@ -597,7 +622,7 @@ export function DriveMap({
       mapView.off('resize', layout)
       pins.current = []
     }
-  }, [map, roomsByAp, nameFor, nameForGroup, demo, areas, kinds])
+  }, [map, roomsByAp, nameFor, nameForGroup, demo, areas, kinds, history])
 
   useEffect(() => {
     if (demo || !sessionToken()) {
