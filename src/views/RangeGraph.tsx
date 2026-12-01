@@ -2,7 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import cytoscape, { type Core } from 'cytoscape'
 import { labelIds, onlyHeard } from '../../shared/accessPoints'
 import { channelLoadText } from '../../shared/qbss'
+import { connectedBssid, rangeLayout, type RangeAnchor, type RangeFix } from '../../shared/rangeLayout'
 import { SIGNAL_COLORS, type SignalRow } from '../../shared/sources'
+import { Wardrive } from '../native/drive'
 import { useScrollToSearch } from '../searchFocus'
 import { SignalLegend, SignalStack } from '../SignalStack'
 import {
@@ -15,12 +17,12 @@ import {
 } from '../types'
 
 type Selection = { kind: 'wifi' | 'bluetooth'; id: string }
+type JoinedNetwork = { ssid?: string | null; bssid?: string | null } | null
 
-function ring(rssi: number): number {
-  if (rssi >= -50) return 4
-  if (rssi >= -60) return 3
-  if (rssi >= -70) return 2
-  return 1
+function joinedColor(addresses: string[], connected: string | null): string {
+  if (!connected) return SIGNAL_COLORS.wifi
+  const id = connected.toLowerCase()
+  return addresses.some((address) => address.toLowerCase() === id) ? SIGNAL_COLORS.gps : SIGNAL_COLORS.wifi
 }
 
 function advertiserSignals(group: AdvertiserGroup): SignalRow[] {
@@ -49,6 +51,9 @@ export function RangeGraph({
   devices,
   accessPoints,
   advertisers,
+  phone,
+  anchor,
+  fixes,
   nameFor,
   nameForGroup,
   draftFor,
@@ -59,6 +64,9 @@ export function RangeGraph({
   devices: DeviceRecord[]
   accessPoints: AccessPoint[]
   advertisers: AdvertiserGroup[]
+  phone: { lat: number | null; lon: number | null } | null
+  anchor: RangeAnchor | null
+  fixes: Record<string, RangeFix>
   nameFor: (id: string, fallback: string) => string
   nameForGroup: (ids: string[], fallback: string) => string
   draftFor: (id: string, fallback: string) => string
@@ -67,9 +75,27 @@ export function RangeGraph({
   const host = useRef<HTMLDivElement>(null)
   const graph = useRef<Core | null>(null)
   const [selected, setSelected] = useState<Selection | null>(null)
+  const [joined, setJoined] = useState<JoinedNetwork>(null)
   const heardAps = useMemo(() => onlyHeard(accessPoints, heard.map((network) => network.bssid)), [accessPoints, heard])
   const heardGroups = useMemo(() => onlyHeard(advertisers, devices.map((device) => device.address)), [advertisers, devices])
+  const connected = useMemo(() => connectedBssid(
+    heardAps.flatMap((ap) => ap.networks.map((network) => ({ bssid: network.bssid, ssid: network.ssid }))),
+    joined,
+    anchor?.bssid ?? null,
+  ), [heardAps, joined, anchor?.bssid])
   useScrollToSearch(focusId)
+
+  useEffect(() => {
+    let stopped = false
+    void Wardrive.joinedNetwork().then((next) => {
+      if (!stopped) setJoined(next)
+    }).catch(() => {
+      if (!stopped) setJoined(null)
+    })
+    return () => {
+      stopped = true
+    }
+  }, [heardAps, heardGroups])
 
   useEffect(() => {
     if (!focusId) return
@@ -90,13 +116,18 @@ export function RangeGraph({
     if (!host.current) return
     graph.current?.destroy()
     const spots = [
-      ...heardAps.map((ap) => ({
-        id: ap.id,
-        label: nameForGroup(labelIds(ap), ap.label),
-        color: SIGNAL_COLORS.wifi,
-        size: 28 + Math.min(ap.networks.length, 6) * 8,
-        rssi: ap.best.bestRssi,
-      })),
+      ...heardAps.map((ap) => {
+        const addresses = ap.networks.map((network) => network.bssid)
+        return {
+          id: ap.id,
+          label: nameForGroup(labelIds(ap), ap.label),
+          color: joinedColor(addresses, connected),
+          size: 28 + Math.min(ap.networks.length, 6) * 8,
+          rssi: ap.best.bestRssi,
+          kind: 'wifi' as const,
+          addresses,
+        }
+      }),
       ...heardGroups.map((group) => {
         const name = nameForGroup(labelIds(group), group.label)
         return {
@@ -105,16 +136,18 @@ export function RangeGraph({
           color: SIGNAL_COLORS.bluetooth,
           size: 28 + Math.min(group.devices.length - 1, 6) * 8,
           rssi: group.best.bestRssi,
+          kind: 'bluetooth' as const,
+          addresses: group.devices.map((device) => device.address),
         }
       }),
     ]
+    const points = new Map(rangeLayout({ phone, anchor, fixes, spots }).map((point) => [point.id, point]))
     const cy = cytoscape({
       container: host.current,
       elements: [
         { data: { id: 'phone', label: nameFor('phone', 'This device'), color: SIGNAL_COLORS.gps, size: 36 }, position: { x: 0, y: 0 } },
-        ...spots.flatMap((spot, index) => {
-          const distance = (5 - ring(spot.rssi)) * 130 + 110
-          const angle = (index / Math.max(spots.length, 1)) * Math.PI * 2 - Math.PI / 2
+        ...spots.flatMap((spot) => {
+          const point = points.get(spot.id)
           return [
             {
               data: {
@@ -123,11 +156,15 @@ export function RangeGraph({
                 color: spot.color,
                 size: spot.size,
               },
-              position: { x: Math.cos(angle) * distance, y: Math.sin(angle) * distance },
+              position: { x: point?.x ?? 0, y: point?.y ?? 0 },
             },
             { data: { id: `edge-${spot.id}`, source: 'phone', target: spot.id } },
           ]
         }),
+        ...[...points.values()].flatMap((point) => (point.bound ? [{
+          data: { id: point.id, bound: true, label: '', color: '#000000', size: 1 },
+          position: { x: point.x, y: point.y },
+        }] : [])),
       ],
       style: [
         {
@@ -143,6 +180,16 @@ export function RangeGraph({
             height: 'data(size)',
             'text-outline-width': 2,
             'text-outline-color': '#111214',
+          },
+        },
+        {
+          selector: 'node[bound]',
+          style: {
+            label: '',
+            opacity: 0,
+            width: 1,
+            height: 1,
+            events: 'no',
           },
         },
         {
@@ -176,11 +223,12 @@ export function RangeGraph({
       cy.destroy()
       graph.current = null
     }
-  }, [heardAps, heardGroups, nameFor, nameForGroup])
+  }, [heardAps, heardGroups, nameFor, nameForGroup, phone, anchor, fixes, connected])
 
   const wifi = selected?.kind === 'wifi' ? heardAps.find((ap) => ap.id === selected.id) ?? null : null
   const bluetooth = selected?.kind === 'bluetooth' ? heardGroups.find((group) => group.id === selected.id) ?? null : null
   const wifiTitle = wifi ? nameForGroup(labelIds(wifi), wifi.label) : ''
+  const wifiConnected = Boolean(wifi && connected && wifi.networks.some((network) => network.bssid.toLowerCase() === connected.toLowerCase()))
   const radioCount = wifi ? accessPoints.find((ap) => ap.id === wifi.id)?.networks.length ?? wifi.networks.length : 0
   const services = bluetooth ? [...new Set(bluetooth.devices.flatMap((device) => device.serviceUuids))] : []
 
@@ -203,6 +251,7 @@ export function RangeGraph({
             draftFor={draftFor}
             rename={rename}
           />
+          {wifiConnected && <p>Connected</p>}
           {wifi.ssids.length > 0 && <p>{wifi.ssids.length === 1 ? 'SSID' : 'SSIDs'} {wifi.ssids.join(', ')}</p>}
           <p>{wifi.networks.length} of {radioCount} radio{radioCount === 1 ? '' : 's'} in the latest scan</p>
           <table>

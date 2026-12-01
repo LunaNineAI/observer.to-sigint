@@ -58,6 +58,7 @@ const NO_HEARD: RangeSnapshot['heard'] = []
 const NO_DEVICES: RangeSnapshot['heardDevices'] = []
 const NO_ACCESS_POINTS: MapState['accessPoints'] = []
 const NO_ADVERTISERS: MapState['advertisers'] = []
+const NO_FIXES: NonNullable<MapState['fixes']> = {}
 
 interface SiteArrival {
   key: string
@@ -766,6 +767,9 @@ export function App() {
           devices={range?.heardDevices ?? NO_DEVICES}
           accessPoints={map?.accessPoints ?? NO_ACCESS_POINTS}
           advertisers={map?.advertisers ?? NO_ADVERTISERS}
+          phone={map?.phone ?? range?.phone ?? null}
+          anchor={map?.anchor ?? null}
+          fixes={map?.fixes ?? NO_FIXES}
           nameFor={nameFor}
           nameForGroup={nameForGroup}
           draftFor={draftFor}
