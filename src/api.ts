@@ -173,7 +173,7 @@ export const api = {
     request('/api/scans/batch', { method: 'POST', body: JSON.stringify({ scans }) }).then((response) => response.json()),
   postal: async (body: { lat: number; lon: number }): Promise<{ postalCode: string | null }> =>
     request('/api/postal', { method: 'POST', body: JSON.stringify(body) }).then((response) => response.json()),
-  place: async (body: { bssid?: string; lat: number; lon: number }): Promise<{ place: PlaceInfo; building: BuildingFootprint | null; network?: NetworkRecord; postalCodes?: string[] }> =>
+  place: async (body: { bssid?: string; lat: number; lon: number }): Promise<{ place: PlaceInfo | null; building: BuildingFootprint | null; network?: NetworkRecord; postalCodes?: string[] }> =>
     request('/api/place', { method: 'POST', body: JSON.stringify(body) }).then((response) => response.json()),
   csv: async (): Promise<Blob> => request('/api/export.csv').then((response) => response.blob()),
   forensics: async (): Promise<Blob> => request('/api/export.md').then((response) => response.blob()),

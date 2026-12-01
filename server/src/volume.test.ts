@@ -3,8 +3,10 @@ import { latLonFromEastNorth, STORY_M } from '../../shared/height.js'
 import { distanceFromRssi } from '../../shared/pathloss.js'
 import { floorCenterM } from '../../shared/signalFloor.js'
 import { compactScan, thinTrack, trackFixFrom } from '../../shared/replay.js'
+import { bearingDeg } from '../../shared/stationary.js'
 import { layoutVolume, radioPoint } from '../../shared/volume.js'
 import type { TravelSample } from '../../shared/travel.js'
+import type { ScenePing } from '../../shared/types.js'
 
 const origin = { lat: 47, lon: -122 }
 const moved = latLonFromEastNorth(origin.lat, origin.lon, 100, 250)
@@ -214,15 +216,81 @@ assert.equal(hallRoom.depthM, 8)
 assert.equal(hallRoom.heightM, STORY_M)
 const desk = hallRoom.marks.find((mark) => mark.id === 'desk')
 const walker = hallRoom.marks.find((mark) => mark.id === 'walker')
-assert.equal(desk?.role, 'object')
+assert.equal(desk, undefined)
 assert.equal(walker?.role, 'person')
-const theta = ((90 - hallRoom.bearingDeg) * Math.PI) / 180
-for (const mark of hallRoom.marks) {
-  const dx = mark.x - hallRoom.x
-  const dz = mark.z - hallRoom.z
-  const localX = dx * Math.cos(theta) - dz * Math.sin(theta)
-  const localZ = dx * Math.sin(theta) + dz * Math.cos(theta)
-  assert.ok(Math.abs(localX) <= hallRoom.widthM / 2 + 0.01)
-  assert.ok(Math.abs(localZ) <= hallRoom.depthM / 2 + 0.01)
-}
+assert.ok(walker)
+assert.ok(Math.abs(Math.hypot(walker.x - hallRoom.x, walker.z - hallRoom.z) - 1) < 0.05)
 assert.ok(hall.plates.some((plate) => plate.floor === 4))
+
+const deskId = 'aa:bb:cc:dd:ee:10'
+const lampId = 'aa:bb:cc:dd:ee:11'
+function hop(seconds: number, readings: Record<string, number>): ScenePing {
+  return {
+    observedAt: at(seconds),
+    lat: origin.lat,
+    lon: origin.lon,
+    speedMps: 0,
+    wifiOn: true,
+    bluetoothOn: false,
+    cellOn: false,
+    networks: Object.entries(readings).map(([bssid, rssi]) => ({ bssid, ssid: 'Desk', rssi })),
+    devices: [],
+    cells: [],
+  }
+}
+function unlocated(id: string, rssi: number) {
+  return {
+    id: `wifi:${id}`,
+    label: id,
+    rssi,
+    security: 'wpa2' as const,
+    lat: null,
+    lon: null,
+    altitudeM: null,
+    verticalAccuracyM: null,
+    relativeM: null,
+    kind: 'wifi' as const,
+    bssids: [id],
+  }
+}
+const dwell = [
+  hop(0, { [deskId]: -80, [lampId]: -70 }),
+  hop(3, { [deskId]: -82 }),
+  hop(6, { [deskId]: -78, [lampId]: -72 }),
+]
+const seated = { lat: origin.lat, lon: origin.lon, altitudeM: null, verticalAccuracyM: null, relativeM: null }
+const both = layoutVolume({
+  phone: seated,
+  radios: [unlocated(deskId, -78), unlocated(lampId, -72)],
+  rooms: [],
+  track: [],
+  samples: dwell,
+})
+const flickered = layoutVolume({
+  phone: seated,
+  radios: [unlocated(deskId, -81)],
+  rooms: [],
+  track: [],
+  samples: dwell,
+})
+const deskSphere = both.spheres.find((sphere) => sphere.id === `wifi:${deskId}`)
+const lampSphere = both.spheres.find((sphere) => sphere.id === `wifi:${lampId}`)
+const flickeredSphere = flickered.spheres.find((sphere) => sphere.id === `wifi:${deskId}`)
+assert.ok(deskSphere && lampSphere && flickeredSphere)
+assert.ok(Math.abs(deskSphere.x - flickeredSphere.x) < 0.05)
+assert.ok(Math.abs(deskSphere.z - flickeredSphere.z) < 0.05)
+const heldRange = distanceFromRssi(Math.round(-80 / 6) * 6, null)
+const radians = (bearingDeg(deskId) * Math.PI) / 180
+assert.ok(Math.abs(deskSphere.x - Math.sin(radians) * heldRange) < 0.05)
+assert.ok(Math.abs(deskSphere.z - (-Math.cos(radians) * heldRange)) < 0.05)
+assert.ok(Math.hypot(lampSphere.x - deskSphere.x, lampSphere.z - deskSphere.z) > 0.5)
+const climbed = layoutVolume({
+  phone: seated,
+  radios: [unlocated(deskId, -60)],
+  rooms: [],
+  track: [],
+  samples: dwell,
+})
+const climbedSphere = climbed.spheres.find((sphere) => sphere.id === `wifi:${deskId}`)
+assert.ok(climbedSphere)
+assert.ok(Math.hypot(climbedSphere.x - deskSphere.x, climbedSphere.z - deskSphere.z) > 0.5)

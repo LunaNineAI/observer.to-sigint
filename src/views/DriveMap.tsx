@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import L from 'leaflet'
 import { activeDevice } from '../../shared/rangeLayout'
 import { haversineMeters } from '../../shared/geo'
-import { radioAreas, type RadioArea } from '../../shared/sites'
+import { bssidMayTakePlace, radioAreas, type RadioArea, type SiteRecord } from '../../shared/sites'
 import type { BuildingFootprint } from '../../shared/building'
 import { sessionToken } from '../session'
 import { labelIds } from '../../shared/accessPoints'
@@ -357,6 +357,7 @@ export function DriveMap({
   draftFor,
   rename,
   building = null,
+  sites = [],
 }: {
   map: MapState | null
   focus: { lat: number; lon: number; label: string } | null
@@ -366,6 +367,7 @@ export function DriveMap({
   onEditAnchor?: () => void
   subscribed: boolean
   building?: BuildingFootprint | null
+  sites?: SiteRecord[]
   nameFor: (id: string, fallback: string) => string
   nameForGroup: (ids: string[], fallback: string) => string
   draftFor: (id: string, fallback: string) => string
@@ -790,7 +792,8 @@ export function DriveMap({
       lon,
       estimate: target.estimate,
     }
-    if (demo) {
+    const claimedAp = !bssid || bssidMayTakePlace(bssid, sites.flatMap((site) => site.claims), map?.anchor?.bssid ?? null)
+    if (demo || !claimedAp) {
       setCard({ title, place: null, floor: level, ...facts, error: '' })
       return
     }
@@ -813,6 +816,10 @@ export function DriveMap({
     try {
       const result = await api.place({ bssid, lat, lon })
       if (generation !== lookupGeneration.current) return
+      if (!result.place) {
+        setCard({ title, place: null, floor: level, ...facts, error: '' })
+        return
+      }
       remembered.current.set(pinKey, result.place)
       const postalCodes = unionPostalCodes([codes, result.postalCodes, result.network?.postalCodes])
       setCard({ title, place: result.place, floor: level, ...facts, postalCodes, error: result.place.crossStreets.length === 0 ? 'Cross streets were not available.' : '' })

@@ -17,6 +17,7 @@ import { asOwnedDevice, asOwnedLan, asPlaceFilter } from './intake.js'
 import { DeepSeekEnrichmentClient } from './enrichment/deepseek.js'
 import { enrichmentIdentityHmac } from './enrichment/input.js'
 import { EnrichmentWorker } from './enrichment/worker.js'
+import { bssidMayTakePlace } from '../../shared/sites.js'
 import { lookupBuilding, lookupPlace } from './geocode.js'
 import { ApiError } from './http.js'
 import { isPaidPlan, isTeamPlan } from '../../shared/plans.js'
@@ -568,6 +569,17 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     const lat = numberOrNull(body.lat)
     const lon = numberOrNull(body.lon)
     if (lat == null || lon == null) throw new ApiError(400, 'lat and lon are required')
+    if (typeof body.bssid === 'string' && body.bssid.trim()) {
+      const [sites, anchor] = await Promise.all([
+        store.sites(dataUser),
+        store.anchorFor(user.id),
+      ])
+      const anchorBssid = anchor.status === 'placed' ? anchor.bssid : null
+      if (!bssidMayTakePlace(body.bssid, sites.flatMap((site) => site.claims), anchorBssid)) {
+        send(res, 200, { place: null, building: null, postalCodes: [] })
+        return
+      }
+    }
     const [lookedUp, building] = await Promise.all([
       lookupPlace(lat, lon),
       lookupBuilding(lat, lon),

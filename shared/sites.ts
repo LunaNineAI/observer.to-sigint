@@ -940,6 +940,17 @@ export function siteClaimingBssid(sites: readonly SiteRecord[], bssid: string): 
   return sites.find((site) => site.claims.some((claim) => claim.bssid === id)) ?? null
 }
 
+export function bssidMayTakePlace(
+  bssid: string,
+  claims: readonly { bssid: string | null }[],
+  anchorBssid: string | null | undefined,
+): boolean {
+  const id = bssid.trim().toLowerCase()
+  if (!BSSID.test(id)) return false
+  if (anchorBssid && anchorBssid.trim().toLowerCase() === id) return true
+  return claims.some((claim) => claim.bssid?.trim().toLowerCase() === id)
+}
+
 export function asSiteDraft(value: unknown, options?: { requireFloor?: boolean }): SiteDraft | null {
   if (!value || typeof value !== 'object') return null
   const record = value as { name?: unknown; boundary?: unknown; claims?: unknown; walkEveryDays?: unknown; floor?: unknown }

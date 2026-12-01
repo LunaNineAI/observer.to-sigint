@@ -820,6 +820,7 @@ export function App() {
           draftFor={draftFor}
           rename={rename}
           building={building}
+          sites={demo ? [demoSite()] : sites}
         />
       )}
       {tab === 'open' && (

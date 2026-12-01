@@ -1,6 +1,7 @@
 import { haversineMeters } from './geo.js'
 import { eastNorthMeters } from './height.js'
 import { distanceFromRssi } from './pathloss.js'
+import { median } from './stationary.js'
 import { collapseCells, collapseDevices } from './radios.js'
 import type {
   Capability,
@@ -257,83 +258,29 @@ function dissipated(probes: Probe[]): boolean {
   return residual <= 3.5
 }
 
-function wallFrom(probes: Probe[], id: string): Room['walls'] {
-  let best: { index: number; drop: number } | null = null
-  for (let index = 1; index < probes.length; index += 1) {
-    const drop = probes[index - 1].rssi - probes[index].rssi
-    if (drop < 8) continue
-    const moved = movedMeters(probes[index - 1], probes[index])
-    if (moved == null || moved < 0.5 || moved > 8) continue
-    const before = probes.slice(Math.max(0, index - 3), index).map((probe) => probe.rssi)
-    const after = probes.slice(index, Math.min(probes.length, index + 3)).map((probe) => probe.rssi)
-    if (before.length < 2 || after.length < 2) continue
-    if (deviation(before) > 4 || deviation(after) > 4) continue
-    if (!best || drop > best.drop) best = { index, drop }
-  }
-  if (!best) return []
-  const left = probes[best.index - 1]
-  const right = probes[best.index]
-  if (left.lat == null || left.lon == null || right.lat == null || right.lon == null) return []
-  const offset = eastNorthMeters(left.lat, left.lon, right.lat, right.lon)
-  const travelBearing = (Math.atan2(offset.east, offset.north) * 180) / Math.PI
-  return [{
-    id: `${id}:wall`,
-    lat: (left.lat + right.lat) / 2,
-    lon: (left.lon + right.lon) / 2,
-    bearingDeg: (travelBearing + 90 + 360) % 360,
-    lengthM: 6,
-  }]
-}
-
-function cloneWalls(walls: Room['walls']): NonNullable<Room['walls']> {
-  return (walls ?? []).map((wall) => ({ ...wall }))
-}
-
 function copyRoom(room: Room): Room {
   return {
     ...room,
     members: room.members.map((member) => ({ ...member })),
-    walls: cloneWalls(room.walls),
+    enclosure: heldEnclosure(room.enclosure),
+    walls: [],
   }
 }
 
-const GRID_M = 10
-
-function gridId(room: Room): string {
-  if (room.lat == null || room.lon == null) return `${room.id}@open`
-  const latStep = GRID_M / 110540
-  const lonStep = GRID_M / (111320 * Math.max(Math.cos((room.lat * Math.PI) / 180), 0.2))
-  const lat = Math.round(room.lat / latStep) * latStep
-  const lon = Math.round(room.lon / lonStep) * lonStep
-  return `${room.id}@${lat.toFixed(5)},${lon.toFixed(5)}`
-}
-
-function applyEnclosure(room: Room, pings: ScenePing[], indexes: number[], keptWalls?: Room['walls']): Room {
+function applyEnclosure(room: Room, pings: ScenePing[], indexes: number[]): Room {
   const probes = probesFor(pings, indexes, room.originBssid, room.members.map((member) => member.id))
-  const frozen = cloneWalls(keptWalls)
-  if (probes.length < 3) return { ...room, enclosure: 'room', walls: frozen }
+  if (probes.length < 3) return { ...room, enclosure: 'room', walls: [] }
   const spans = walkSpans(probes)
   const bounce = bounced(probes)
   const fade = dissipated(probes)
-  const long = Math.max(spans.east, spans.north)
-  const short = Math.min(spans.east, spans.north)
-  const hall = long >= 8 && short <= 6 && long >= Math.max(short, 0.5) * 2.5
-  const enclosure = fade && !bounce ? 'outside' : hall && !fade ? 'hallway' : 'room'
+  const enclosure = fade && !bounce ? 'outside' : 'room'
   let widthM = room.widthM
   let depthM = room.depthM
   if (enclosure === 'outside') {
     widthM = Math.max(spans.east, 4)
     depthM = Math.max(spans.north, 4)
-  } else if (enclosure === 'hallway') {
-    if (spans.east >= spans.north) {
-      widthM = Math.max(spans.east, 8)
-      depthM = Math.max(Math.min(spans.north, 6), 2)
-    } else {
-      widthM = Math.max(Math.min(spans.east, 6), 2)
-      depthM = Math.max(spans.north, 8)
-    }
   }
-  return { ...room, widthM, depthM, enclosure, walls: frozen.length > 0 ? frozen : wallFrom(probes, room.id) }
+  return { ...room, widthM, depthM, enclosure, walls: [] }
 }
 
 function shellReach(room: Room): number {
@@ -369,6 +316,10 @@ function memberOverlap(prior: Room, next: Room): boolean {
   return shared * 2 >= Math.min(left.length, right.size)
 }
 
+function heldEnclosure(enclosure: Room['enclosure']): Room['enclosure'] {
+  return enclosure === 'hallway' || enclosure == null ? 'room' : enclosure
+}
+
 function holdShell(next: Room, prior: Room): Room {
   return {
     ...next,
@@ -378,8 +329,8 @@ function holdShell(next: Room, prior: Room): Room {
     radiusM: prior.radiusM,
     widthM: prior.widthM,
     depthM: prior.depthM,
-    enclosure: prior.enclosure,
-    walls: (prior.walls ?? []).map((wall) => ({ ...wall })),
+    enclosure: heldEnclosure(prior.enclosure),
+    walls: [],
     settled: true,
   }
 }
@@ -397,7 +348,6 @@ interface RoomDraft {
 
 function holdDrafts(pings: ScenePing[], drafts: RoomDraft[], priorRooms: Room[]): Room[] {
   const settled = priorRooms.filter((room) => room.settled)
-  const walled = priorRooms.filter((room) => (room.walls?.length ?? 0) > 0)
   const claimed = new Set<Room>()
   const matches = new Map<RoomDraft, Room>()
   const take = (rooms: Room[], pick: (draft: RoomDraft, room: Room) => boolean) => {
@@ -413,37 +363,16 @@ function holdDrafts(pings: ScenePing[], drafts: RoomDraft[], priorRooms: Room[])
   const sameSignal = (draft: RoomDraft, room: Room) => sameOrigin(room, draft.room) && !centerLeft(room, draft.room)
   const sameMembers = (draft: RoomDraft, room: Room) => memberOverlap(room, draft.room) && !centerLeft(room, draft.room)
   take(settled, samePlace)
-  take(walled, samePlace)
   take(settled, sameSignal)
-  take(walled, sameSignal)
   take(settled, sameMembers)
-  take(walled, sameMembers)
   take(settled, (draft, room) => centerInside(room, draft.room))
-  const kept = walled.filter((room) => !claimed.has(room))
-  const keptIds = new Set(kept.map((room) => room.id))
-  const consumed = new Set<Room>()
+  const kept = settled.filter((room) => !claimed.has(room))
   const placed = drafts.map((draft) => {
     const prior = matches.get(draft)
     if (prior?.settled) return holdShell(draft.room, prior)
-    let room = draft.room
-    let walls = prior?.walls
-    if (!prior && keptIds.has(room.id)) {
-      const nextId = gridId(room)
-      const collided = kept.find((item) => item.id === nextId)
-      if (collided) {
-        consumed.add(collided)
-        if (collided.settled) return holdShell(draft.room, collided)
-        room = { ...room, id: collided.id }
-        walls = collided.walls
-      } else {
-        room = { ...room, id: nextId }
-      }
-    }
-    const fitted = settleFitted(applyEnclosure(room, pings, draft.indexes, walls), pings, draft.indexes)
-    if (walls?.length) return { ...fitted, id: prior?.id ?? room.id, walls: cloneWalls(walls) }
-    return fitted
+    return settleFitted(applyEnclosure(draft.room, pings, draft.indexes), pings, draft.indexes)
   })
-  return [...placed, ...kept.filter((room) => !consumed.has(room)).map(copyRoom)]
+  return [...placed, ...kept.map(copyRoom)]
 }
 
 function signalRoom(
@@ -475,6 +404,12 @@ function signalRoom(
   }
 }
 
+function reachMeters(rssi: number[], moving: boolean): number {
+  if (rssi.length === 0) return 1
+  const chosen = moving ? rssi[rssi.length - 1] : median(rssi)
+  return distanceFromRssi(chosen, null)
+}
+
 function strongestWifi(pings: ScenePing[], indexes: number[]): { bssid: string; label: string; reach: number } | null {
   const stats = new Map<string, { ssid: string; rssi: number[] }>()
   for (const index of indexes) {
@@ -485,12 +420,12 @@ function strongestWifi(pings: ScenePing[], indexes: number[]): { bssid: string; 
       stats.set(network.bssid, stat)
     }
   }
+  const moving = indexes.some((index) => !still(pings[index].speedMps))
   let best: { bssid: string; label: string; reach: number; mean: number } | null = null
   for (const [bssid, stat] of stats) {
     const mean = stat.rssi.reduce((sum, value) => sum + value, 0) / stat.rssi.length
     if (best && mean <= best.mean) continue
-    const rssi = stat.rssi[stat.rssi.length - 1]
-    best = { bssid, label: stat.ssid || bssid, reach: distanceFromRssi(rssi, null), mean }
+    best = { bssid, label: stat.ssid || bssid, reach: reachMeters(stat.rssi, moving), mean }
   }
   return best
 }
@@ -622,7 +557,8 @@ export function inferRooms(pings: ScenePing[], priorRooms: Room[] = []): Room[] 
       const samples = used.flatMap((index) => pings[index].devices.filter((device) => device.address === address))
       if (samples.length === 0) continue
       const distances = samples.map((device) => distanceFromRssi(device.rssi, device.txPower))
-      reach = Math.max(reach, ...distances)
+      const distance = phoneStill ? median(distances) : distances[distances.length - 1]
+      reach = Math.max(reach, distance)
       rssiSpread.push(deviation(samples.map((device) => device.rssi)))
       const latest = samples[samples.length - 1]
       roomMembers.push({

@@ -39,7 +39,7 @@ const hallway = inferScene([
   ping(4, 0, 8, -60),
   ping(8, 1, 16, -49),
 ]).rooms[0]
-assert.equal(hallway?.enclosure, 'hallway')
+assert.equal(hallway?.enclosure, 'room')
 assert.ok((hallway?.depthM ?? 0) > (hallway?.widthM ?? 0))
 
 const outside = inferScene([
@@ -62,7 +62,7 @@ const walledPings = [
 const walled = inferScene(walledPings)
 assert.equal(walled.rooms.length, 1)
 assert.equal(walled.rooms[0]?.enclosure, 'room')
-assert.equal(walled.rooms[0]?.walls?.length, 1)
+assert.equal(walled.rooms[0]?.walls?.length ?? 0, 0)
 assert.equal(walled.rooms[0]?.settled, true)
 
 const extended = [
@@ -80,35 +80,17 @@ assert.equal(held.rooms[0]?.depthM, walled.rooms[0]?.depthM)
 assert.equal(held.rooms[0]?.enclosure, walled.rooms[0]?.enclosure)
 assert.equal(held.rooms[0]?.lat, walled.rooms[0]?.lat)
 assert.equal(held.rooms[0]?.lon, walled.rooms[0]?.lon)
-assert.equal(held.rooms[0]?.walls?.[0]?.lat, walled.rooms[0]?.walls?.[0]?.lat)
-assert.equal(held.rooms[0]?.walls?.[0]?.lon, walled.rooms[0]?.walls?.[0]?.lon)
+assert.equal(held.rooms[0]?.walls?.length ?? 0, 0)
 
-const earlyWallPings = [
+const earlyWall = inferScene([
   ping(0, 0, 0, -50),
   ping(2, 0, 0, -51),
   ping(4, 0, 0, -50),
   ping(6, 4, 0, -68),
   ping(8, 4, 0, -69),
-]
-const earlyWall = inferScene(earlyWallPings)
-const earlyDrawn = earlyWall.rooms[0]?.walls?.[0]
+])
 assert.equal(earlyWall.rooms[0]?.settled, false)
-assert.ok(earlyDrawn)
-const louderDrop = [
-  ...earlyWallPings,
-  ping(10, 6, 0, -67),
-  ping(12, 6, 0, -66),
-  ping(14, 9, 0, -92),
-  ping(16, 9, 0, -93),
-  ping(18, 9, 1, -91),
-]
-const redrawn = inferScene(louderDrop)
-const stuck = inferScene(louderDrop, earlyWall.rooms)
-assert.notEqual(redrawn.rooms[0]?.walls?.[0]?.lon, earlyDrawn.lon)
-const stuckWall = stuck.rooms.flatMap((room) => room.walls ?? []).find((wall) => wall.lat === earlyDrawn.lat && wall.lon === earlyDrawn.lon)
-assert.ok(stuckWall)
-assert.equal(stuckWall.bearingDeg, earlyDrawn.bearingDeg)
-assert.equal(stuckWall.lengthM, earlyDrawn.lengthM)
+assert.equal(earlyWall.rooms[0]?.walls?.length ?? 0, 0)
 
 const early = inferScene([
   ping(0, 0, 0, -50),
@@ -134,26 +116,24 @@ const farPings = [
   ping(8, 48, 0, -69),
   ping(10, 50, 1, -67),
 ]
-const originWall = walled.rooms[0]?.walls?.[0]
-assert.ok(originWall)
+const originRoom = walled.rooms[0]
+assert.ok(originRoom)
 const far = inferScene(farPings, walled.rooms)
-const kept = far.rooms.find((room) => room.walls?.some((wall) => wall.lat === originWall.lat && wall.lon === originWall.lon))
+const kept = far.rooms.find((room) => room.lat === originRoom.lat && room.lon === originRoom.lon)
 assert.ok(kept)
-assert.equal(kept.walls?.[0]?.bearingDeg, originWall.bearingDeg)
-assert.equal(kept.walls?.[0]?.lengthM, originWall.lengthM)
-const spawned = far.rooms.find((room) => room.id !== kept.id)
+assert.equal(kept.walls?.length ?? 0, 0)
+const spawned = far.rooms.find((room) => room !== kept)
 assert.ok(spawned)
-assert.notEqual(spawned.lon, walled.rooms[0]?.lon)
-assert.equal(spawned.walls?.length, 1)
-assert.notEqual(spawned.walls?.[0]?.lon, originWall.lon)
+assert.notEqual(spawned.lon, originRoom.lon)
+assert.equal(spawned.walls?.length ?? 0, 0)
 const again = inferScene(farPings, far.rooms)
 assert.equal(again.rooms.length, far.rooms.length)
-const keptAgain = again.rooms.find((room) => room.id === kept.id)
-const spawnedAgain = again.rooms.find((room) => room.id === spawned.id)
-assert.equal(keptAgain?.walls?.[0]?.lat, originWall.lat)
-assert.equal(keptAgain?.walls?.[0]?.lon, originWall.lon)
-assert.equal(spawnedAgain?.walls?.[0]?.lat, spawned.walls?.[0]?.lat)
-assert.equal(spawnedAgain?.walls?.[0]?.lon, spawned.walls?.[0]?.lon)
+const keptAgain = again.rooms.find((room) => room.lat === kept.lat && room.lon === kept.lon)
+const spawnedAgain = again.rooms.find((room) => room.lat === spawned.lat && room.lon === spawned.lon)
+assert.equal(keptAgain?.lat, kept.lat)
+assert.equal(keptAgain?.lon, kept.lon)
+assert.equal(spawnedAgain?.lat, spawned.lat)
+assert.equal(spawnedAgain?.lon, spawned.lon)
 
 const placed = layoutVolume({
   phone: { lat: origin.lat, lon: origin.lon, altitudeM: null, verticalAccuracyM: null, relativeM: null },
@@ -166,15 +146,19 @@ const placed = layoutVolume({
     widthM: 12,
     depthM: 8,
     enclosure: 'outside',
-    walls: walled.rooms[0]?.walls ?? [],
+    marks: [
+      { id: 'near', label: 'Near', role: 'person', distanceM: 4 },
+      { id: 'far', label: 'Far', role: 'object', distanceM: 20 },
+    ],
   }],
   track: [],
 })
 assert.equal(placed.rooms[0]?.heightM, 0.2)
 assert.equal(placed.rooms[0]?.enclosure, 'outside')
-assert.equal(placed.rooms[0]?.walls.length, 1)
-const wall = placed.rooms[0]?.walls[0]
-assert.ok(wall)
-assert.ok(Math.hypot(wall.x2 - wall.x1, wall.z2 - wall.z1) > 1)
+assert.equal(placed.rooms[0]?.walls.length, 0)
+assert.equal(placed.rooms[0]?.marks.length, 1)
+const near = placed.rooms[0]?.marks[0]
+assert.ok(near)
+assert.ok(Math.abs(Math.hypot(near.x - placed.rooms[0].x, near.z - placed.rooms[0].z) - 4) < 0.05)
 
 console.log('enclosure checks passed')

@@ -3,11 +3,12 @@ import { cellKeyOf, collapseCells, collapseDevices, mergeCell, mergeDevice } fro
 import { collapseScan, mergeRecord } from '../../shared/merge.js'
 import { addPostalCode, postalCellKey, samePostalCell } from '../../shared/postal.js'
 import { compactScan } from '../../shared/replay.js'
-import { pingFrom } from '../../shared/scene.js'
+import { pingFrom, trimHistory } from '../../shared/scene.js'
 import { scoreStep, walkAlreadyEarned, walkAward, type ScoreAward, type ScoreState } from '../../shared/score.js'
 import {
   evilTwinNotices,
   observeSite,
+  bssidMayTakePlace,
   pointInSite,
   walksBeforeSighting,
   type EvilTwinNotice,
@@ -19,7 +20,10 @@ import { isHidden, optionalUuid, tombstoneSet } from './archive.js'
 import { bssidHmac, decryptJson, encryptJson } from './crypto.js'
 import { listSites } from './defender.js'
 import type { PlaceParts } from './geocode.js'
-import { nextBluetoothPlace, nextWifiPlace, worldPlace, type StoredBluetoothPlace, type StoredWifiPlace } from './personal.js'
+import { anchorFor, nextBluetoothPlace, nextWifiPlace, worldPlace, type StoredBluetoothPlace, type StoredWifiPlace } from './personal.js'
+import { dwellRssi } from '../../shared/stationary.js'
+import { STILL_MPS } from '../../shared/travel.js'
+import type { ScenePing } from '../../shared/types.js'
 import { commitScore, lockScore } from './scores.js'
 import type { ScanInput } from './store.js'
 import type { CellRecord, DeviceRecord, Fix, NetworkRecord } from './types.js'
@@ -58,6 +62,7 @@ export async function applyScanBatch(
   prepared: PreparedScan[],
   actorId: string,
   postalAt: (lat: number, lon: number) => Promise<string | null>,
+  history: ScenePing[] = [],
 ): Promise<{
   applied: AppliedObservation[]
   enrichNetworks: NetworkRecord[]
@@ -97,6 +102,9 @@ export async function applyScanBatch(
   const wifiPlaces = await loadSealed(client, 'wifi_places', 'bssid_hmac', userId, networkHmacs)
   const bluetoothPlaces = await loadSealed(client, 'bluetooth_places', 'address_hmac', userId, deviceHmacs)
   const siteState = await loadSites(client, userId)
+  const anchor = await anchorFor(client, actorId)
+  const placeClaims = [...siteState.sites.values()].flatMap((site) => site.claims)
+  const anchorBssid = anchor.status === 'placed' ? anchor.bssid : null
   const score = await lockScore(client, userId)
 
   const networkRows = decodeRows<NetworkRecord>(networks)
@@ -126,6 +134,7 @@ export async function applyScanBatch(
   let scoreState: ScoreState = score
   const changedSites = new Map<string, SiteRecord>()
   const walkSnapshots = new Map<string, { siteId: string; walk: SiteWalk; name: string }>()
+  let dwellHistory = history
 
   for (const scan of collapsed) {
     const source = scan.item.scan
@@ -143,18 +152,25 @@ export async function applyScanBatch(
     const observedDevices: DeviceRecord[] = []
     const newBssids: string[] = []
     const newCellKeys: string[] = []
+    const phoneStill = source.speedMps == null || source.speedMps <= STILL_MPS
     for (const ap of scan.networks) {
       if (isHidden(hidden, 'ap', ap.bssid)) continue
       const hmac = bssidHmac(ap.bssid).toString('hex')
       const existing = networkRows.get(hmac) ?? null
-      const mergedRecord = mergeRecord(existing, ap, fix, seenAt)
-      const merged = {
-        ...mergedRecord,
-        postalCodes: addPostalCode(
-          addPostalCode(existing?.postalCodes, postalCode),
-          await bestPostal(mergedRecord.bestLat, mergedRecord.bestLon, source.lat, source.lon, postalCode),
-        ),
-      }
+      const mergedRecord = mergeRecord(existing, ap, fix, seenAt, {
+        still: phoneStill,
+        medianRssi: phoneStill ? dwellRssi(dwellHistory, [ap.bssid]) : null,
+      })
+      const claimedAp = bssidMayTakePlace(mergedRecord.bssid, placeClaims, anchorBssid)
+      const merged = claimedAp
+        ? {
+          ...mergedRecord,
+          postalCodes: addPostalCode(
+            addPostalCode(existing?.postalCodes, postalCode),
+            await bestPostal(mergedRecord.bestLat, mergedRecord.bestLon, source.lat, source.lon, postalCode),
+          ),
+        }
+        : mergedRecord
       if (!existing) newBssids.push(merged.bssid)
       networkRows.set(hmac, merged)
       heardNetworks.add(hmac)
@@ -186,6 +202,7 @@ export async function applyScanBatch(
     }
     const place = worldPlace(scan.item.placeParts)
     for (const network of heard) {
+      if (!bssidMayTakePlace(network.bssid, placeClaims, anchorBssid)) continue
       const hmac = bssidHmac(network.bssid).toString('hex')
       const next = nextWifiPlace(wifiTouched.get(hmac)?.body ?? wifiRows.get(hmac) ?? null, network, place)
       if (!next) continue
@@ -251,6 +268,7 @@ export async function applyScanBatch(
       speedMps: source.speedMps,
       rawPing: pingFrom({ ...source, devices: scan.devices, cells: scan.cells }),
     })
+    dwellHistory = trimHistory([...dwellHistory, applied[applied.length - 1].rawPing])
   }
 
   await writeSealed(client, 'networks', 'bssid_hmac', userId, heardNetworks, networkRows)

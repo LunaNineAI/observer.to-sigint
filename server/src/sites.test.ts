@@ -5,6 +5,7 @@ import {
   MIN_SITE_RADIUS_M,
   arrivalNotice,
   asSiteDraft,
+  bssidMayTakePlace,
   asStoredSite,
   familiarSsid,
   observeSite,
@@ -564,5 +565,10 @@ assert.equal(siteRadiusFromBuilding(home, wing, [home]), MIN_SITE_RADIUS_M)
 const far = latLonFromEastNorth(home.lat, home.lon, 400, 0)
 assert.ok(siteRadiusFromBuilding(home, [far], [far]) > 150)
 assert.ok(siteRadiusFromBuilding(home, [far], [far]) < 500)
+
+assert.equal(bssidMayTakePlace('AA:BB:CC:DD:EE:01', office.claims, null), true)
+assert.equal(bssidMayTakePlace('aa:bb:cc:dd:ee:99', office.claims, 'aa:bb:cc:dd:ee:99'), true)
+assert.equal(bssidMayTakePlace('aa:bb:cc:dd:ee:99', office.claims, null), false)
+assert.equal(bssidMayTakePlace('not-a-radio', office.claims, 'not-a-radio'), false)
 
 console.log('site checks passed')

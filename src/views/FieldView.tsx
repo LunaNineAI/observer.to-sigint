@@ -5,13 +5,12 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js'
 import { labelIds, onlyHeard } from '../../shared/accessPoints'
 import { shellStoryM, type BuildingFootprint } from '../../shared/building'
-import { eastNorthMeters } from '../../shared/height'
 import { AWARD_LABEL, titleProgress, type AccountScore } from '../../shared/score'
 import type { TrackFix } from '../../shared/replay'
 import { activeDevice, PHONE_ID } from '../../shared/rangeLayout'
 import { asSiteDraft, parseSiteFloor, pointInSite, SECURITY_LABELS, siteClaimingBssid, type SiteRecord } from '../../shared/sites'
 import { SIGNAL_COLORS } from '../../shared/sources'
-import { layoutVolume, radioPoint, type VolumeLayout, type VolumeMarkInput, type VolumeOrigin, type VolumeRadio, type VolumeRoom, type VolumeRoomInput, type VolumeSphere } from '../../shared/volume'
+import { layoutVolume, radioPoint, type VolumeLayout, type VolumeMarkInput, type VolumeRadio, type VolumeRoom, type VolumeRoomInput, type VolumeSphere } from '../../shared/volume'
 import type { TravelKind, TravelSample } from '../../shared/travel'
 import type { DeviceRecord, MotionKind, NetworkRecord, ScenePing, SecurityLabel } from '../../shared/types'
 import { api } from '../api'
@@ -81,10 +80,12 @@ function heardRadios(input: {
       spots: ap.networks.map((network) => ({ lat: network.bestLat, lon: network.bestLon, rssi: network.bestRssi })),
     })
     const joinedHere = Boolean(anchor && addresses.some((address) => address.toLowerCase() === anchor.bssid.toLowerCase()))
+    const latest = ap.networks.reduce((current, network) => network.lastSeen > current.lastSeen ? network : current)
     return {
       id: ap.id,
       label: ap.label,
-      rssi: ap.best.bestRssi,
+      rssi: latest.lastRssi,
+      bssids: addresses,
       security: ap.best.security,
       lat: point?.lat ?? null,
       lon: point?.lon ?? null,
@@ -158,6 +159,7 @@ function radiosFromHistory(prefix: ScenePing[], map: MapState | null): VolumeRad
       relativeM: ap?.best.bestRelativeM ?? null,
       color: SIGNAL_COLORS.wifi,
       kind: 'wifi',
+      bssids: [bssid],
     })
   }
   for (const [address, heard] of bluetooth) {
@@ -242,8 +244,7 @@ function roomInputs(map: MapState | null, rooms = map?.rooms ?? [], movers = map
       relativeM: network?.bestRelativeM ?? memberDevice?.bestRelativeM ?? null,
       rssi: network?.bestRssi ?? memberDevice?.bestRssi ?? null,
       marks,
-      enclosure: room.enclosure,
-      walls: room.walls,
+      enclosure: room.enclosure === 'hallway' ? 'room' : room.enclosure,
     }
   })
 }
@@ -529,32 +530,6 @@ interface FieldContent {
   objects: THREE.Object3D[]
 }
 
-function structureSignature(rooms: VolumeRoomInput[], siteFloor: number | null, storyM: number, bearingDeg: number): string {
-  const shells = rooms.map((room) => [
-    room.id,
-    room.enclosure ?? 'room',
-    room.lat ?? '',
-    room.lon ?? '',
-    room.widthM,
-    room.depthM,
-    ...(room.walls ?? []).map((wall) => [wall.id, wall.lat, wall.lon, wall.bearingDeg, wall.lengthM].join(':')),
-  ].join('|'))
-  return [siteFloor ?? '', storyM, bearingDeg, ...shells].join('\n')
-}
-
-function originShift(from: VolumeOrigin | null, to: VolumeOrigin | null): THREE.Vector3 {
-  if (!from || !to) return new THREE.Vector3()
-  const { east, north } = eastNorthMeters(to.lat, to.lon, from.lat, from.lon)
-  return new THREE.Vector3(east, 0, -north)
-}
-
-interface StructureLayer {
-  key: string
-  origin: VolumeOrigin | null
-  group: THREE.Group
-  bins: FieldContent['bins']
-}
-
 function disposeLayer(scene: THREE.Scene, layer: { group: THREE.Group; bins: FieldContent['bins'] } | null) {
   if (!layer) return
   scene.remove(layer.group)
@@ -562,37 +537,6 @@ function disposeLayer(scene: THREE.Scene, layer: { group: THREE.Group; bins: Fie
     item.geometry.dispose()
     item.material.dispose()
   }
-}
-
-function fillStructure(rooms: VolumeRoom[]): { group: THREE.Group; bins: FieldContent['bins'] } {
-  const group = new THREE.Group()
-  const bins: FieldContent['bins'] = []
-  for (const room of rooms) {
-    const shade = roomShade(room.enclosure)
-    const geometry = new THREE.BoxGeometry(room.widthM, room.heightM, room.depthM)
-    const fill = new THREE.MeshBasicMaterial({ color: shade.color, transparent: true, opacity: shade.opacity, depthWrite: false, side: THREE.DoubleSide })
-    const shell = new THREE.Mesh(geometry, fill)
-    shell.position.set(room.x, room.y, room.z)
-    shell.rotation.y = ((90 - room.bearingDeg) * Math.PI) / 180
-    group.add(shell)
-    const edges = new THREE.EdgesGeometry(geometry)
-    const wire = new THREE.LineBasicMaterial({ color: shade.color })
-    bins.push({ geometry, material: fill }, { geometry: edges, material: wire })
-    const lines = new THREE.LineSegments(edges, wire)
-    lines.position.copy(shell.position)
-    lines.rotation.copy(shell.rotation)
-    group.add(lines)
-    for (const wall of room.walls) {
-      const wallGeometry = new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(wall.x1, wall.y1, wall.z1),
-        new THREE.Vector3(wall.x2, wall.y2, wall.z2),
-      ])
-      const wallMaterial = new THREE.LineBasicMaterial({ color: 0xf1f1f2 })
-      bins.push({ geometry: wallGeometry, material: wallMaterial })
-      group.add(new THREE.Line(wallGeometry, wallMaterial))
-    }
-  }
-  return { group, bins }
 }
 
 function fillMarks(rooms: VolumeRoom[]): { group: THREE.Group; bins: FieldContent['bins'] } {
@@ -609,12 +553,6 @@ function fillMarks(rooms: VolumeRoom[]): { group: THREE.Group; bins: FieldConten
     }
   }
   return { group, bins }
-}
-
-function roomShade(enclosure: string): { color: number; opacity: number } {
-  if (enclosure === 'hallway') return { color: 0x8eb4e8, opacity: 0.1 }
-  if (enclosure === 'outside') return { color: 0x7dcea0, opacity: 0.22 }
-  return { color: 0xc6c8cc, opacity: 0.08 }
 }
 
 function eyeHeight(layout: VolumeLayout): number {
@@ -797,6 +735,7 @@ export function FieldView({
     siteFloor: site?.floor ?? null,
     storyM: building ? shellStoryM(building) : undefined,
     shell,
+    samples,
   }), [map, radios, samples, track, here, site?.floor, building])
   const frames = useMemo(() => {
     if (samples.length === 0) return [liveLayout]
@@ -817,6 +756,7 @@ export function FieldView({
         siteFloor: site?.floor ?? null,
         storyM: building ? shellStoryM(building) : undefined,
         shell,
+        samples: prefix,
       })
     })
   }, [samples, liveLayout, map, site?.floor, building])
@@ -837,13 +777,6 @@ export function FieldView({
   }
   const shownRef = useRef(shown)
   shownRef.current = shown
-  const shellRooms = roomInputs(map)
-  const heldShell = useRef<{ key: string; origin: VolumeOrigin | null; rooms: VolumeRoom[] }>({ key: '', origin: null, rooms: [] })
-  heldShell.current = {
-    key: structureSignature(shellRooms, site?.floor ?? null, liveLayout.storyM, shell?.bearingDeg ?? 0),
-    origin: liveLayout.origin,
-    rooms: liveLayout.rooms,
-  }
   useScrollToSearch(focusId)
   useEffect(() => {
     if (!playing) return
@@ -928,31 +861,20 @@ export function FieldView({
     controls.enableDamping = true
     controls.target.set(0, 0, 0)
     const dummy = new THREE.Object3D()
-    const shells: { structure: StructureLayer | null; marks: { group: THREE.Group; bins: FieldContent['bins'] } | null } = {
-      structure: null,
+    const shells: { marks: { group: THREE.Group; bins: FieldContent['bins'] } | null } = {
       marks: null,
     }
-    const placeShells = () => {
-      const shell = heldShell.current
-      const shownOrigin = shownRef.current.origin
-      if (!shells.structure || shells.structure.key !== shell.key) {
-        disposeLayer(scene, shells.structure)
-        const built = fillStructure(shell.rooms)
-        shells.structure = { key: shell.key, origin: shell.origin, group: built.group, bins: built.bins }
-        scene.add(shells.structure.group)
-      }
-      shells.structure.group.position.copy(originShift(shells.structure.origin, shownOrigin))
+    const placeMarks = () => {
       disposeLayer(scene, shells.marks)
-      shells.marks = fillMarks(shell.rooms)
+      shells.marks = fillMarks(shownRef.current.rooms)
       scene.add(shells.marks.group)
-      shells.marks.group.position.copy(originShift(shell.origin, shownOrigin))
     }
     let content = fillVolume(scene, shownRef.current)
     let graph: Core | null = null
     const repaint = () => {
       clearVolume(scene, content)
-      placeShells()
-      content = fillVolume(scene, shownRef.current, shells.structure?.group ?? null)
+      placeMarks()
+      content = fillVolume(scene, shownRef.current)
       graph?.destroy()
       graphHost.current?.replaceChildren()
       graph = mountGraph(graphHost.current, shownRef.current, titlesRef.current)
@@ -1064,12 +986,12 @@ export function FieldView({
       eyeY: content.eyeY,
       center: () => {
         const model = shownRef.current
-        frameCamera(camera, controls, model, markerMeters(model), shells.structure?.group ?? null)
+        frameCamera(camera, controls, model, markerMeters(model), null)
       },
       repaint,
     }
     repaint()
-    frameCamera(camera, controls, shownRef.current, content.marker, shells.structure?.group ?? null)
+    frameCamera(camera, controls, shownRef.current, content.marker, null)
     const onUnlock = () => {
       const direction = new THREE.Vector3()
       camera.getWorldDirection(direction)
@@ -1151,7 +1073,6 @@ export function FieldView({
       controls.dispose()
       graph?.destroy()
       graphHost.current?.replaceChildren()
-      disposeLayer(scene, shells.structure)
       disposeLayer(scene, shells.marks)
       clearVolume(scene, content)
       renderer.dispose()
@@ -1328,10 +1249,6 @@ export function FieldView({
         <li><i style={{ background: TRAVEL_COLOR.still }} />Still</li>
         <li><i style={{ background: '#f5d76e' }} />Person</li>
         <li><i style={{ background: '#989ca3' }} />Object</li>
-        <li><i style={{ background: '#c6c8cc' }} />Room</li>
-        <li><i style={{ background: '#8eb4e8' }} />Hallway</li>
-        <li><i style={{ background: '#7dcea0' }} />Outside</li>
-        <li><i style={{ background: '#9aa0a6' }} />Wall</li>
       </ul>
     </div>
   )

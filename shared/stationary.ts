@@ -20,7 +20,7 @@ function withinSpan(pings: ScenePing[], extra: ScenePing): boolean {
   return true
 }
 
-function trailingDwell(pings: ScenePing[]): ScenePing[] {
+export function trailingDwell(pings: ScenePing[]): ScenePing[] {
   const dwell: ScenePing[] = []
   for (let index = pings.length - 1; index >= 0; index -= 1) {
     const ping = pings[index]
@@ -30,7 +30,9 @@ function trailingDwell(pings: ScenePing[]): ScenePing[] {
   return dwell.reverse()
 }
 
-function median(values: number[]): number {
+export const RSSI_HOLD_DB = 6
+
+export function median(values: number[]): number {
   const sorted = [...values].sort((a, b) => a - b)
   const mid = Math.floor(sorted.length / 2)
   if (sorted.length % 2 === 1) return sorted[mid]
@@ -50,7 +52,7 @@ function steady(values: number[]): boolean {
 }
 
 // One sitting cannot observe bearing. A stable hash keeps each access point on its own slot.
-function bearingDeg(bssid: string): number {
+export function bearingDeg(bssid: string): number {
   let hash = 2166136261
   for (let index = 0; index < bssid.length; index += 1) {
     hash ^= bssid.charCodeAt(index)
@@ -90,6 +92,22 @@ function fixFrom(id: string, hearings: Hearing[]): RadioFix | null {
   const radians = (bearingDeg(id) * Math.PI) / 180
   const place = latLonFromEastNorth(lat, lon, Math.sin(radians) * range, Math.cos(radians) * range)
   return { lat: place.lat, lon: place.lon, radiusM: range }
+}
+
+export function heldRssi(latest: number, dwellMedian: number | null): number {
+  if (dwellMedian == null || !Number.isFinite(dwellMedian)) return latest
+  if (latest > dwellMedian + RSSI_HOLD_DB) return latest
+  return Math.round(dwellMedian / RSSI_HOLD_DB) * RSSI_HOLD_DB
+}
+
+export function dwellRssi(pings: ScenePing[], bssids: readonly string[]): number | null {
+  const wanted = new Set(bssids.map((id) => id.trim().toLowerCase()).filter(Boolean))
+  if (wanted.size === 0) return null
+  const values = trailingDwell(pings).flatMap((ping) => (
+    ping.networks.filter((network) => wanted.has(network.bssid.trim().toLowerCase())).map((network) => network.rssi)
+  ))
+  if (values.length === 0) return null
+  return median(values)
 }
 
 export function stationaryFixes(pings: ScenePing[]): Record<string, RadioFix> {

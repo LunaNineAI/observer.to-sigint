@@ -1,3 +1,4 @@
+import { RSSI_HOLD_DB } from './stationary.js'
 import { classifySecurity } from './security.js'
 import type { Fix, NetworkRecord, ScanAp } from './types.js'
 
@@ -32,11 +33,18 @@ function distinctChannels(values: number[]): number[] {
   return [...new Set(values.filter((value) => Number.isFinite(value)))].sort((a, b) => a - b)
 }
 
-export function mergeRecord(existing: NetworkRecord | null, incoming: ScanAp, fix: Fix, seenAt: string): NetworkRecord {
+export function mergeRecord(
+  existing: NetworkRecord | null,
+  incoming: ScanAp,
+  fix: Fix,
+  seenAt: string,
+  hold?: { still: boolean; medianRssi: number | null },
+): NetworkRecord {
   const named = nameOf(incoming.ssid)
   const learned = named.hidden ? existing?.ssid ?? '' : named.ssid
   const hidden = learned.length === 0
-  const stronger = !existing || incoming.rssi > existing.bestRssi
+  const beatsDwell = !hold?.still || hold.medianRssi == null || incoming.rssi > hold.medianRssi + RSSI_HOLD_DB
+  const stronger = !existing || (incoming.rssi > existing.bestRssi && beatsDwell)
   const located = fix.lat != null && fix.lon != null
   const hadHeight = existing?.bestAltitudeM != null || existing?.bestRelativeM != null
   const takeHeight = stronger || (!hadHeight && incoming.rssi >= (existing?.bestRssi ?? incoming.rssi))

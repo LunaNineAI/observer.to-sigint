@@ -358,6 +358,7 @@ export class Store {
         prepared,
         actorId,
         async (lat, lon) => (await this.cachedPlaceParts(userId, lat, lon))?.postalCode ?? null,
+        previous.history,
       )
       if (batch.applied.length === 0) {
         await client.query('ROLLBACK')

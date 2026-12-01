@@ -2,8 +2,9 @@ import { haversineMeters } from './geo.js'
 import { eastNorthMeters, gpsGround, plottedHeight, STORY_M } from './height.js'
 import { distanceFromRssi } from './pathloss.js'
 import { floorCenterM, signalFloor } from './signalFloor.js'
-import { classifyLeg, nextGround, type TravelKind, type TravelSample } from './travel.js'
-import type { EnclosureKind, SecurityLabel, SignalWall } from './types.js'
+import { bearingDeg, dwellRssi, heldRssi } from './stationary.js'
+import { classifyLeg, nextGround, STILL_MPS, type TravelKind, type TravelSample } from './travel.js'
+import type { EnclosureKind, ScenePing, SecurityLabel, SignalWall } from './types.js'
 
 export interface VolumeOrigin {
   lat: number
@@ -22,6 +23,7 @@ export interface VolumeRadio {
   relativeM: number | null
   color?: string
   kind?: 'wifi' | 'bluetooth'
+  bssids?: string[]
 }
 
 export type VolumeRole = 'object' | 'person'
@@ -145,6 +147,14 @@ interface HeightSample {
 }
 
 const DEFAULT_COLOR = '#3d8bfd'
+export const NEAR_AP_M = 8
+
+function signalRssi(radio: VolumeRadio, samples: ScenePing[]): number {
+  if (samples.length === 0 || !radio.bssids?.length) return radio.rssi
+  const latest = samples[samples.length - 1]
+  if (latest?.speedMps != null && latest.speedMps > STILL_MPS) return radio.rssi
+  return heldRssi(radio.rssi, dwellRssi(samples, radio.bssids))
+}
 
 export function radioPoint(input: {
   kind: 'wifi' | 'bluetooth'
@@ -213,23 +223,6 @@ function place(origin: VolumeOrigin, lat: number, lon: number, y: number): Volum
   return { x: east, y, z: -north }
 }
 
-function placeWall(origin: VolumeOrigin, wall: SignalWall, y: number): VolumeWall {
-  const center = place(origin, wall.lat, wall.lon, y)
-  const half = Math.max(wall.lengthM, 1) / 2
-  const theta = (wall.bearingDeg * Math.PI) / 180
-  const alongEast = Math.sin(theta) * half
-  const alongNorth = Math.cos(theta) * half
-  return {
-    id: wall.id,
-    x1: center.x - alongEast,
-    y1: y,
-    z1: center.z + alongNorth,
-    x2: center.x + alongEast,
-    y2: y,
-    z2: center.z - alongNorth,
-  }
-}
-
 function sampleOf(fix: TravelSample): TravelSample {
   return {
     observedAt: fix.observedAt,
@@ -258,6 +251,7 @@ export function layoutVolume(input: {
   siteFloor?: number | null
   storyM?: number
   shell?: VolumeShell | null
+  samples?: ScenePing[]
 }): VolumeLayout {
   const storyM = input.storyM ?? STORY_M
   const siteFloor = input.siteFloor ?? null
@@ -274,6 +268,7 @@ export function layoutVolume(input: {
     ...input.radios.map((radio) => ({ altitudeM: finite(radio.altitudeM) })),
     ...track.map((sample) => ({ altitudeM: sample.altitudeM })),
   ])
+  const samples = input.samples ?? []
   const phoneMeters = input.phone ? displayMeters(input.phone, ground) : 0
   const phoneY = siteFloor == null ? phoneMeters : floorCenterM(siteFloor, storyM)
   const phone = finitePair(input.phone?.lat, input.phone?.lon) && input.phone?.lat != null && input.phone.lon != null
@@ -284,6 +279,7 @@ export function layoutVolume(input: {
     : null
   const unlocated = input.radios.filter((radio) => !finitePair(radio.lat, radio.lon))
   const spheres: VolumeSphere[] = located.map((radio) => {
+    const rssi = signalRssi(radio, samples)
     const horizontalM = device ? haversineMeters(device.lat, device.lon, radio.lat, radio.lon) : Number.POSITIVE_INFINITY
     const level = siteFloor == null
       ? null
@@ -292,25 +288,27 @@ export function layoutVolume(input: {
         phone: heightOf(input.phone ?? radio),
         radio: heightOf(radio),
         horizontalM,
-        rssi: radio.rssi,
+        rssi,
         ground,
         storyM,
       }).floor
     const point = place(origin, radio.lat, radio.lon, level == null ? displayMeters(radio, ground) : floorCenterM(level, storyM))
-    return sphereFrom(radio, point, level)
+    return sphereFrom(radio, point, level, rssi)
   })
   if (device && phone) {
-    unlocated.forEach((radio, index) => {
-      const radiusM = distanceFromRssi(radio.rssi, null)
-      const angle = (index / Math.max(unlocated.length, 1)) * Math.PI * 2 - Math.PI / 2
+    for (const radio of unlocated) {
+      const rssi = signalRssi(radio, samples)
+      const radiusM = distanceFromRssi(rssi, null)
+      const id = [...(radio.bssids ?? [])].map((item) => item.trim().toLowerCase()).sort()[0] ?? radio.id
+      const radians = (bearingDeg(id) * Math.PI) / 180
       const { east, north } = eastNorthMeters(origin.lat, origin.lon, device.lat, device.lon)
       const point = {
-        x: east + Math.cos(angle) * radiusM,
+        x: east + Math.sin(radians) * radiusM,
         y: siteFloor == null ? 0 : floorCenterM(siteFloor, storyM),
-        z: -(north + Math.sin(angle) * radiusM),
+        z: -(north + Math.cos(radians) * radiusM),
       }
-      spheres.push(sphereFrom(radio, point, siteFloor))
-    })
+      spheres.push(sphereFrom(radio, point, siteFloor, rssi))
+    }
   }
   const rooms = layoutRooms({
     origin,
@@ -357,14 +355,14 @@ export function layoutVolume(input: {
   return { origin, spheres, rooms, plates, edges, path, phone, storyM }
 }
 
-function sphereFrom(radio: VolumeRadio, point: VolumePoint, floor: number | null): VolumeSphere {
+function sphereFrom(radio: VolumeRadio, point: VolumePoint, floor: number | null, radiusRssi = radio.rssi): VolumeSphere {
   return {
     ...point,
     id: radio.id,
     label: radio.label,
     rssi: radio.rssi,
     security: radio.security,
-    radiusM: distanceFromRssi(radio.rssi, null),
+    radiusM: distanceFromRssi(radiusRssi, null),
     floor,
     color: radio.color ?? DEFAULT_COLOR,
     kind: radio.kind ?? 'wifi',
@@ -419,11 +417,13 @@ function layoutRooms(input: {
       floor: level,
       enclosure,
       marks: [],
-      walls: (room.walls ?? []).map((wall) => placeWall(input.origin, wall, point.y + (enclosure === 'outside' ? 1 : 0))),
+      walls: [],
     }
-    const marks = room.marks ?? []
-    box.marks = marks.map((mark, index) => ({
-      ...markPoint(box, index, marks.length, mark.distanceM),
+    const marks = (room.marks ?? []).filter((mark) => (
+      mark.distanceM != null && Number.isFinite(mark.distanceM) && mark.distanceM <= NEAR_AP_M
+    ))
+    box.marks = marks.map((mark) => ({
+      ...markPoint(box, mark.id, mark.distanceM ?? 0),
       id: mark.id,
       label: mark.label,
       role: mark.role,
@@ -441,13 +441,11 @@ function orientRoom(widthM: number, depthM: number, bearingDeg: number): { width
   return { widthM: depth, depthM: width, bearingDeg }
 }
 
-function markPoint(room: VolumeRoom, index: number, count: number, distanceM: number | null): VolumePoint {
-  const angle = (index / Math.max(count, 1)) * Math.PI * 2 - Math.PI / 2
-  const reach = distanceM != null && Number.isFinite(distanceM) ? Math.max(0, distanceM) : Math.min(room.widthM, room.depthM) / 4
-  const limitX = Math.max(room.widthM / 2 - 0.4, 0.2)
-  const limitZ = Math.max(room.depthM / 2 - 0.4, 0.2)
-  const localX = clamp(Math.cos(angle) * reach, -limitX, limitX)
-  const localZ = clamp(Math.sin(angle) * reach, -limitZ, limitZ)
+function markPoint(room: VolumeRoom, markId: string, distanceM: number): VolumePoint {
+  const radians = (bearingDeg(markId) * Math.PI) / 180
+  const reach = Math.max(0, distanceM)
+  const localX = Math.sin(radians) * reach
+  const localZ = -Math.cos(radians) * reach
   const theta = ((90 - room.bearingDeg) * Math.PI) / 180
   const cos = Math.cos(theta)
   const sin = Math.sin(theta)
@@ -456,10 +454,6 @@ function markPoint(room: VolumeRoom, index: number, count: number, distanceM: nu
     y: room.y,
     z: room.z - localX * sin + localZ * cos,
   }
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, value))
 }
 
 function platesFor(
