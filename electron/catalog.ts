@@ -24,6 +24,10 @@ export interface StoredScan {
 
 export class CatalogStore {
   revision = 0
+  private journalItems: StoredScan[] | null = null
+  private journalDirty = false
+  private catalogObject: Record<string, unknown> | null = null
+  private catalogDirty = false
 
   constructor(
     private readonly catalogFile: string,
@@ -32,92 +36,119 @@ export class CatalogStore {
 
   clear(): void {
     this.revision += 1
+    this.journalItems = []
+    this.catalogObject = {}
+    this.journalDirty = false
+    this.catalogDirty = false
     writeText(this.catalogFile, '')
     writeText(this.journalFile, '[]')
   }
 
   replace(catalog: string, journal: string): void {
     this.revision += 1
-    writeText(this.catalogFile, catalog)
-    writeText(this.journalFile, journal.trim() ? journal : '[]')
+    this.catalogObject = parseObject(catalog)
+    this.journalItems = parseJournal(journal)
+    this.journalDirty = false
+    this.catalogDirty = false
+    writeText(this.catalogFile, catalog.trim() ? JSON.stringify(this.catalogObject) : '')
+    writeText(this.journalFile, JSON.stringify(this.journalItems))
   }
 
   readCatalog(): string {
+    if (this.catalogObject) {
+      return Object.keys(this.catalogObject).length === 0 ? '' : JSON.stringify(this.catalogObject)
+    }
     return readText(this.catalogFile)
   }
 
   readJournal(): string {
+    if (this.journalItems) return JSON.stringify(this.journalItems)
     const text = readText(this.journalFile)
     return text.trim() ? text : '[]'
   }
 
   saveCatalog(text: string): void {
     const incoming = parseObject(text)
-    const existing = parseObject(readText(this.catalogFile))
+    const existing = this.catalog()
     incoming.syncedBssids = union(existing.syncedBssids, incoming.syncedBssids)
     incoming.foldedScanIds = union(existing.foldedScanIds, incoming.foldedScanIds)
-    writeText(this.catalogFile, JSON.stringify(incoming))
+    this.catalogObject = incoming
+    this.catalogDirty = true
     this.compact()
+    this.persist()
   }
 
   markUploaded(scanIds: string[]): void {
     if (!scanIds.length) return
     const saved = new Set(scanIds)
     const queued = this.journal()
+    let changed = false
     for (const item of queued) {
-      if (saved.has(item.scanId)) item.uploaded = true
+      if (saved.has(item.scanId) && !item.uploaded) {
+        item.uploaded = true
+        changed = true
+      }
     }
-    this.writeJournal(queued)
+    if (!changed) return
+    this.journalDirty = true
     this.compact()
   }
 
   addSynced(bssids: string[]): void {
-    const json = parseObject(readText(this.catalogFile))
+    const json = this.catalog()
     json.syncedBssids = union(json.syncedBssids, bssids)
-    writeText(this.catalogFile, JSON.stringify(json))
+    this.catalogDirty = true
   }
 
   append(scan: StoredScan): void {
-    const queued = this.journal()
-    queued.push(scan)
-    this.writeJournal(queued)
+    this.journal().push(scan)
+    this.journalDirty = true
+    this.persist()
   }
 
   enqueue(scans: StoredScan[]): void {
     if (!scans.length) return
-    const queued = this.journal()
-    queued.push(...scans)
-    this.writeJournal(queued)
+    this.journal().push(...scans)
+    this.journalDirty = true
+    this.persist()
   }
 
   syncedBssids(): string[] {
-    return asStrings(parseObject(readText(this.catalogFile)).syncedBssids).map((bssid) => bssid.toLowerCase())
+    return asStrings(this.catalog().syncedBssids).map((bssid) => bssid.toLowerCase())
   }
 
   unuploaded(): StoredScan[] {
     return this.journal().filter((item) => !item.uploaded).map((item) => ({ ...item }))
   }
 
-  private compact(): void {
-    const folded = new Set(asStrings(parseObject(readText(this.catalogFile)).foldedScanIds))
-    const queued = this.journal()
-    const kept = queued.filter((item) => !(item.uploaded && item.scanId && folded.has(item.scanId)))
-    if (kept.length !== queued.length) this.writeJournal(kept)
-  }
-
-  private journal(): StoredScan[] {
-    const text = readText(this.journalFile)
-    if (!text.trim()) return []
-    try {
-      const value = JSON.parse(text) as StoredScan[]
-      return Array.isArray(value) ? value : []
-    } catch {
-      return []
+  persist(): void {
+    if (this.catalogDirty && this.catalogObject) {
+      writeText(this.catalogFile, JSON.stringify(this.catalogObject))
+      this.catalogDirty = false
+    }
+    if (this.journalDirty && this.journalItems) {
+      writeText(this.journalFile, JSON.stringify(this.journalItems))
+      this.journalDirty = false
     }
   }
 
-  private writeJournal(items: StoredScan[]): void {
-    writeText(this.journalFile, JSON.stringify(items))
+  private compact(): void {
+    const folded = new Set(asStrings(this.catalog().foldedScanIds))
+    const queued = this.journal()
+    const kept = queued.filter((item) => !(item.uploaded && item.scanId && folded.has(item.scanId)))
+    if (kept.length === queued.length) return
+    this.journalItems = kept
+    this.journalDirty = true
+  }
+
+  private journal(): StoredScan[] {
+    if (!this.journalItems) this.journalItems = parseJournal(readText(this.journalFile))
+    return this.journalItems
+  }
+
+  private catalog(): Record<string, unknown> {
+    if (!this.catalogObject) this.catalogObject = parseObject(readText(this.catalogFile))
+    return this.catalogObject
   }
 }
 
@@ -128,6 +159,16 @@ function parseObject(text: string): Record<string, unknown> {
     return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
   } catch {
     return {}
+  }
+}
+
+function parseJournal(text: string): StoredScan[] {
+  if (!text.trim()) return []
+  try {
+    const value = JSON.parse(text) as StoredScan[]
+    return Array.isArray(value) ? value : []
+  } catch {
+    return []
   }
 }
 

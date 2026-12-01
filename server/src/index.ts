@@ -28,6 +28,7 @@ import { createApiToken, handleReadApi } from './readApi.js'
 import { findingsArchiveFor } from './findingsArchiveData.js'
 import { siteReportFor, siteReportPdfFor } from './siteReportData.js'
 import { SessionSweeper } from './sessionSweep.js'
+import { SCAN_BATCH_COUNT } from '../../shared/scanBatch.js'
 import { Store, type ScanInput } from './store.js'
 import type { PlaceInfo, ScanAp, ScanCell, ScanDevice } from './types.js'
 
@@ -206,6 +207,17 @@ function asAp(value: unknown): ScanAp {
     admissionCapacity: numberOrNull(ap.admissionCapacity),
     vendorOuis: Array.isArray(ap.vendorOuis) ? ap.vendorOuis.map(String) : [],
   }
+}
+
+function queueIngestFollowup(store: Store, dataUser: string, result: Awaited<ReturnType<Store['ingestMany']>>): void {
+  if (result.applied <= 0) return
+  const pending = result.pendingEnrichment
+  void store.enqueueEnrichmentRecords(pending.networks, pending.devices).catch((error: unknown) => {
+    console.error('failed to queue device enrichment', error)
+  })
+  void deliverCriticalAlerts(store, undefined, dataUser).catch((error: unknown) => {
+    console.error('critical alert failed', error)
+  })
 }
 
 function send(res: ServerResponse, status: number, body: unknown, type = 'application/json'): void {
@@ -527,32 +539,20 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
   }
   if (req.method === 'POST' && url.pathname === '/api/scans/batch') {
     const body = JSON.parse(await readBody(req, 8_000_000)) as { scans?: unknown }
-    if (!Array.isArray(body.scans) || body.scans.length < 1 || body.scans.length > 25) {
-      throw new ApiError(400, 'send 1 to 25 scans')
+    if (!Array.isArray(body.scans) || body.scans.length < 1 || body.scans.length > SCAN_BATCH_COUNT) {
+      throw new ApiError(400, `send 1 to ${SCAN_BATCH_COUNT} scans`)
     }
     const scans = body.scans.map((entry) => asScan(entry))
     const result = await store.ingestMany(dataUser, scans, user.id)
-    if (result.applied > 0) {
-      try {
-        await deliverCriticalAlerts(store, undefined, dataUser)
-      } catch (error) {
-        console.error('critical alert failed', error)
-      }
-    }
     send(res, 200, { applied: result.applied, ...result.snapshot, evilTwins: result.evilTwins })
+    queueIngestFollowup(store, dataUser, result)
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/scans') {
     const scan = asScan(JSON.parse(await readBody(req)) as unknown)
-    const result = await store.ingest(dataUser, scan, user.id)
-    if (result.applied) {
-      try {
-        await deliverCriticalAlerts(store, undefined, dataUser)
-      } catch (error) {
-        console.error('critical alert failed', error)
-      }
-    }
-    send(res, 200, { applied: result.applied, ...result.snapshot, evilTwins: result.evilTwins })
+    const result = await store.ingestMany(dataUser, [scan], user.id)
+    send(res, 200, { applied: result.applied > 0, ...result.snapshot, evilTwins: result.evilTwins })
+    queueIngestFollowup(store, dataUser, result)
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/postal') {

@@ -9,13 +9,13 @@ function body(batch: { id: number; pad: string }[]): string {
   return JSON.stringify({ scans: batch })
 }
 
-const small = Array.from({ length: 30 }, (_, index) => scan(20, index))
+const small = Array.from({ length: SCAN_BATCH_COUNT + 5 }, (_, index) => scan(20, index))
 const packedSmall = packScanBatches(small, body)
 assert.equal(packedSmall.length, 2)
 assert.equal(packedSmall[0].length, SCAN_BATCH_COUNT)
 assert.equal(packedSmall[1].length, 5)
 
-const heavy = Array.from({ length: 40 }, (_, index) => scan(120_000, index))
+const heavy = Array.from({ length: 12 }, (_, index) => scan(1_100_000, index))
 const packedHeavy = packScanBatches(heavy, body)
 assert.ok(packedHeavy.length > 2)
 assert.ok(packedHeavy.every((batch) => batch.length <= SCAN_BATCH_COUNT))

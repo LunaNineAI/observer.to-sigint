@@ -1,5 +1,5 @@
-export const SCAN_BATCH_COUNT = 25
-export const SCAN_BATCH_BYTES = 1_800_000
+export const SCAN_BATCH_COUNT = 100
+export const SCAN_BATCH_BYTES = 6_000_000
 
 function byteLength(value: string): number {
   return new TextEncoder().encode(value).length

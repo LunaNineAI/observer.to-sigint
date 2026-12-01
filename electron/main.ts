@@ -664,7 +664,11 @@ async function flush(): Promise<void> {
       again = flushAgain
     }
   } finally {
-    flushing = false
+    try {
+      await exclusive(() => store.persist())
+    } finally {
+      flushing = false
+    }
   }
   const pending = await exclusive(() => store.unuploaded().length)
   if (accepted > 0) {

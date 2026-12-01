@@ -121,18 +121,97 @@ function eventFrom(row: EventRow): ScoreEventView | null {
 }
 
 async function insertAwards(db: Db, userId: string, awards: ScoreAward[]): Promise<ScoreAward[]> {
-  const kept: ScoreAward[] = []
+  const unique: ScoreAward[] = []
+  const seen = new Set<string>()
   for (const award of awards) {
-    const inserted = await db.query(
+    const id = storedEventId(award)
+    if (seen.has(id)) continue
+    seen.add(id)
+    unique.push(award)
+  }
+  if (unique.length === 0) return []
+  const inserted = new Set<string>()
+  const chunk = 400
+  for (let start = 0; start < unique.length; start += chunk) {
+    const slice = unique.slice(start, start + chunk)
+    const result = await db.query<{ event_id: string }>(
       `INSERT INTO score_events (user_id, event_id, kind, points)
-       VALUES ($1, $2, $3, $4)
+       SELECT $1, event_id, kind, points
+       FROM unnest($2::text[], $3::text[], $4::int[]) AS t(event_id, kind, points)
        ON CONFLICT DO NOTHING
        RETURNING event_id`,
-      [userId, storedEventId(award), award.kind, award.points],
+      [userId, slice.map(storedEventId), slice.map((award) => award.kind), slice.map((award) => award.points)],
     )
-    if ((inserted.rowCount ?? 0) > 0) kept.push(award)
+    for (const row of result.rows) inserted.add(row.event_id)
   }
-  return kept
+  return unique.filter((award) => inserted.has(storedEventId(award)))
+}
+
+export async function lockScore(db: Db, userId: string): Promise<ScoreState> {
+  await db.query(
+    'INSERT INTO observer_scores (user_id) VALUES ($1) ON CONFLICT DO NOTHING',
+    [userId],
+  )
+  const locked = await db.query<ScoreRow>(`${READ} FOR UPDATE`, [userId])
+  return stateFrom(locked.rows[0])
+}
+
+export async function commitScore(db: Db, userId: string, state: ScoreState, awards: ScoreAward[]): Promise<void> {
+  const kept = new Set((await insertAwards(db, userId, awards)).map(storedEventId))
+  const seen = new Set<string>()
+  let points = state.points
+  let newAccessPoints = state.newAccessPoints
+  let newCells = state.newCells
+  for (const award of awards) {
+    const id = storedEventId(award)
+    const counted = !seen.has(id) && kept.has(id)
+    seen.add(id)
+    if (counted) continue
+    points -= award.points
+    if (award.kind === 'ap') newAccessPoints -= 1
+    if (award.kind === 'cell') newCells -= 1
+  }
+  const last = state.last
+  await db.query(
+    `UPDATE observer_scores SET
+       points = $2,
+       walk_m = $3,
+       drive_m = $4,
+       fly_m = $5,
+       new_access_points = $6,
+       new_cells = $7,
+       last_observed_at = $8,
+       last_lat = $9,
+       last_lon = $10,
+       last_altitude_m = $11,
+       last_vertical_accuracy_m = $12,
+       last_relative_m = $13,
+       last_speed_mps = $14,
+       ground_m = $15,
+       motion_day = $16,
+       motion_points_today = $17,
+       updated_at = now()
+     WHERE user_id = $1`,
+    [
+      userId,
+      points,
+      state.walkM,
+      state.driveM,
+      state.flyM,
+      newAccessPoints,
+      newCells,
+      last?.observedAt ?? null,
+      last?.lat ?? null,
+      last?.lon ?? null,
+      last?.altitudeM ?? null,
+      last?.verticalAccuracyM ?? null,
+      last?.relativeM ?? null,
+      last?.speedMps ?? null,
+      state.groundM,
+      state.motionDay,
+      state.motionPointsToday,
+    ],
+  )
 }
 
 export async function readScore(db: Db, userId: string): Promise<AccountScore> {

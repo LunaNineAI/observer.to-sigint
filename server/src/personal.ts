@@ -169,7 +169,7 @@ export function worldPlace(parts: {
   return indexedPlace(parts, cleanPostalCode)
 }
 
-interface WifiBody extends StoredPlaceFields {
+export interface StoredWifiPlace extends StoredPlaceFields {
   bssid: string
   ssid: string
   channel: number | null
@@ -185,38 +185,76 @@ interface WifiBody extends StoredPlaceFields {
   postal: string | null
 }
 
+export interface StoredBluetoothPlace extends StoredPlaceFields {
+  name: string | null
+  lat: number | null
+  lon: number | null
+}
+
+export function nextWifiPlace(
+  previous: StoredWifiPlace | null,
+  network: NetworkRecord,
+  place: IndexedPlace | UsPlace | null,
+): StoredWifiPlace | null {
+  const located = normalizeIndexed(place)
+  if (!located) return null
+  const lat = network.bestLat ?? network.lastLat
+  const lon = network.bestLon ?? network.lastLon
+  return {
+    bssid: network.bssid,
+    ssid: (network.ssid || 'Hidden').slice(0, 200),
+    channel: network.channel,
+    security: network.security,
+    lat: lat ?? previous?.lat ?? null,
+    lon: lon ?? previous?.lon ?? null,
+    city: located.locality ?? previous?.city ?? null,
+    state: located.region ?? previous?.state ?? null,
+    zip: located.postal ?? previous?.zip ?? null,
+    country: located.country,
+    region: located.region ?? previous?.region ?? previous?.state ?? null,
+    locality: located.locality ?? previous?.locality ?? previous?.city ?? null,
+    postal: located.postal ?? previous?.postal ?? previous?.zip ?? null,
+  }
+}
+
+export function nextBluetoothPlace(
+  previous: StoredBluetoothPlace | null,
+  device: DeviceRecord,
+  place: IndexedPlace | UsPlace | null,
+): StoredBluetoothPlace | null {
+  const located = normalizeIndexed(place)
+  if (!located) return null
+  return {
+    name: (device.name ? device.name.slice(0, 200) : null) ?? previous?.name ?? null,
+    lat: device.bestLat ?? device.lastLat ?? previous?.lat ?? null,
+    lon: device.bestLon ?? device.lastLon ?? previous?.lon ?? null,
+    city: located.locality ?? previous?.city ?? null,
+    state: located.region ?? previous?.state ?? null,
+    zip: located.postal ?? previous?.zip ?? null,
+    country: located.country,
+    region: located.region ?? previous?.region ?? previous?.state ?? null,
+    locality: located.locality ?? previous?.locality ?? previous?.city ?? null,
+    postal: located.postal ?? previous?.postal ?? previous?.zip ?? null,
+  }
+}
+
 export async function upsertWifiPlaces(
   db: Db,
   userId: string,
   networks: NetworkRecord[],
   place: IndexedPlace | UsPlace | null,
 ): Promise<void> {
-  const located = normalizeIndexed(place)
-  if (!located) return
+  if (!normalizeIndexed(place)) return
   for (const network of networks) {
     const hmac = bssidHmac(network.bssid)
     const existing = await db.query<{ payload: Buffer; nonce: Buffer }>(
       'SELECT payload, nonce FROM wifi_places WHERE user_id = $1 AND bssid_hmac = $2',
       [userId, hmac],
     )
-    const previous = existing.rows[0] ? decryptJson<WifiBody>(existing.rows[0].payload, existing.rows[0].nonce) : null
-    const lat = network.bestLat ?? network.lastLat
-    const lon = network.bestLon ?? network.lastLon
-    const sealed = encryptJson({
-      bssid: network.bssid,
-      ssid: (network.ssid || 'Hidden').slice(0, 200),
-      channel: network.channel,
-      security: network.security,
-      lat: lat ?? previous?.lat ?? null,
-      lon: lon ?? previous?.lon ?? null,
-      city: located.locality ?? previous?.city ?? null,
-      state: located.region ?? previous?.state ?? null,
-      zip: located.postal ?? previous?.zip ?? null,
-      country: located.country,
-      region: located.region ?? previous?.region ?? previous?.state ?? null,
-      locality: located.locality ?? previous?.locality ?? previous?.city ?? null,
-      postal: located.postal ?? previous?.postal ?? previous?.zip ?? null,
-    } satisfies WifiBody)
+    const previous = existing.rows[0] ? decryptJson<StoredWifiPlace>(existing.rows[0].payload, existing.rows[0].nonce) : null
+    const next = nextWifiPlace(previous, network, place)
+    if (!next) continue
+    const sealed = encryptJson(next)
     await db.query(
       `INSERT INTO wifi_places (user_id, bssid_hmac, payload, nonce, first_seen, last_seen)
        VALUES ($1, $2, $3, $4, $5, $6)
@@ -236,29 +274,17 @@ export async function upsertBluetoothPlaces(
   devices: DeviceRecord[],
   place: IndexedPlace | UsPlace | null,
 ): Promise<void> {
-  const located = normalizeIndexed(place)
-  if (!located) return
+  if (!normalizeIndexed(place)) return
   for (const device of devices) {
     const hmac = bssidHmac(device.address)
     const existing = await db.query<{ payload: Buffer; nonce: Buffer }>(
       'SELECT payload, nonce FROM bluetooth_places WHERE user_id = $1 AND address_hmac = $2',
       [userId, hmac],
     )
-    const previous = existing.rows[0]
-      ? decryptJson<StoredPlaceFields & { name: string | null; lat: number | null; lon: number | null }>(existing.rows[0].payload, existing.rows[0].nonce)
-      : null
-    const sealed = encryptJson({
-      name: (device.name ? device.name.slice(0, 200) : null) ?? previous?.name ?? null,
-      lat: device.bestLat ?? device.lastLat ?? previous?.lat ?? null,
-      lon: device.bestLon ?? device.lastLon ?? previous?.lon ?? null,
-      city: located.locality ?? previous?.city ?? null,
-      state: located.region ?? previous?.state ?? null,
-      zip: located.postal ?? previous?.zip ?? null,
-      country: located.country,
-      region: located.region ?? previous?.region ?? previous?.state ?? null,
-      locality: located.locality ?? previous?.locality ?? previous?.city ?? null,
-      postal: located.postal ?? previous?.postal ?? previous?.zip ?? null,
-    })
+    const previous = existing.rows[0] ? decryptJson<StoredBluetoothPlace>(existing.rows[0].payload, existing.rows[0].nonce) : null
+    const next = nextBluetoothPlace(previous, device, place)
+    if (!next) continue
+    const sealed = encryptJson(next)
     await db.query(
       `INSERT INTO bluetooth_places (user_id, address_hmac, payload, nonce, first_seen, last_seen)
        VALUES ($1, $2, $3, $4, $5, $6)
@@ -296,7 +322,7 @@ export async function searchWifi(
     [userId],
   )
   return result.rows.flatMap((row) => {
-    const body = decryptJson<WifiBody>(row.payload, row.nonce)
+    const body = decryptJson<StoredWifiPlace>(row.payload, row.nonce)
     if (!placeMatches(body, filter)) return []
     const place = {
       country: body.country ?? (body.city || body.state || body.zip ? 'US' : null),
@@ -337,7 +363,7 @@ export async function askExcerpt(
      LIMIT 80`,
     [userId],
   )
-  const rows = result.rows.map((row) => decryptJson<WifiBody>(row.payload, row.nonce))
+  const rows = result.rows.map((row) => decryptJson<StoredWifiPlace>(row.payload, row.nonce))
   const matched = rows.filter((row) => {
     const blob = [row.ssid, row.country, row.region, row.locality, row.city, row.state, row.postal, row.zip, row.security].join(' ').toLowerCase()
     return tokens.some((token) => blob.includes(token))

@@ -555,13 +555,19 @@ const resultRows = new Map<string, { lookup_hmac: Buffer; payload: Buffer; nonce
 const callRows = new Map<string, { payload: Buffer; nonce: Buffer; expires_at: Date }>()
 const lookupRows = new Map<string, { payload: Buffer; nonce: Buffer }>()
 const jobInserts: { sql: string; params: unknown[] }[] = []
+function firstText(value: unknown): string | null {
+  if (typeof value === 'string') return value
+  if (Buffer.isBuffer(value)) return value.toString('hex')
+  if (Array.isArray(value) && value.length > 0) return firstText(value[0])
+  return null
+}
 const routingDb = {
   query: async (sql: string, params: unknown[] = []) => {
     if (sql.includes('INSERT INTO enrichment_jobs')) {
       jobInserts.push({ sql, params })
-      const current = params[0] as Buffer
-      const legacy = params[3] as Buffer
-      if (resultRows.has(current.toString('hex')) || resultRows.has(legacy.toString('hex'))) return { rowCount: 0, rows: [] }
+      const current = firstText(params[0])
+      const legacy = firstText(params[3])
+      if (!current || !legacy || resultRows.has(current) || resultRows.has(legacy)) return { rowCount: 0, rows: [] }
       return { rowCount: 1, rows: [] }
     }
     if (sql.includes('FROM networks WHERE user_id')) return { rowCount: 1, rows: [sealedNetwork] }
@@ -606,9 +612,9 @@ const variedNetwork: NetworkRecord = {
 const queued = await routingStore.enqueueEnrichmentRecords([network, variedNetwork], [])
 assert.equal(queued, 1)
 assert.equal(jobInserts.length, 1)
-assert.match(jobInserts[0].sql, /lookup_hmac = \$4/)
-assert.equal((jobInserts[0].params[0] as Buffer).equals(enrichmentIdentityHmac(networkInput)), true)
-assert.equal((jobInserts[0].params[3] as Buffer).equals(enrichmentLookupHmac(variedInput)), true)
+assert.match(jobInserts[0].sql, /unnest\(\$1::text\[\], \$2::text\[\], \$3::text\[\], \$4::text\[\]\)/)
+assert.equal(firstText(jobInserts[0].params[0]), enrichmentIdentityHmac(networkInput).toString('hex'))
+assert.equal(firstText(jobInserts[0].params[3]), enrichmentLookupHmac(variedInput).toString('hex'))
 
 const legacy = enrichmentLookupHmac(networkInput)
 const sealedEnrichment = encryptJson(enrichment)
