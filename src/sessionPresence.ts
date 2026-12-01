@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { api } from './api'
+import { onMacApp } from './native/drive'
 import { publishSession, sessionToken } from './session'
 
 const BEAT_KEY = 'observer.session.beat'
@@ -98,7 +99,7 @@ export function useSessionPresence(active = true): void {
     }
     const onHide = () => {
       forgetTab()
-      if (otherTabs() || !sessionToken()) return
+      if (onMacApp() || otherTabs() || !sessionToken()) return
       api.pauseSession(bumpBeat())
     }
     markTab()

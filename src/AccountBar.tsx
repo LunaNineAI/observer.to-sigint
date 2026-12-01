@@ -195,8 +195,8 @@ export function AccountBar({ account: incoming }: { account: Account }) {
   }
 
   async function signOut() {
-    await api.endSession().catch(() => undefined)
     await Wardrive.stopDrive().catch(() => undefined)
+    await api.endSession().catch(() => undefined)
     await Wardrive.setKeep({ keep: false, apiUrl: '', token: '' }).catch(() => undefined)
     clearSession()
     window.location.assign('/')

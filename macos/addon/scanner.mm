@@ -104,6 +104,7 @@ static BOOL AsksFor(NSString *status, NSString *permission) {
 @property(nonatomic, strong) NSMutableDictionary<NSString *, NSDictionary *> *adverts;
 @property(nonatomic, strong) NSMutableArray *bleRemote;
 @property(nonatomic, strong) dispatch_source_t timer;
+@property(nonatomic, strong) dispatch_queue_t scanQueue;
 @property(nonatomic, assign) BOOL active;
 @property(nonatomic, assign) BOOL scanning;
 @property(nonatomic, assign) BOOL askedBluetooth;
@@ -125,6 +126,7 @@ static BOOL AsksFor(NSString *status, NSString *permission) {
   _adverts = [NSMutableDictionary dictionary];
   _bleRemote = [NSMutableArray array];
   _periodMs = 1000;
+  _scanQueue = dispatch_queue_create("com.wifimapping.scan", DISPATCH_QUEUE_SERIAL);
   dispatch_async(dispatch_get_main_queue(), ^{
     self.central = [[CBCentralManager alloc] initWithDelegate:self queue:dispatch_get_main_queue() options:@{
       CBCentralManagerOptionShowPowerAlertKey: @NO,
@@ -148,7 +150,13 @@ static BOOL AsksFor(NSString *status, NSString *permission) {
       [self.central scanForPeripheralsWithServices:nil options:@{CBCentralManagerScanOptionAllowDuplicatesKey: @YES}];
     }
   });
-  dispatch_queue_t queue = dispatch_queue_create("com.wifimapping.scan", DISPATCH_QUEUE_SERIAL);
+  dispatch_queue_t queue = self.scanQueue;
+  if (!queue) return;
+  dispatch_source_t existing = self.timer;
+  if (existing) {
+    dispatch_source_cancel(existing);
+    self.timer = nil;
+  }
   dispatch_async(queue, ^{
     [self scanOnce];
   });
@@ -171,6 +179,17 @@ static BOOL AsksFor(NSString *status, NSString *permission) {
   dispatch_async(dispatch_get_main_queue(), ^{
     [self.central stopScan];
     [self.locationManager stopUpdatingLocation];
+  });
+  dispatch_queue_t queue = self.scanQueue;
+  if (!queue) return;
+  // Runs after an in-flight scanOnce on this queue, so its payload is emitted first.
+  // Release stays off the JavaScript thread because that emit calls back onto it.
+  dispatch_async(queue, ^{
+    if (!tsfnActive) return;
+    Emit(@{ @"stopped": @YES });
+    if (!tsfnActive) return;
+    tsfn.Release();
+    tsfnActive = false;
   });
 }
 
@@ -199,7 +218,7 @@ static BOOL AsksFor(NSString *status, NSString *permission) {
     };
   }
   self.scanning = NO;
-  if (self.active && payload) Emit(payload);
+  if (payload) Emit(payload);
 }
 
 - (NSDictionary *)collect {
@@ -631,22 +650,24 @@ static void Start(const Napi::CallbackInfo &info) {
     Napi::TypeError::New(env, "start expects a callback").ThrowAsJavaScriptException();
     return;
   }
-  if (tsfnActive) {
-    [SharedScanner() stop];
-    tsfn.Release();
-    tsfnActive = false;
+  Napi::ThreadSafeFunction created = Napi::ThreadSafeFunction::New(env, info[0].As<Napi::Function>(), "scan", 0, 1);
+  RadioScanner *scanner = SharedScanner();
+  if (!tsfnActive) {
+    tsfn = created;
+    tsfnActive = true;
+    [scanner startScanning];
+    return;
   }
-  tsfn = Napi::ThreadSafeFunction::New(env, info[0].As<Napi::Function>(), "scan", 0, 1);
-  tsfnActive = true;
-  [SharedScanner() startScanning];
+  [scanner stop];
+  dispatch_async(scanner.scanQueue, ^{
+    tsfn = created;
+    tsfnActive = true;
+    [scanner startScanning];
+  });
 }
 
 static void Stop(const Napi::CallbackInfo &) {
   [SharedScanner() stop];
-  if (tsfnActive) {
-    tsfn.Release();
-    tsfnActive = false;
-  }
 }
 
 static void SetPeriod(const Napi::CallbackInfo &info) {

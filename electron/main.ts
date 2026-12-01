@@ -83,6 +83,11 @@ let apiAgent: Agent | null = null
 let rendererToken = ''
 let drainTimer: ReturnType<typeof setTimeout> | null = null
 let endingSession = false
+let allowQuit = false
+let forceQuit = false
+let acceptingFinal = false
+let trailingAppend: Promise<void> = Promise.resolve()
+let resolveScanIdle: (() => void) | null = null
 let promptedLocationStatus: string | null = null
 let driveId: string | null = null
 
@@ -155,10 +160,7 @@ function signedInToken(): string {
 }
 
 function uploadToken(): string {
-  const signedIn = signedInToken()
-  if (signedIn) return signedIn
-  if (running) return token.trim()
-  return ''
+  return signedInToken() || token.trim()
 }
 
 function uploadOrigin(): string {
@@ -195,14 +197,18 @@ async function clearRendererSession(): Promise<void> {
 }
 
 async function finishQuit(tokens: string[]): Promise<void> {
+  token = ''
   await Promise.race([
-    Promise.all(tokens.map((token) => revokeRemote(token).catch((error: unknown) => {
+    Promise.all(tokens.map((session) => revokeRemote(session).catch((error: unknown) => {
       console.error(error instanceof Error ? error.message : 'session revoke failed')
     }))),
     new Promise((resolve) => setTimeout(resolve, 4000)),
   ])
   clearSavedDriveToken()
   await clearRendererSession()
+  holdAwake(false)
+  await serverClose?.()
+  allowQuit = true
   app.quit()
 }
 
@@ -222,9 +228,59 @@ function beginDrive(nextUrl: string, nextToken: string): void {
   if (prefs.keep) writeSensor({ keep: true, apiUrl: nextUrl, token: nextToken })
 }
 
+function signalScanIdle(): void {
+  resolveScanIdle?.()
+}
+
+function waitForScanIdle(timeoutMs: number): Promise<void> {
+  return new Promise((resolve) => {
+    let settled = false
+    const finish = () => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      if (resolveScanIdle === finish) resolveScanIdle = null
+      resolve()
+    }
+    const timer = setTimeout(finish, timeoutMs)
+    resolveScanIdle = finish
+  })
+}
+
 function onScannerJson(json: string): void {
+  let payload: { stopped?: boolean } | null = null
+  try {
+    payload = JSON.parse(json) as { stopped?: boolean }
+  } catch {
+    return
+  }
+  if (payload?.stopped === true) {
+    signalScanIdle()
+    return
+  }
   if (occupancyOn) publishSweep(json)
-  if (running) void onNativeScan(json)
+  if (!running && !acceptingFinal) return
+  const task = onNativeScan(json)
+  trailingAppend = trailingAppend.then(() => task, () => task)
+  if (acceptingFinal && occupancyOn) signalScanIdle()
+}
+
+async function captureFinalReading(keep: boolean): Promise<void> {
+  if (!scanner || !scannerAttached) return
+  if (keep) acceptingFinal = true
+  try {
+    const idle = waitForScanIdle(30000)
+    if (!occupancyOn) {
+      scanner.stop()
+      scannerAttached = false
+      await idle
+    } else {
+      await idle
+    }
+    if (keep) await trailingAppend
+  } finally {
+    acceptingFinal = false
+  }
 }
 
 function attachScanner(): void {
@@ -466,18 +522,30 @@ function toScan(payload: NativeScan): StoredScan {
   }
 }
 
-function postJson(path: string, body: unknown, timeoutMs: number): Promise<ScanReply | null> {
+interface UploadResult {
+  reply: ScanReply | null
+  status: number | 'timeout' | 'error' | 'skipped'
+}
+
+function postJson(path: string, body: unknown, timeoutMs: number): Promise<UploadResult> {
   return new Promise((resolve) => {
+    let settled = false
+    const finish = (result: UploadResult) => {
+      if (settled) return
+      settled = true
+      if (result.reply == null && result.status !== 'skipped') console.error(`scan upload failed (${result.status})`)
+      resolve(result)
+    }
     const auth = uploadToken()
     if (!auth) {
-      resolve(null)
+      finish({ reply: null, status: 'skipped' })
       return
     }
     let target: URL
     try {
       target = new URL(path, uploadOrigin())
     } catch {
-      resolve(null)
+      finish({ reply: null, status: 'error' })
       return
     }
     const payload = Buffer.from(JSON.stringify(body))
@@ -502,20 +570,20 @@ function postJson(path: string, body: unknown, timeoutMs: number): Promise<ScanR
       res.on('data', (chunk: Buffer) => chunks.push(chunk))
       res.on('end', () => {
         if (res.statusCode !== 200) {
-          resolve(null)
+          finish({ reply: null, status: res.statusCode ?? 0 })
           return
         }
         try {
-          resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')) as ScanReply)
+          finish({ reply: JSON.parse(Buffer.concat(chunks).toString('utf8')) as ScanReply, status: 200 })
         } catch {
-          resolve(null)
+          finish({ reply: null, status: 'error' })
         }
       })
     })
-    req.on('error', () => resolve(null))
+    req.on('error', () => finish({ reply: null, status: 'error' }))
     req.on('timeout', () => {
       req.destroy()
-      resolve(null)
+      finish({ reply: null, status: 'timeout' })
     })
     req.end(payload)
   })
@@ -527,6 +595,52 @@ function scanBody(scan: StoredScan): Omit<StoredScan, 'uploaded'> {
   return body
 }
 
+function retryableStatus(status: UploadResult['status']): boolean {
+  return status === 'timeout' || status === 'error' || (typeof status === 'number' && status >= 500)
+}
+
+async function deliverBatches(batches: StoredScan[][], revision: number): Promise<{ ok: boolean; accepted: number }> {
+  let accepted = 0
+  const queue = [...batches]
+  while (queue.length) {
+    if (discarding || forceQuit) return { ok: false, accepted }
+    const batch = queue.shift()
+    if (!batch) break
+    const result = await postJson('/api/scans/batch', { scans: batch.map(scanBody) }, 60000)
+    if (!result.reply) {
+      if (retryableStatus(result.status) && batch.length > 1) {
+        const mid = Math.ceil(batch.length / 2)
+        queue.unshift(batch.slice(0, mid), batch.slice(mid))
+        continue
+      }
+      return { ok: false, accepted }
+    }
+    const synced: string[] = []
+    for (const scan of batch) {
+      for (const network of scan.networks) {
+        const bssid = network.bssid?.trim().toLowerCase()
+        if (bssid) synced.push(bssid)
+      }
+    }
+    const wrote = await exclusive(() => {
+      if (discarding || store.revision !== revision) return false
+      store.markUploaded(batch.map((scan) => scan.scanId))
+      store.addSynced(synced)
+      return true
+    })
+    if (wrote) accepted += batch.length
+    notifyEvilTwins(result.reply.evilTwins)
+    if (!permissionNotice(message)) {
+      const left = await exclusive(() => store.unuploaded().length)
+      if (left > 0) {
+        message = syncingStatus(left)
+        window?.webContents.send('wardrive:queued', {})
+      }
+    }
+  }
+  return { ok: true, accepted }
+}
+
 async function flush(): Promise<void> {
   if (flushing) {
     flushAgain = true
@@ -536,51 +650,17 @@ async function flush(): Promise<void> {
   let accepted = 0
   try {
     let again = true
-    while (again) {
+    while (again && !forceQuit) {
       flushAgain = false
       const pending = await exclusive(() => ({ items: store.unuploaded(), revision: store.revision }))
-      const uploadedIds: string[] = []
-      const synced: string[] = []
-      let failed = false
       if (pending.items.length > 0 && !permissionNotice(message)) {
         message = syncingStatus(pending.items.length)
         window?.webContents.send('wardrive:queued', {})
       }
       const batches = packScanBatches(pending.items, (batch) => JSON.stringify({ scans: batch.map(scanBody) }))
-      for (const batch of batches) {
-        if (discarding) {
-          failed = true
-          break
-        }
-        const response = await postJson('/api/scans/batch', { scans: batch.map(scanBody) }, 60000)
-        if (!response) {
-          failed = true
-          break
-        }
-        for (const scan of batch) {
-          uploadedIds.push(scan.scanId)
-          for (const network of scan.networks) {
-            const bssid = network.bssid?.trim().toLowerCase()
-            if (bssid) synced.push(bssid)
-          }
-        }
-        notifyEvilTwins(response.evilTwins)
-        const left = pending.items.length - uploadedIds.length
-        if (left > 0 && !permissionNotice(message)) {
-          message = syncingStatus(left)
-          window?.webContents.send('wardrive:queued', {})
-        }
-      }
-      if (uploadedIds.length) {
-        const wrote = await exclusive(() => {
-          if (discarding || store.revision !== pending.revision) return false
-          store.markUploaded(uploadedIds)
-          store.addSynced(synced)
-          return true
-        })
-        if (wrote) accepted += uploadedIds.length
-      }
-      if (failed) break
+      const result = await deliverBatches(batches, pending.revision)
+      accepted += result.accepted
+      if (!result.ok) break
       again = flushAgain
     }
   } finally {
@@ -593,13 +673,58 @@ async function flush(): Promise<void> {
     window?.webContents.send('wardrive:synced', { count: accepted })
   } else if (pending > 0) {
     message = pendingStatus(pending)
+    window?.webContents.send('wardrive:queued', {})
   }
   applyPeriod()
-  if (pending > 0 && !discarding && uploadToken()) scheduleDrain(DRAIN_RETRY_MS)
+  if (pending > 0 && !discarding && !quitting && uploadToken()) scheduleDrain(DRAIN_RETRY_MS)
+}
+
+async function drainUntilEmpty(): Promise<void> {
+  while (!forceQuit && !discarding && uploadToken()) {
+    await flush()
+    const pending = await exclusive(() => store.unuploaded().length)
+    if (pending === 0 || forceQuit || !uploadToken()) return
+    await new Promise((resolve) => setTimeout(resolve, DRAIN_RETRY_MS))
+  }
+}
+
+async function endDrive(): Promise<void> {
+  const driving = running
+  running = false
+  if (driving) {
+    driveId = null
+    promptedLocationStatus = null
+  }
+  holdAwake(true)
+  try {
+    if (driving) await captureFinalReading(true)
+    await flush()
+    const pending = await exclusive(() => store.unuploaded().length)
+    if (driving && pending === 0 && !message.startsWith('Synced')) message = 'Drive is stopped.'
+    window?.webContents.send('wardrive:queued', {})
+  } finally {
+    if (!quitting) holdAwake(false)
+  }
+}
+
+async function shutdown(): Promise<void> {
+  occupancyOn = false
+  csi.stop()
+  const tokens = [...new Set([rendererToken, token, readSensor().token].filter((value) => value.length > 20))]
+  holdAwake(true)
+  try {
+    await endDrive()
+    if (scannerAttached) await captureFinalReading(false)
+    await drainUntilEmpty()
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : error)
+  }
+  if (forceQuit) return
+  await finishQuit(tokens)
 }
 
 async function onNativeScan(json: string): Promise<void> {
-  if (!running) return
+  if (!running && !acceptingFinal) return
   let payload: NativeScan
   try {
     payload = JSON.parse(json) as NativeScan
@@ -616,7 +741,7 @@ async function onNativeScan(json: string): Promise<void> {
     return
   }
   const pending = await exclusive(() => {
-    if (!running || discarding) return 0
+    if (discarding || (!running && !acceptingFinal)) return 0
     const scan = toScan(payload)
     store.append(scan)
     const count = store.unuploaded().length
@@ -689,13 +814,7 @@ function registerIpc(): void {
     return { keep: true }
   })
   ipcMain.handle('wardrive:stop', async () => {
-    running = false
-    driveId = null
-    promptedLocationStatus = null
-    message = 'Drive is stopped.'
-    holdAwake(false)
-    detachScanner()
-    scheduleDrain()
+    await endDrive()
   })
   ipcMain.handle('occupancy:start', async (_event, options: { allow?: unknown }) => {
     if (!scanner) throw new Error('The Wi-Fi scanner is unavailable')
@@ -766,12 +885,14 @@ function registerIpc(): void {
   ipcMain.handle('wardrive:api-origin', () => apiOrigin())
   ipcMain.handle('wardrive:clear', async () => {
     running = false
+    acceptingFinal = false
     promptedLocationStatus = null
     message = 'Drive is stopped.'
     holdAwake(false)
-    scanner?.stop()
-    clearDrain()
     discarding = true
+    scanner?.stop()
+    scannerAttached = false
+    clearDrain()
     try {
       while (flushing) {
         flushAgain = false
@@ -871,27 +992,14 @@ app.on('window-all-closed', () => {
 })
 
 app.on('before-quit', (event) => {
-  if (!endingSession) {
-    const tokens = [...new Set([rendererToken, readSensor().token].filter((token) => token.length > 20))]
-    quitting = true
-    running = false
-    occupancyOn = false
-    holdAwake(false)
-    csi.stop()
-    scanner?.stop()
-    if (tokens.length > 0 || window) {
-      event.preventDefault()
-      endingSession = true
-      void finishQuit(tokens)
-      return
-    }
-    clearSavedDriveToken()
+  if (allowQuit) return
+  if (endingSession) {
+    forceQuit = true
+    allowQuit = true
+    return
   }
+  event.preventDefault()
+  endingSession = true
   quitting = true
-  running = false
-  occupancyOn = false
-  holdAwake(false)
-  csi.stop()
-  scanner?.stop()
-  void serverClose?.()
+  void shutdown()
 })

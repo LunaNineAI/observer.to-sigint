@@ -469,7 +469,7 @@ export function App() {
     void Wardrive.addListener('scanQueued', () => {
       if (!stop) {
         void Wardrive.getStatus().then((status) => {
-          if (status.running) setNote(status.message)
+          if (status.message) setNote(status.message)
         })
         void refresh('local').catch((reason: unknown) => {
           setError(reason instanceof Error ? reason.message : 'The catalog is unavailable')
@@ -500,7 +500,8 @@ export function App() {
       await Wardrive.stopDrive()
       track('drive_stopped')
       setRunning(false)
-      setNote('Drive stopped.')
+      const status = await Wardrive.getStatus()
+      setNote(status.message || 'Drive stopped.')
       await refresh('sync')
       return
     }
