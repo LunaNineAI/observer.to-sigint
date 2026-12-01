@@ -310,6 +310,110 @@ assert.equal(cafeRoom.rooms.length, 2)
 assert.equal(cafeRoom.rooms.find((room) => room.members.some((member) => member.id === 'b0:00:00:00:00:01'))?.originKind, 'wifi')
 assert.equal(cafeRoom.rooms.find((room) => room.members.some((member) => member.id === 'b0:00:00:00:00:02'))?.originKind, 'bluetooth')
 
+function stillPing(
+  second: number,
+  devices: ScanDevice[],
+  networks: { bssid: string; ssid: string; rssi: number }[],
+  speedMps = 0,
+): ScenePing {
+  return ping({
+    observedAt: new Date(Date.parse('2026-06-01T00:00:00.000Z') + second * 1000).toISOString(),
+    speedMps,
+    devices,
+    networks,
+  })
+}
+
+const deskA = 'aa:bb:cc:dd:ee:10'
+const deskB = 'aa:bb:cc:dd:ee:11'
+const beaconA = 'b0:00:00:00:00:0a'
+const beaconB = 'b0:00:00:00:00:0b'
+const beaconC = 'b0:00:00:00:00:0c'
+const sharedRoom = inferScene([
+  stillPing(0, [radio(beaconA, -50, 'public', { name: 'Lamp' })], [{ bssid: deskA, ssid: 'Desk', rssi: -50 }]),
+  stillPing(5, [radio(beaconA, -50, 'public', { name: 'Lamp' })], [{ bssid: deskB, ssid: 'Desk', rssi: -50 }]),
+  stillPing(10, [radio(beaconA, -51, 'public', { name: 'Lamp' })], [{ bssid: deskA, ssid: 'Desk', rssi: -51 }]),
+  stillPing(15, [radio(beaconB, -49, 'public', { name: 'Watch' })], [{ bssid: deskB, ssid: 'Desk', rssi: -50 }]),
+  stillPing(20, [radio(beaconB, -50, 'public', { name: 'Watch' })], [{ bssid: deskA, ssid: 'Desk', rssi: -50 }]),
+  stillPing(25, [radio(beaconB, -50, 'public', { name: 'Watch' })], [{ bssid: deskB, ssid: 'Desk', rssi: -51 }]),
+])
+assert.equal(sharedRoom.rooms.length, 1)
+assert.equal(sharedRoom.rooms[0]?.originKind, 'wifi')
+assert.equal(sharedRoom.rooms[0]?.originBssid, deskA)
+assert.deepEqual(sharedRoom.rooms[0]?.members.map((member) => member.id), [beaconA, beaconB])
+
+const climbedAp = inferScene([
+  stillPing(0, [radio(beaconA, -50, 'public')], [{ bssid: deskA, ssid: 'Desk', rssi: -62 }]),
+  stillPing(5, [radio(beaconB, -50, 'public')], [{ bssid: deskA, ssid: 'Desk', rssi: -58 }]),
+  stillPing(10, [radio(beaconA, -50, 'public')], [{ bssid: deskA, ssid: 'Desk', rssi: -54 }]),
+  stillPing(15, [radio(beaconB, -50, 'public')], [{ bssid: deskA, ssid: 'Desk', rssi: -50 }]),
+])
+assert.equal(climbedAp.rooms.length, 2)
+assert.equal(climbedAp.rooms.some((room) => room.members.some((member) => member.id === beaconA) && room.members.some((member) => member.id === beaconB)), false)
+
+const faintAp = inferScene([
+  stillPing(0, [radio(beaconA, -50, 'public')], [{ bssid: deskA, ssid: 'Hall', rssi: -80 }]),
+  stillPing(5, [radio(beaconB, -50, 'public')], [{ bssid: deskA, ssid: 'Hall', rssi: -80 }]),
+  stillPing(10, [radio(beaconA, -50, 'public')], [{ bssid: deskA, ssid: 'Hall', rssi: -80 }]),
+  stillPing(15, [radio(beaconB, -50, 'public')], [{ bssid: deskA, ssid: 'Hall', rssi: -80 }]),
+])
+assert.equal(faintAp.rooms.length, 2)
+assert.ok(faintAp.rooms.every((room) => room.originKind === 'bluetooth'))
+
+const otherAp = '11:22:33:44:55:66'
+const tied = inferScene([
+  stillPing(0, [radio(beaconA, -50, 'public')], [{ bssid: deskA, ssid: 'One', rssi: -50 }, { bssid: otherAp, ssid: 'Two', rssi: -52 }]),
+  stillPing(5, [radio(beaconA, -50, 'public')], [{ bssid: deskA, ssid: 'One', rssi: -50 }, { bssid: otherAp, ssid: 'Two', rssi: -52 }]),
+  stillPing(10, [radio(beaconA, -50, 'public')], [{ bssid: deskA, ssid: 'One', rssi: -50 }, { bssid: otherAp, ssid: 'Two', rssi: -52 }]),
+  stillPing(15, [radio(beaconA, -50, 'public')], [{ bssid: deskA, ssid: 'One', rssi: -50 }, { bssid: otherAp, ssid: 'Two', rssi: -52 }]),
+])
+assert.equal(tied.rooms.length, 1)
+assert.equal(tied.rooms[0]?.originKind, 'bluetooth')
+assert.equal(tied.rooms[0]?.originBssid, null)
+
+const drivingPast = inferScene([
+  stillPing(0, [radio(beaconA, -50, 'public')], [{ bssid: deskA, ssid: 'Desk', rssi: -50 }], 3),
+  stillPing(5, [radio(beaconB, -50, 'public')], [{ bssid: deskA, ssid: 'Desk', rssi: -50 }], 3),
+  stillPing(10, [radio(beaconA, -50, 'public')], [{ bssid: deskA, ssid: 'Desk', rssi: -50 }], 3),
+  stillPing(15, [radio(beaconB, -50, 'public')], [{ bssid: deskA, ssid: 'Desk', rssi: -50 }], 3),
+])
+assert.equal(drivingPast.rooms.length, 2)
+assert.equal(drivingPast.rooms.some((room) => room.members.some((member) => member.id === beaconA) && room.members.some((member) => member.id === beaconB)), false)
+
+const withWalker = inferScene([
+  stillPing(0, [radio(beaconA, -50, 'public', { name: 'Lamp' }), radio(beaconC, -70, 'public', { name: 'Walker' })], [{ bssid: deskA, ssid: 'Desk', rssi: -50 }]),
+  stillPing(5, [radio(beaconA, -50, 'public', { name: 'Lamp' }), radio(beaconC, -60, 'public', { name: 'Walker' })], [{ bssid: deskA, ssid: 'Desk', rssi: -50 }]),
+  stillPing(10, [radio(beaconA, -50, 'public', { name: 'Lamp' }), radio(beaconC, -50, 'public', { name: 'Walker' })], [{ bssid: deskA, ssid: 'Desk', rssi: -51 }]),
+])
+const walkerRoom = withWalker.rooms.find((room) => room.originBssid === deskA)
+assert.equal(withWalker.rooms.filter((room) => room.members.some((member) => member.id === beaconC)).length, 1)
+assert.equal(walkerRoom?.members.find((member) => member.id === beaconA)?.kind, 'fixed')
+assert.equal(walkerRoom?.members.find((member) => member.id === beaconC)?.kind, 'carried')
+
+const ghost: Room = {
+  id: 'room:ghost',
+  originKind: 'bluetooth',
+  originLabel: 'Bluetooth',
+  originBssid: null,
+  lat: 47.9,
+  lon: -122.35,
+  radiusM: 4,
+  widthM: 4,
+  depthM: 4,
+  confidence: 1,
+  settled: true,
+  members: [{ id: beaconA, label: 'Lamp', kind: 'fixed', distanceM: 2 }],
+}
+const absorbed = inferScene([
+  stillPing(0, [radio(beaconA, -50, 'public', { name: 'Lamp' })], [{ bssid: deskA, ssid: 'Desk', rssi: -50 }]),
+  stillPing(5, [radio(beaconB, -50, 'public', { name: 'Watch' })], [{ bssid: deskA, ssid: 'Desk', rssi: -50 }]),
+  stillPing(10, [radio(beaconA, -50, 'public', { name: 'Lamp' })], [{ bssid: deskA, ssid: 'Desk', rssi: -50 }]),
+  stillPing(15, [radio(beaconB, -50, 'public', { name: 'Watch' })], [{ bssid: deskA, ssid: 'Desk', rssi: -51 }]),
+], [ghost])
+assert.equal(absorbed.rooms.some((room) => room.id === 'room:ghost'), false)
+assert.equal(absorbed.rooms.filter((room) => room.members.some((member) => member.id === beaconA)).length, 1)
+assert.ok(absorbed.rooms.some((room) => room.members.some((member) => member.id === beaconA) && room.members.some((member) => member.id === beaconB)))
+
 function pair(speedLabel: string, distances: number[], times: string[], broadcast = false): ScenePing[] {
   return distances.map((distance, index) => ping({
     observedAt: times[index],

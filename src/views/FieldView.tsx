@@ -10,6 +10,7 @@ import type { TrackFix } from '../../shared/replay'
 import { activeDevice, PHONE_ID } from '../../shared/rangeLayout'
 import { asSiteDraft, parseSiteFloor, pointInSite, SECURITY_LABELS, siteClaimingBssid, type SiteRecord } from '../../shared/sites'
 import { SIGNAL_COLORS } from '../../shared/sources'
+import { inferScene } from '../../shared/scene'
 import { layoutVolume, radioPoint, type VolumeLayout, type VolumeMarkInput, type VolumeRadio, type VolumeRoom, type VolumeRoomInput, type VolumeSphere } from '../../shared/volume'
 import type { TravelKind, TravelSample } from '../../shared/travel'
 import type { DeviceRecord, MotionKind, NetworkRecord, ScenePing, SecurityLabel } from '../../shared/types'
@@ -109,6 +110,7 @@ function heardRadios(input: {
       relativeM: null,
       color: SIGNAL_COLORS.gps,
       kind: 'wifi',
+      bssids: [anchor.bssid],
     })
   }
   for (const group of groups) {
@@ -132,6 +134,7 @@ function heardRadios(input: {
       relativeM: group.best.bestRelativeM,
       color: SIGNAL_COLORS.bluetooth,
       kind: 'bluetooth',
+      addresses,
     })
   }
   return radios
@@ -160,6 +163,7 @@ function radiosFromHistory(prefix: ScenePing[], map: MapState | null): VolumeRad
       color: SIGNAL_COLORS.wifi,
       kind: 'wifi',
       bssids: [bssid],
+      addresses: [bssid],
     })
   }
   for (const [address, heard] of bluetooth) {
@@ -175,6 +179,7 @@ function radiosFromHistory(prefix: ScenePing[], map: MapState | null): VolumeRad
       relativeM: null,
       color: SIGNAL_COLORS.bluetooth,
       kind: 'bluetooth',
+      addresses: [address],
     })
   }
   return radios
@@ -245,6 +250,7 @@ function roomInputs(map: MapState | null, rooms = map?.rooms ?? [], movers = map
       rssi: network?.bestRssi ?? memberDevice?.bestRssi ?? null,
       marks,
       enclosure: room.enclosure === 'hallway' ? 'room' : room.enclosure,
+      originBssid: room.originBssid,
     }
   })
 }
@@ -742,6 +748,7 @@ export function FieldView({
     return samples.map((ping, index) => {
       if (index === samples.length - 1) return liveLayout
       const prefix = samples.slice(0, index + 1)
+      const scene = inferScene(prefix)
       return layoutVolume({
         phone: ping.lat != null && ping.lon != null ? {
           lat: ping.lat,
@@ -751,7 +758,7 @@ export function FieldView({
           relativeM: ping.relativeM ?? null,
         } : null,
         radios: radiosFromHistory(prefix, map),
-        rooms: [],
+        rooms: roomInputs(map, scene.rooms, scene.movers),
         track: trackFromHistory(prefix),
         siteFloor: site?.floor ?? null,
         storyM: building ? shellStoryM(building) : undefined,
@@ -860,6 +867,13 @@ export function FieldView({
     const controls = new OrbitControls(camera, renderer.domElement)
     controls.enableDamping = true
     controls.target.set(0, 0, 0)
+    // OrbitControls cancels wheel events to zoom. Stop that unless the user is
+    // pinching or holding Ctrl/Cmd, so the page behind the volume can scroll.
+    const onWheel = (event: WheelEvent) => {
+      if (event.ctrlKey || event.metaKey) return
+      event.stopImmediatePropagation()
+    }
+    renderer.domElement.addEventListener('wheel', onWheel, { capture: true, passive: true })
     const dummy = new THREE.Object3D()
     const shells: { marks: { group: THREE.Group; bins: FieldContent['bins'] } | null } = {
       marks: null,
@@ -1064,6 +1078,7 @@ export function FieldView({
       renderer.domElement.removeEventListener('pointermove', onMove)
       renderer.domElement.removeEventListener('pointerup', onUp)
       renderer.domElement.removeEventListener('pointerleave', onLeave)
+      renderer.domElement.removeEventListener('wheel', onWheel, { capture: true })
       walker.removeEventListener('unlock', onUnlock)
       walker.removeEventListener('lock', onLock)
       document.removeEventListener('pointerlockerror', onLockError)

@@ -317,7 +317,7 @@ A drive is a sequence of sweeps from one scanner. The scanner keeps a local jour
 
 **Inputs.** Recent sweeps from M8, at most a few dozen.
 
-**How it works.** Bluetooth advertisers heard in the same sweep are one group. A Wi-Fi radio that stays loud and steady across most of those sweeps becomes the group's origin. If no such radio exists, the group stays a Bluetooth room. Sweeps with no Bluetooth fall through to a shared cell, then to the position fix. Label the group from how far the observer moved and how the signals behaved.
+**How it works.** Bluetooth advertisers heard in the same sweep are one group. A Wi-Fi radio that stays loud and steady across most of those sweeps becomes the group's origin. While the observer is still, a loud access point that is not approaching or receding is a room on its own. Bluetooth heard with it, within about 8 m, joins that room even when the advertisers never share a sweep. Sibling BSSIDs count as one access point. If two still access points are within 3 dB, the Bluetooth stays ungrouped. A Bluetooth advertiser whose level is climbing or falling stays a carried member and is not pinned to the access point. An access point whose distance trend matches that advertiser stays one moving subject. If no such radio exists, the group stays a Bluetooth room. Sweeps with no Bluetooth fall through to a shared cell, then to the position fix. Label the group from how far the observer moved and how the signals behaved.
 
 **Output.** Rooms, each with members, an origin, and an enclosure kind.
 

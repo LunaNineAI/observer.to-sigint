@@ -2,7 +2,7 @@ import { haversineMeters } from './geo.js'
 import { eastNorthMeters, gpsGround, plottedHeight, STORY_M } from './height.js'
 import { distanceFromRssi } from './pathloss.js'
 import { floorCenterM, signalFloor } from './signalFloor.js'
-import { bearingDeg, dwellRssi, heldRssi } from './stationary.js'
+import { bearingDeg, dwellRssi, heldRssi, rssiMonotone, trailingDwell } from './stationary.js'
 import { classifyLeg, nextGround, STILL_MPS, type TravelKind, type TravelSample } from './travel.js'
 import type { EnclosureKind, ScenePing, SecurityLabel, SignalWall } from './types.js'
 
@@ -24,6 +24,7 @@ export interface VolumeRadio {
   color?: string
   kind?: 'wifi' | 'bluetooth'
   bssids?: string[]
+  addresses?: string[]
 }
 
 export type VolumeRole = 'object' | 'person'
@@ -49,6 +50,7 @@ export interface VolumeRoomInput {
   marks?: VolumeMarkInput[]
   enclosure?: EnclosureKind
   walls?: SignalWall[]
+  originBssid?: string | null
 }
 
 export interface VolumeShell {
@@ -148,6 +150,7 @@ interface HeightSample {
 
 const DEFAULT_COLOR = '#3d8bfd'
 export const NEAR_AP_M = 8
+const SEAT_M = 1.5
 
 function signalRssi(radio: VolumeRadio, samples: ScenePing[]): number {
   if (samples.length === 0 || !radio.bssids?.length) return radio.rssi
@@ -278,7 +281,9 @@ export function layoutVolume(input: {
     ? { lat: input.phone.lat, lon: input.phone.lon }
     : null
   const unlocated = input.radios.filter((radio) => !finitePair(radio.lat, radio.lon))
+  const drawn: VolumeRadio[] = []
   const spheres: VolumeSphere[] = located.map((radio) => {
+    drawn.push(radio)
     const rssi = signalRssi(radio, samples)
     const horizontalM = device ? haversineMeters(device.lat, device.lon, radio.lat, radio.lon) : Number.POSITIVE_INFINITY
     const level = siteFloor == null
@@ -307,9 +312,11 @@ export function layoutVolume(input: {
         y: siteFloor == null ? 0 : floorCenterM(siteFloor, storyM),
         z: -(north + Math.cos(radians) * radiusM),
       }
+      drawn.push(radio)
       spheres.push(sphereFrom(radio, point, siteFloor, rssi))
     }
   }
+  seatStillBluetooth(spheres, drawn, input.rooms, samples)
   const rooms = layoutRooms({
     origin,
     rooms: input.rooms,
@@ -353,6 +360,72 @@ export function layoutVolume(input: {
     previousPoint = point
   }
   return { origin, spheres, rooms, plates, edges, path, phone, storyM }
+}
+
+function ownsAddress(radio: VolumeRadio, address: string): boolean {
+  if (radio.addresses?.some((item) => same(item, address))) return true
+  if (radio.bssids?.some((item) => same(item, address))) return true
+  const id = radio.id.trim().toLowerCase()
+  const key = address.trim().toLowerCase()
+  return id === key || id === `bluetooth:${key}` || id === `wifi:${key}`
+}
+
+function deviceRssi(samples: ScenePing[], address: string): number[] {
+  const dwell = trailingDwell(samples)
+  const dwellHas = dwell.some((ping) => ping.devices.some((device) => same(device.address, address)))
+  const values: number[] = []
+  for (const ping of dwellHas ? dwell : samples) {
+    let best: number | null = null
+    for (const device of ping.devices) {
+      if (!same(device.address, address)) continue
+      if (best == null || device.rssi > best) best = device.rssi
+    }
+    if (best != null) values.push(best)
+  }
+  return values
+}
+
+function broadcastFixed(samples: ScenePing[], address: string): boolean {
+  return samples.some((ping) => ping.devices.some((device) => (
+    same(device.address, address)
+    && device.broadcastLat != null
+    && device.broadcastLon != null
+    && Number.isFinite(device.broadcastLat)
+    && Number.isFinite(device.broadcastLon)
+  )))
+}
+
+function seatStillBluetooth(
+  spheres: VolumeSphere[],
+  radios: VolumeRadio[],
+  rooms: VolumeRoomInput[],
+  samples: ScenePing[],
+) {
+  for (const room of rooms) {
+    const origin = room.originBssid?.trim().toLowerCase()
+    if (!origin) continue
+    const apIndex = radios.findIndex((radio) => radio.kind !== 'bluetooth' && ownsAddress(radio, origin))
+    const ap = spheres[apIndex]
+    if (!ap) continue
+    const groups = new Map<VolumeSphere, string[]>()
+    for (const mark of room.marks ?? []) {
+      const index = radios.findIndex((radio, radioIndex) => spheres[radioIndex]?.kind === 'bluetooth' && ownsAddress(radio, mark.id))
+      const sphere = spheres[index]
+      if (!sphere) continue
+      const list = groups.get(sphere) ?? []
+      list.push(mark.id)
+      groups.set(sphere, list)
+    }
+    for (const [sphere, addresses] of groups) {
+      if (addresses.some((address) => broadcastFixed(samples, address) || rssiMonotone(deviceRssi(samples, address)))) continue
+      const address = [...addresses].sort()[0]
+      const radians = (bearingDeg(address) * Math.PI) / 180
+      sphere.x = ap.x + Math.sin(radians) * SEAT_M
+      sphere.z = ap.z - Math.cos(radians) * SEAT_M
+      sphere.y = ap.y
+      sphere.floor = ap.floor
+    }
+  }
 }
 
 function sphereFrom(radio: VolumeRadio, point: VolumePoint, floor: number | null, radiusRssi = radio.rssi): VolumeSphere {

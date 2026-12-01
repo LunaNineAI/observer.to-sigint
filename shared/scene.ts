@@ -1,7 +1,8 @@
 import { haversineMeters } from './geo.js'
 import { eastNorthMeters } from './height.js'
 import { distanceFromRssi } from './pathloss.js'
-import { median } from './stationary.js'
+import { LOCAL_AP_DBM, median, rssiMonotone, stillAccessPoints, trailingDwell } from './stationary.js'
+import { NEAR_AP_M } from './volume.js'
 import { collapseCells, collapseDevices } from './radios.js'
 import type {
   Capability,
@@ -366,13 +367,23 @@ function holdDrafts(pings: ScenePing[], drafts: RoomDraft[], priorRooms: Room[])
   take(settled, sameSignal)
   take(settled, sameMembers)
   take(settled, (draft, room) => centerInside(room, draft.room))
-  const kept = settled.filter((room) => !claimed.has(room))
   const placed = drafts.map((draft) => {
     const prior = matches.get(draft)
     if (prior?.settled) return holdShell(draft.room, prior)
     return settleFitted(applyEnclosure(draft.room, pings, draft.indexes), pings, draft.indexes)
   })
+  const kept = settled.filter((room) => !claimed.has(room) && !membersAbsorbed(room, placed))
   return [...placed, ...kept.map(copyRoom)]
+}
+
+function membersAbsorbed(prior: Room, placed: Room[]): boolean {
+  if (prior.originKind !== 'bluetooth' || prior.members.length === 0) return false
+  const ids = prior.members.map((member) => member.id.toLowerCase())
+  return placed.some((room) => {
+    if (room.originKind !== 'wifi' || !room.originBssid) return false
+    const have = new Set(room.members.map((member) => member.id.toLowerCase()))
+    return ids.every((id) => have.has(id))
+  })
 }
 
 function signalRoom(
@@ -470,6 +481,172 @@ function roomsFromSignals(pings: ScenePing[], covered: Set<number>): RoomDraft[]
   return drafts
 }
 
+const MEAN_TIE_DB = 3
+
+function chooseOrigin(
+  stats: Map<string, { ssid: string; rssi: number[] }>,
+  sweepCount: number,
+): { kind: Room['originKind']; label: string; bssid: string | null } {
+  let best: { bssid: string; label: string; mean: number } | null = null
+  let second = -Infinity
+  for (const [bssid, stat] of stats) {
+    if (stat.rssi.length < Math.ceil(sweepCount / 2)) continue
+    if (rssiMonotone(stat.rssi)) continue
+    const mean = stat.rssi.reduce((sum, value) => sum + value, 0) / stat.rssi.length
+    if (mean < LOCAL_AP_DBM || deviation(stat.rssi) > 6) continue
+    if (!best || mean > best.mean) {
+      if (best) second = Math.max(second, best.mean)
+      best = { bssid, label: stat.ssid || bssid, mean }
+    } else if (mean > second) second = mean
+  }
+  if (!best || (Number.isFinite(second) && best.mean - second <= MEAN_TIE_DB)) {
+    return { kind: 'bluetooth', label: 'Bluetooth', bssid: null }
+  }
+  return { kind: 'wifi', label: best.label, bssid: best.bssid }
+}
+
+function bluetoothRoom(
+  pings: ScenePing[],
+  addresses: string[],
+  indexes: number[],
+  origin: { kind: Room['originKind']; label: string; bssid: string | null },
+  carried: ReadonlySet<string>,
+): RoomDraft | null {
+  const sorted = [...new Set(addresses)].sort()
+  if (sorted.length === 0 || indexes.length === 0) return null
+  const fixes = indexes.map((index) => pings[index]).filter((ping) => ping.lat != null && ping.lon != null)
+  const lat = fixes.length ? fixes.reduce((sum, ping) => sum + (ping.lat ?? 0), 0) / fixes.length : null
+  const lon = fixes.length ? fixes.reduce((sum, ping) => sum + (ping.lon ?? 0), 0) / fixes.length : null
+  let travel = 0
+  for (let i = 0; i < fixes.length; i += 1) {
+    for (let j = i + 1; j < fixes.length; j += 1) {
+      travel = Math.max(travel, haversineMeters(fixes[i].lat!, fixes[i].lon!, fixes[j].lat!, fixes[j].lon!))
+    }
+  }
+  const phoneStill = indexes.every((index) => still(pings[index].speedMps))
+  let reach = 1
+  const rssiSpread: number[] = []
+  const roomMembers: RoomMember[] = []
+  for (const address of sorted) {
+    const samples = indexes.flatMap((index) => pings[index].devices.filter((device) => device.address === address))
+    if (samples.length === 0) continue
+    const distances = samples.map((device) => distanceFromRssi(device.rssi, device.txPower))
+    const distance = phoneStill ? median(distances) : distances[distances.length - 1]
+    reach = Math.max(reach, distance)
+    rssiSpread.push(deviation(samples.map((device) => device.rssi)))
+    const latest = samples[samples.length - 1]
+    roomMembers.push({
+      id: address,
+      label: latest.name?.trim() || address,
+      kind: carried.has(address) ? 'carried' : contentKind(latest.addressType, samples.map((device) => device.rssi), samples.length, indexes.length, phoneStill),
+      distanceM: distances[distances.length - 1] ?? null,
+    })
+  }
+  if (roomMembers.length === 0) return null
+  let eastSpan = 0
+  let northSpan = 0
+  if (lat != null && lon != null && fixes.length > 1) {
+    const offsets = fixes.map((ping) => eastNorthMeters(lat, lon, ping.lat!, ping.lon!))
+    eastSpan = Math.max(...offsets.map((item) => item.east)) - Math.min(...offsets.map((item) => item.east))
+    northSpan = Math.max(...offsets.map((item) => item.north)) - Math.min(...offsets.map((item) => item.north))
+  }
+  const spread = rssiSpread.length ? rssiSpread.reduce((sum, value) => sum + value, 0) / rssiSpread.length : 0
+  const confidence = Math.round(Math.min(1, indexes.length / 4) * (1 - Math.min(1, spread / 12)) * 100) / 100
+  return {
+    room: {
+      id: `room:${sorted.join('+')}`,
+      originKind: origin.kind,
+      originLabel: origin.label,
+      originBssid: origin.bssid,
+      lat,
+      lon,
+      radiusM: reach + travel,
+      widthM: Math.max(eastSpan, 2 * reach),
+      depthM: Math.max(northSpan, 2 * reach),
+      confidence,
+      members: roomMembers,
+    },
+    indexes,
+  }
+}
+
+function stillBluetoothRooms(pings: ScenePing[]): RoomDraft[] {
+  const dwell = trailingDwell(pings)
+  const aps = stillAccessPoints(pings)
+  if (aps.length === 0 || dwell.length === 0) return []
+  const inDwell = new Set(dwell)
+  type Choice = { ap: (typeof aps)[number]; monotone: boolean }
+  const choices = new Map<string, Choice[]>()
+  for (const ap of aps) {
+    const apRssi = new Map(ap.heard.map((item) => [item.ping, item.rssi]))
+    const shared = new Map<string, { rssi: number[]; apRssi: number[]; tx: number | null }>()
+    const dwellRssi = new Map<string, number[]>()
+    for (const ping of dwell) {
+      const loudest = new Map<string, ScanDevice>()
+      for (const device of ping.devices) {
+        const current = loudest.get(device.address)
+        if (!current || device.rssi > current.rssi) loudest.set(device.address, device)
+      }
+      for (const [address, device] of loudest) {
+        const series = dwellRssi.get(address) ?? []
+        series.push(device.rssi)
+        dwellRssi.set(address, series)
+        const access = apRssi.get(ping)
+        if (access == null) continue
+        const slot = shared.get(address) ?? { rssi: [], apRssi: [], tx: device.txPower }
+        slot.rssi.push(device.rssi)
+        slot.apRssi.push(access)
+        slot.tx = device.txPower
+        shared.set(address, slot)
+      }
+    }
+    for (const [address, slot] of shared) {
+      const distances = slot.rssi.map((rssi) => distanceFromRssi(rssi, slot.tx))
+      if (median(distances) > NEAR_AP_M) continue
+      if (trendsAgree(distances, slot.apRssi.map((rssi) => distanceFromRssi(rssi, null)))) continue
+      const list = choices.get(address) ?? []
+      list.push({ ap, monotone: rssiMonotone(dwellRssi.get(address) ?? slot.rssi) })
+      choices.set(address, list)
+    }
+  }
+  const assigned = new Map<string, Choice>()
+  for (const [address, list] of choices) {
+    const ranked = [...list].sort((left, right) => right.ap.mean - left.ap.mean || left.ap.bssid.localeCompare(right.ap.bssid))
+    const best = ranked[0]
+    const next = ranked[1]
+    if (!best || (next && best.ap.mean - next.ap.mean <= MEAN_TIE_DB)) continue
+    assigned.set(address, best)
+  }
+  const groups = new Map<string, { ap: (typeof aps)[number]; carried: Set<string>; addresses: Set<string>; pings: Set<ScenePing> }>()
+  for (const [address, choice] of assigned) {
+    const group = groups.get(choice.ap.bssid) ?? {
+      ap: choice.ap,
+      carried: new Set<string>(),
+      addresses: new Set<string>(),
+      pings: new Set(choice.ap.heard.map((item) => item.ping)),
+    }
+    group.addresses.add(address)
+    if (choice.monotone) group.carried.add(address)
+    for (const ping of dwell) {
+      if (ping.devices.some((device) => device.address === address)) group.pings.add(ping)
+    }
+    groups.set(choice.ap.bssid, group)
+  }
+  const drafts: RoomDraft[] = []
+  for (const group of groups.values()) {
+    const indexes = pings.flatMap((ping, index) => (inDwell.has(ping) && group.pings.has(ping) ? [index] : []))
+    const draft = bluetoothRoom(
+      pings,
+      [...group.addresses],
+      indexes,
+      { kind: 'wifi', label: group.ap.label, bssid: group.ap.bssid },
+      group.carried,
+    )
+    if (draft) drafts.push(draft)
+  }
+  return drafts
+}
+
 export function inferRooms(pings: ScenePing[], priorRooms: Room[] = []): Room[] {
   const heard = new Map<string, number[]>()
   pings.forEach((ping, index) => {
@@ -479,9 +656,15 @@ export function inferRooms(pings: ScenePing[], priorRooms: Room[] = []): Room[] 
       heard.set(device.address, list)
     }
   })
-  const core = [...heard.entries()].filter(([, indexes]) => indexes.length >= 1).map(([address]) => address)
   const drafts: RoomDraft[] = []
   const covered = new Set<number>()
+  const anchored = stillBluetoothRooms(pings)
+  const claimed = new Set(anchored.flatMap((draft) => draft.room.members.map((member) => member.id)))
+  for (const draft of anchored) {
+    drafts.push(draft)
+    for (const index of draft.indexes) covered.add(index)
+  }
+  const core = [...heard.keys()].filter((address) => !claimed.has(address))
   if (core.length > 0) {
   const parent = new Map(core.map((address) => [address, address]))
   const unite = (left: string, right: string) => {
@@ -501,7 +684,7 @@ export function inferRooms(pings: ScenePing[], priorRooms: Room[] = []): Room[] 
     groups.set(root, set)
   }
   for (const [address, indexes] of heard) {
-    if (parent.has(address)) continue
+    if (claimed.has(address) || parent.has(address)) continue
     for (const index of indexes) {
       const partner = pings[index].devices.find((device) => parent.has(device.address))
       if (!partner) continue
@@ -525,75 +708,10 @@ export function inferRooms(pings: ScenePing[], priorRooms: Room[] = []): Room[] 
         apStats.set(network.bssid, stat)
       }
     }
-    let originBssid: string | null = null
-    let originLabel = 'Bluetooth'
-    let originKind: Room['originKind'] = 'bluetooth'
-    let bestMean = -Infinity
-    for (const [bssid, stat] of apStats) {
-      if (stat.rssi.length < Math.ceil(used.length / 2)) continue
-      const mean = stat.rssi.reduce((sum, value) => sum + value, 0) / stat.rssi.length
-      if (mean < -67 || deviation(stat.rssi) > 6 || mean <= bestMean) continue
-      bestMean = mean
-      originBssid = bssid
-      originLabel = stat.ssid || bssid
-      originKind = 'wifi'
-    }
-    const fixes = used
-      .map((index) => pings[index])
-      .filter((ping) => ping.lat != null && ping.lon != null)
-    const lat = fixes.length ? fixes.reduce((sum, ping) => sum + (ping.lat ?? 0), 0) / fixes.length : null
-    const lon = fixes.length ? fixes.reduce((sum, ping) => sum + (ping.lon ?? 0), 0) / fixes.length : null
-    let travel = 0
-    for (let i = 0; i < fixes.length; i += 1) {
-      for (let j = i + 1; j < fixes.length; j += 1) {
-        travel = Math.max(travel, haversineMeters(fixes[i].lat!, fixes[i].lon!, fixes[j].lat!, fixes[j].lon!))
-      }
-    }
-    const phoneStill = used.every((index) => still(pings[index].speedMps))
-    let reach = 1
-    const rssiSpread: number[] = []
-    const roomMembers: RoomMember[] = []
-    for (const address of addresses) {
-      const samples = used.flatMap((index) => pings[index].devices.filter((device) => device.address === address))
-      if (samples.length === 0) continue
-      const distances = samples.map((device) => distanceFromRssi(device.rssi, device.txPower))
-      const distance = phoneStill ? median(distances) : distances[distances.length - 1]
-      reach = Math.max(reach, distance)
-      rssiSpread.push(deviation(samples.map((device) => device.rssi)))
-      const latest = samples[samples.length - 1]
-      roomMembers.push({
-        id: address,
-        label: latest.name?.trim() || address,
-        kind: contentKind(latest.addressType, samples.map((device) => device.rssi), samples.length, used.length, phoneStill),
-        distanceM: distances[distances.length - 1] ?? null,
-      })
-    }
-    let eastSpan = 0
-    let northSpan = 0
-    if (lat != null && lon != null && fixes.length > 1) {
-      const offsets = fixes.map((ping) => eastNorthMeters(lat, lon, ping.lat!, ping.lon!))
-      eastSpan = Math.max(...offsets.map((item) => item.east)) - Math.min(...offsets.map((item) => item.east))
-      northSpan = Math.max(...offsets.map((item) => item.north)) - Math.min(...offsets.map((item) => item.north))
-    }
-    const spread = rssiSpread.length ? rssiSpread.reduce((sum, value) => sum + value, 0) / rssiSpread.length : 0
-    const confidence = Math.round(Math.min(1, used.length / 4) * (1 - Math.min(1, spread / 12)) * 100) / 100
-    drafts.push({
-      room: {
-        id: `room:${addresses.join('+')}`,
-        originKind,
-        originLabel,
-        originBssid,
-        lat,
-        lon,
-        radiusM: reach + travel,
-        widthM: Math.max(eastSpan, 2 * reach),
-        depthM: Math.max(northSpan, 2 * reach),
-        confidence,
-        members: roomMembers,
-      },
-      indexes: used,
-    })
-    for (const index of used) covered.add(index)
+    const draft = bluetoothRoom(pings, addresses, used, chooseOrigin(apStats, used.length), new Set())
+    if (!draft) continue
+    drafts.push(draft)
+    for (const index of draft.indexes) covered.add(index)
   }
   }
   drafts.push(...roomsFromSignals(pings, covered))

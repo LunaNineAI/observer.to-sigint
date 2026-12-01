@@ -1,4 +1,5 @@
 import type { RadioFix } from './anchor.js'
+import { sameRouter } from './accessPoints.js'
 import { haversineMeters } from './geo.js'
 import { latLonFromEastNorth } from './height.js'
 import { distanceFromRssi } from './pathloss.js'
@@ -31,15 +32,9 @@ export function trailingDwell(pings: ScenePing[]): ScenePing[] {
 }
 
 export const RSSI_HOLD_DB = 6
+export const LOCAL_AP_DBM = -67
 
-export function median(values: number[]): number {
-  const sorted = [...values].sort((a, b) => a - b)
-  const mid = Math.floor(sorted.length / 2)
-  if (sorted.length % 2 === 1) return sorted[mid]
-  return (sorted[mid - 1] + sorted[mid]) / 2
-}
-
-function steady(values: number[]): boolean {
+export function rssiMonotone(values: number[]): boolean {
   if (values.length < 3) return false
   let up = true
   let down = true
@@ -49,6 +44,17 @@ function steady(values: number[]): boolean {
     if (delta >= 0) down = false
   }
   return up || down
+}
+
+export function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b)
+  const mid = Math.floor(sorted.length / 2)
+  if (sorted.length % 2 === 1) return sorted[mid]
+  return (sorted[mid - 1] + sorted[mid]) / 2
+}
+
+function steady(values: number[]): boolean {
+  return rssiMonotone(values)
 }
 
 // One sitting cannot observe bearing. A stable hash keeps each access point on its own slot.
@@ -108,6 +114,86 @@ export function dwellRssi(pings: ScenePing[], bssids: readonly string[]): number
   ))
   if (values.length === 0) return null
   return median(values)
+}
+
+export interface StillAccessPoint {
+  bssid: string
+  label: string
+  bssids: string[]
+  mean: number
+  heard: { ping: ScenePing; rssi: number }[]
+}
+
+function clusterRadios(ids: string[]): string[][] {
+  const parent = ids.map((_, index) => index)
+  const find = (start: number): number => {
+    let index = start
+    while (parent[index] !== index) {
+      parent[index] = parent[parent[index]]
+      index = parent[index]
+    }
+    return index
+  }
+  for (let left = 0; left < ids.length; left += 1) {
+    for (let right = left + 1; right < ids.length; right += 1) {
+      if (!sameRouter(ids[left], ids[right])) continue
+      const a = find(left)
+      const b = find(right)
+      if (a !== b) parent[a] = b
+    }
+  }
+  const groups = new Map<number, string[]>()
+  ids.forEach((id, index) => {
+    const root = find(index)
+    const list = groups.get(root) ?? []
+    list.push(id)
+    groups.set(root, list)
+  })
+  return [...groups.values()]
+}
+
+// A still, local access point is a room fixture. Sibling BSSIDs are one radio, so a channel hop does not look like it left.
+export function stillAccessPoints(pings: ScenePing[]): StillAccessPoint[] {
+  const dwell = trailingDwell(pings)
+  const ids = [...new Set(dwell.flatMap((ping) => (
+    ping.networks.map((network) => network.bssid.trim().toLowerCase()).filter(Boolean)
+  )))]
+  const points: StillAccessPoint[] = []
+  for (const cluster of clusterRadios(ids)) {
+    const wanted = new Set(cluster)
+    const perBssid = new Map<string, { ssid: string; rssi: number[] }>()
+    const heard: { ping: ScenePing; rssi: number }[] = []
+    for (const ping of dwell) {
+      let best: { bssid: string; rssi: number } | null = null
+      for (const network of ping.networks) {
+        const bssid = network.bssid.trim().toLowerCase()
+        if (!wanted.has(bssid)) continue
+        const stat = perBssid.get(bssid) ?? { ssid: network.ssid, rssi: [] }
+        if (network.ssid) stat.ssid = network.ssid
+        stat.rssi.push(network.rssi)
+        perBssid.set(bssid, stat)
+        if (!best || network.rssi > best.rssi) best = { bssid, rssi: network.rssi }
+      }
+      if (best) heard.push({ ping, rssi: best.rssi })
+    }
+    if (heard.length < 3 || rssiMonotone(heard.map((item) => item.rssi))) continue
+    const mean = heard.reduce((sum, item) => sum + item.rssi, 0) / heard.length
+    if (mean < LOCAL_AP_DBM) continue
+    const lead = [...perBssid.entries()].sort((left, right) => {
+      const leftMean = left[1].rssi.reduce((sum, value) => sum + value, 0) / left[1].rssi.length
+      const rightMean = right[1].rssi.reduce((sum, value) => sum + value, 0) / right[1].rssi.length
+      return rightMean - leftMean || left[0].localeCompare(right[0])
+    })[0]
+    if (!lead) continue
+    points.push({
+      bssid: lead[0],
+      label: lead[1].ssid || lead[0],
+      bssids: [...perBssid.keys()].sort(),
+      mean,
+      heard,
+    })
+  }
+  return points.sort((left, right) => right.mean - left.mean || left.bssid.localeCompare(right.bssid))
 }
 
 export function stationaryFixes(pings: ScenePing[]): Record<string, RadioFix> {

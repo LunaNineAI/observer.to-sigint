@@ -294,3 +294,118 @@ const climbed = layoutVolume({
 const climbedSphere = climbed.spheres.find((sphere) => sphere.id === `wifi:${deskId}`)
 assert.ok(climbedSphere)
 assert.ok(Math.hypot(climbedSphere.x - deskSphere.x, climbedSphere.z - deskSphere.z) > 0.5)
+
+const lamp = 'b0:00:00:00:00:31'
+const apAt = latLonFromEastNorth(origin.lat, origin.lon, 10, 0)
+const bleAt = latLonFromEastNorth(origin.lat, origin.lon, 0, 30)
+function heardBle(seconds: number, rssi: number, broadcast = false): ScenePing {
+  return {
+    observedAt: at(seconds),
+    lat: origin.lat,
+    lon: origin.lon,
+    speedMps: 0,
+    wifiOn: true,
+    bluetoothOn: true,
+    cellOn: false,
+    networks: [{ bssid: deskId, ssid: 'Desk', rssi: -50 }],
+    devices: [{
+      address: lamp,
+      addressType: 'public',
+      name: 'Lamp',
+      rssi,
+      txPower: -59,
+      serviceUuids: [],
+      ...(broadcast ? { broadcastLat: 47.2, broadcastLon: -122.2 } : {}),
+    }],
+    cells: [],
+  }
+}
+const bleRadio = {
+  id: `bluetooth:${lamp}`,
+  label: 'Lamp',
+  rssi: -50,
+  security: 'open' as const,
+  lat: bleAt.lat,
+  lon: bleAt.lon,
+  altitudeM: null,
+  verticalAccuracyM: null,
+  relativeM: null,
+  kind: 'bluetooth' as const,
+  addresses: [lamp],
+}
+const apRadio = {
+  id: `wifi:${deskId}`,
+  label: 'Desk',
+  rssi: -50,
+  security: 'wpa2' as const,
+  lat: apAt.lat,
+  lon: apAt.lon,
+  altitudeM: null,
+  verticalAccuracyM: null,
+  relativeM: null,
+  kind: 'wifi' as const,
+  bssids: [deskId],
+}
+const deskRoom = {
+  id: 'room:desk',
+  label: 'Desk',
+  lat: apAt.lat,
+  lon: apAt.lon,
+  widthM: 6,
+  depthM: 6,
+  originBssid: deskId,
+  marks: [{ id: lamp, label: 'Lamp', role: 'object' as const, distanceM: 2 }],
+}
+const flatBle = [heardBle(0, -50), heardBle(3, -50), heardBle(6, -51)]
+const seatedBle = layoutVolume({
+  phone: seated,
+  radios: [apRadio, bleRadio],
+  rooms: [deskRoom],
+  track: [],
+  samples: flatBle,
+})
+const looseBle = layoutVolume({
+  phone: seated,
+  radios: [apRadio, bleRadio],
+  rooms: [],
+  track: [],
+  samples: flatBle,
+})
+const seatedAp = seatedBle.spheres.find((sphere) => sphere.id === apRadio.id)
+const seatedLamp = seatedBle.spheres.find((sphere) => sphere.id === bleRadio.id)
+const looseLamp = looseBle.spheres.find((sphere) => sphere.id === bleRadio.id)
+assert.ok(seatedAp && seatedLamp && looseLamp)
+assert.ok(Math.hypot(seatedLamp.x - seatedAp.x, seatedLamp.z - seatedAp.z) < 3)
+assert.ok(Math.hypot(seatedLamp.x - seatedAp.x, seatedLamp.z - seatedAp.z) > 0.4)
+assert.ok(Math.hypot(seatedLamp.x - looseLamp.x, seatedLamp.z - looseLamp.z) > 5)
+const climbingBle = [heardBle(0, -70), heardBle(3, -60), heardBle(6, -50)]
+const walkedBle = layoutVolume({
+  phone: seated,
+  radios: [apRadio, bleRadio],
+  rooms: [deskRoom],
+  track: [],
+  samples: climbingBle,
+})
+const walkedAlone = layoutVolume({
+  phone: seated,
+  radios: [apRadio, bleRadio],
+  rooms: [],
+  track: [],
+  samples: climbingBle,
+})
+const walkedLamp = walkedBle.spheres.find((sphere) => sphere.id === bleRadio.id)
+const walkedLoose = walkedAlone.spheres.find((sphere) => sphere.id === bleRadio.id)
+assert.ok(walkedLamp && walkedLoose)
+assert.equal(walkedLamp.x, walkedLoose.x)
+assert.equal(walkedLamp.z, walkedLoose.z)
+const announced = layoutVolume({
+  phone: seated,
+  radios: [apRadio, bleRadio],
+  rooms: [deskRoom],
+  track: [],
+  samples: [heardBle(0, -50, true), heardBle(3, -50, true), heardBle(6, -51, true)],
+})
+const announcedLamp = announced.spheres.find((sphere) => sphere.id === bleRadio.id)
+assert.ok(announcedLamp)
+assert.equal(announcedLamp.x, looseLamp.x)
+assert.equal(announcedLamp.z, looseLamp.z)
