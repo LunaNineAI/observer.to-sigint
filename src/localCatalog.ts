@@ -13,6 +13,7 @@ import {
   type JournalScan,
   type LocalCatalog,
 } from '../shared/catalog'
+import { packScanBatches } from '../shared/scanBatch'
 import { emptyAnchorOverlay, type AnchorOverlay } from '../shared/anchor'
 import { unionPostalCodes } from '../shared/postal'
 import type { MapState, OpenRow, RangeSnapshot } from './types'
@@ -82,23 +83,18 @@ async function readState(): Promise<{ catalog: LocalCatalog; journal: JournalSca
   }
 }
 
-const SCAN_BATCH = 25
+function uploadBody(batch: JournalScan[]): string {
+  return JSON.stringify({ scans: batch.map((scan) => ({ ...scan, uploaded: undefined })) })
+}
 
 async function uploadPending(journal: JournalScan[]): Promise<{ journal: JournalScan[]; bssids: string[]; uploadedCount: number }> {
   const next = journal.map((scan) => ({ ...scan }))
   const uploadedIds: string[] = []
   const bssids: string[] = []
   let applied = false
-  let cursor = 0
-  while (cursor < next.length) {
-    while (cursor < next.length && next[cursor].uploaded) cursor += 1
-    const batch: JournalScan[] = []
-    let look = cursor
-    while (look < next.length && batch.length < SCAN_BATCH) {
-      if (!next[look].uploaded) batch.push(next[look])
-      look += 1
-    }
-    if (batch.length === 0) break
+  let failure: Error | null = null
+  const batches = packScanBatches(next.filter((scan) => !scan.uploaded), uploadBody)
+  for (const batch of batches) {
     try {
       const saved = await api.scanBatch(batch.map((scan) => ({ ...scan, uploaded: undefined })))
       if (saved.applied > 0) applied = true
@@ -112,8 +108,8 @@ async function uploadPending(journal: JournalScan[]): Promise<{ journal: Journal
           if (network.bssid) bssids.push(network.bssid.toLowerCase())
         }
       }
-      cursor = look
-    } catch {
+    } catch (error) {
+      failure = error instanceof Error ? error : new Error('The scans could not sync')
       break
     }
   }
@@ -121,6 +117,7 @@ async function uploadPending(journal: JournalScan[]): Promise<{ journal: Journal
     await Wardrive.markUploaded({ scanIds: JSON.stringify(uploadedIds) })
     track('scan_uploaded', { applied, count: countBand(uploadedIds.length) })
   }
+  if (failure && uploadedIds.length === 0) throw failure
   return { journal: next, bssids, uploadedCount: uploadedIds.length }
 }
 

@@ -8,6 +8,7 @@ import { request as httpsRequest } from 'node:https'
 import { app, BrowserWindow, ipcMain, nativeImage, Notification, powerSaveBlocker } from 'electron'
 import { heardRadios, sweepFromNative } from '../shared/channel.js'
 import { scanPeriodFor } from '../shared/dwell.js'
+import { packScanBatches } from '../shared/scanBatch.js'
 import { CatalogStore, type StoredScan } from './catalog'
 import { scanThisMac } from './hostScan'
 import { CsiListener, validAllow } from './occupancy'
@@ -531,12 +532,12 @@ async function flush(): Promise<void> {
         message = syncingStatus(pending.items.length)
         window?.webContents.send('wardrive:queued', {})
       }
-      for (let index = 0; index < pending.items.length; index += 25) {
+      const batches = packScanBatches(pending.items, (batch) => JSON.stringify({ scans: batch.map(scanBody) }))
+      for (const batch of batches) {
         if (discarding) {
           failed = true
           break
         }
-        const batch = pending.items.slice(index, index + 25)
         const response = await postJson('/api/scans/batch', { scans: batch.map(scanBody) }, 60000)
         if (!response) {
           failed = true

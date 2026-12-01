@@ -59,13 +59,13 @@ const ORIGINS = new Set([
   appOrigin(),
 ])
 
-async function readBody(req: IncomingMessage): Promise<string> {
+async function readBody(req: IncomingMessage, maxBytes = 2_000_000): Promise<string> {
   const chunks: Buffer[] = []
   let size = 0
   for await (const chunk of req) {
     const buffer = chunk as Buffer
     size += buffer.length
-    if (size > 2_000_000) throw new ApiError(413, 'body too large')
+    if (size > maxBytes) throw new ApiError(413, 'body too large')
     chunks.push(buffer)
   }
   return Buffer.concat(chunks).toString('utf8')
@@ -525,7 +525,7 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/scans/batch') {
-    const body = JSON.parse(await readBody(req)) as { scans?: unknown }
+    const body = JSON.parse(await readBody(req, 8_000_000)) as { scans?: unknown }
     if (!Array.isArray(body.scans) || body.scans.length < 1 || body.scans.length > 25) {
       throw new ApiError(400, 'send 1 to 25 scans')
     }
