@@ -11,6 +11,7 @@ import { BrandMark } from './BrandMark'
 import { ThemeSelect } from './ThemeSelect'
 import { isDemoMode, isEmbedMode, leaveDemo } from './demo'
 import { sessionToken } from './session'
+import { useSessionPresence } from './sessionPresence'
 import { loadView, type RefreshMode } from './localCatalog'
 import { groupSearchHits, searchNeedle, type SearchHit, type SearchTab } from '../shared/search'
 import { SearchBar } from './SearchBar'
@@ -88,6 +89,7 @@ function driveError(reason: unknown): string {
 }
 
 export function App() {
+  useSessionPresence()
   const embed = isEmbedMode()
   const fixtureOccupancy = occupancyFixtureOn()
   const [tab, setTab] = useState<Tab>(fixtureOccupancy ? 'occupancy' : embed ? 'map' : 'range')

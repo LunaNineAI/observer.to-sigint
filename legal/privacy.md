@@ -1,7 +1,7 @@
 # Privacy Policy
 
 Last updated: 30 November 2026
-Version: 2026-11-30.3
+Version: 2026-11-30.4
 
 This policy explains what Observer.to stores, who can see it, and how to delete it. It covers the Mac app, the Android app, the website, and the account API. Read it with the Terms of Service. You must accept the current version of both before an app opens your data or the website shows stored data.
 
@@ -15,11 +15,11 @@ The public marketing pages and the Terms and Privacy Policy can be read without 
 
 ## 2. Information you provide
 
-- Email address, used to send the magic link and, on Pro or Team, the weekly review and an immediate email when a site finding is critical. A workspace invite is also sent to the email address the owner enters.
+- Email address, used to send the magic link and, on Pro or Team, the weekly review and an immediate email when a site finding is critical. A workspace invite is also sent to the email address the owner enters. Sign-in then asks for a code from an authenticator app.
 - Date of birth, used only to confirm that you are 18 or older and to decide when you must accept the current terms again. It is not shown to other accounts.
 - The versions of the Terms and Privacy Policy you accepted, and the time you accepted them.
 - Billing identifiers from Stripe if you start a subscription. Observer.to does not store a full card number.
-- A session row for each sign-in: a client label such as Web, Mac, or Android, and the time it was created and last used. You can revoke a session. Sign-out everywhere rejects tokens issued before that moment.
+- A session row for each sign-in: a client label such as Web, Mac, or Android, and the time it was created and last used. The row stays active only while that app is open or a browser tab is checking in. Quitting the app, closing the last tab, or a few minutes without a check-in revokes it. You can also revoke a session. Sign-out everywhere rejects tokens issued before that moment.
 - An account-owner profile, completed once for that login, including an account invited into a workspace. It asks for first name, last name, and title. It shows the email and date of birth already stored, and those two values are not written again. It asks for the company, an optional company website, the industry, and the company size. It asks how you plan to use Observer: the primary use, whose places, how many places in the next year, and an optional written plan of at most 500 characters. LinkedIn and X are optional. You can open the profile again from the account bar to correct the business or the plan.
 
 ## 3. Information collected from the device you use
@@ -60,7 +60,7 @@ Place text is about the location of a public beacon your account heard. It is no
 
 The database is Postgres. Each row is tied to your account. The database disks and their backups are encrypted at rest. Observer.to also encrypts account fields with a server key before writing them.
 
-The email address is stored as a keyed hash, so sign-in can find the account, and as ciphertext. Date of birth is ciphertext. The account-owner profile is one encrypted JSON value, with the same server key, plus a clear timestamp that the profile was completed. Scan catalogs, archived scans, device details, local network inventories, Wi-Fi place fields, Bluetooth place fields, named sites, site walks, dispositions, labels, stored questions, stored reviews, room rosters, occupant settings, and occupant alerts are ciphertext. A keyed hash records that a critical site finding was emailed, so the same finding is not emailed twice. That hash is not the hardware address. The server decrypts a field only to answer the signed-in account, including a map filter or a paid question. Time stays indexed so your own rows can be ordered. Hardware-address lookups use a keyed hash, not the address in the clear.
+The email address is stored as a keyed hash, so sign-in can find the account, and as ciphertext. Date of birth is ciphertext. The authenticator secret is ciphertext. Backup codes are stored as keyed hashes. The account-owner profile is one encrypted JSON value, with the same server key, plus a clear timestamp that the profile was completed. Scan catalogs, archived scans, device details, local network inventories, Wi-Fi place fields, Bluetooth place fields, named sites, site walks, dispositions, labels, stored questions, stored reviews, room rosters, occupant settings, and occupant alerts are ciphertext. A keyed hash records that a critical site finding was emailed, so the same finding is not emailed twice. That hash is not the hardware address. The server decrypts a field only to answer the signed-in account, including a map filter or a paid question. Time stays indexed so your own rows can be ordered. Hardware-address lookups use a keyed hash, not the address in the clear.
 
 A short-lived Redis copy uses the same server key. The Mac and Android apps also keep a local catalog so a drive can continue while the server is unreachable. Protect those devices.
 
@@ -108,13 +108,13 @@ An under-18 attempt is deleted rather than stored.
 
 ## 10. Security
 
-The website and the API are served over HTTPS. Session tokens are signed. Magic links are stored as keyed hashes and expire. Account data is encrypted at rest on the database disks and again with the server key described above. Access checks reject a request that has not accepted the current Terms and Privacy Policy, and every read of stored rows is limited to the signed-in account.
+The website and the API are served over HTTPS. Session tokens are signed. Magic links and sign-in challenges are stored as keyed hashes and expire. Account data is encrypted at rest on the database disks and again with the server key described above. Access checks reject a request that has not accepted the current Terms and Privacy Policy, and every read of stored rows is limited to the signed-in account.
 
 No method of storage is perfect. You should protect the devices where the local catalog and the session are saved.
 
 ## 11. Cookies and local storage
 
-The website and apps store the session token in local storage on the device. That token is what proves the session. The server also stores a session row so you can revoke that device. Observer.to does not use a third-party advertising cookie. A dismissed upgrade note may be stored on the device so the banner stays closed. Custom names may remain in local storage until the account copy replaces them.
+The website and apps store the session token in local storage on the device while you are signed in. That token is what proves the session. The server also stores a session row so you can revoke that device, and so the session can end when the app or the last tab is gone. Observer.to does not use a third-party advertising cookie. A dismissed upgrade note may be stored on the device so the banner stays closed. Custom names may remain in local storage until the account copy replaces them.
 
 The analytics tracker does not set a cookie. It records the browser, operating system, device, screen, language, country, region, city, referrer, session length, the page or tab, Core Web Vitals, and JavaScript errors. Query strings and URL fragments are removed before they are stored, so a magic-link token or an invite is not kept. A homepage demo embedded in the marketing page is not recorded as a second visit.
 

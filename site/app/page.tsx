@@ -2,7 +2,7 @@ const macAppHref = "https://github.com/2050-to/observer.to-sigint";
 const macDownloadHref = "/release/Observer.to.dmg";
 
 const steps = [
-  "Download the Mac app and sign in with a magic link. The app records public Wi-Fi beacons, public Bluetooth advertisements, and its own GPS.",
+  "Download the Mac app and sign in with a magic link and an authenticator code. The app records public Wi-Fi beacons, public Bluetooth advertisements, and its own GPS.",
   "Name the place you are responsible for and list the access points you expect to find there.",
   "Walk the site. Observer.to diffs what it hears against that list.",
   "Review the map, then download the quarterly evidence pack or send a finding to the channel your team already watches.",

@@ -1,7 +1,7 @@
 # Terms of Service
 
 Last updated: 30 November 2026
-Version: 2026-11-30.3
+Version: 2026-11-30.4
 
 These terms are a contract between you and Observer.to. They cover the Mac app, the Android app, the website, and the account API. If you do not agree, do not create an account, do not use the apps, and do not view stored data.
 
@@ -17,7 +17,7 @@ You must read these Terms and the Privacy Policy through to the end and accept t
 
 ## 2. The account
 
-Sign-in uses a magic link sent to your email. The link expires quickly and works once. You are responsible for the email account and for keeping the session on your devices private. The account can list the sessions signed in on your devices and can revoke one session, or sign out everywhere.
+Sign-in uses a magic link sent to your email, then a code from an authenticator app. The link expires quickly and works once. The first sign-in asks you to add the authenticator and shows backup codes once. You are responsible for the email account, the authenticator, and the devices where a session is open. A session ends when that app quits, when the last tab for it closes, or when the device stops checking in. The account can list the sessions signed in on your devices and can revoke one session, or sign out everywhere.
 
 The free account can run the Mac sensor, review range, the map, the log, named sites, and the on-screen Changes review. It can also export a CSV of the beacon catalog. Custom names are stored on the account. A drive can be replayed for the retention window below. The PCI PDF, the markdown site report, review file downloads, the findings archive, weekly email, critical email, questions, webhooks, and the read API are not on the free account.
 

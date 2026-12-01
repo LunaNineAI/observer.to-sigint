@@ -17,6 +17,7 @@ import {
 import { addDestination, listDestinations, markDestination, readDestinations, removeDestination, type StoredDestination } from './destinations.js'
 import { sealPlaintextColumns } from './atRest.js'
 import { bssidHmac, decryptJson, emailHmac, encryptJson } from './crypto.js'
+import { sessionIsLive } from './sessionLife.js'
 import { deleteOccupantRoom, insertOccupantAlerts, listOccupantAlerts, listOccupantRooms, readOccupantSettings, saveOccupantRoom, saveOccupantSettings } from './occupancyStore.js'
 import { circleFor, snapshotFrom } from '../../shared/range.js'
 import type { EvilTwinNotice } from '../../shared/sites.js'
@@ -920,27 +921,44 @@ export class Store {
   }
 
   async sessionAllowed(userId: string, sid: string | null, iat: number | null): Promise<boolean> {
-    const cutoff = await this.db.query<{ sessions_valid_after: Date | null }>(
-      'SELECT sessions_valid_after FROM users WHERE id = $1',
-      [userId],
-    )
-    const after = cutoff.rows[0]?.sessions_valid_after
-    if (after && (iat == null || iat * 1000 < after.getTime())) return false
-    if (!sid) return true
-    const result = await this.db.query<{ user_id: string; revoked_at: Date | null }>(
-      'SELECT user_id, revoked_at FROM sessions WHERE session_id = $1',
+    if (!sid) return false
+    const result = await this.db.query<{
+      user_id: string
+      revoked_at: Date | null
+      last_seen_at: Date
+      paused_at: Date | null
+      sessions_valid_after: Date | null
+      totp_confirmed_at: Date | null
+    }>(
+      `SELECT s.user_id, s.revoked_at, s.last_seen_at, s.paused_at,
+              u.sessions_valid_after, u.totp_confirmed_at
+       FROM sessions s
+       JOIN users u ON u.id = s.user_id
+       WHERE s.session_id = $1`,
       [sid],
     )
     const row = result.rows[0]
-    return Boolean(row && row.user_id === userId && row.revoked_at == null)
+    if (!row || row.user_id !== userId || !row.totp_confirmed_at) return false
+    const after = row.sessions_valid_after
+    if (after && (iat == null || iat * 1000 < after.getTime())) return false
+    return sessionIsLive({
+      revokedAt: row.revoked_at,
+      lastSeenAt: row.last_seen_at,
+      pausedAt: row.paused_at,
+    })
   }
 
   async sessions(userId: string): Promise<{ id: string; client: string; label: string; createdAt: string; lastSeenAt: string }[]> {
     const result = await this.db.query<{ session_id: string; client: string; label: string; created_at: Date; last_seen_at: Date }>(
-      `SELECT session_id, client, label, created_at, last_seen_at
-       FROM sessions
-       WHERE user_id = $1 AND revoked_at IS NULL
-       ORDER BY created_at DESC`,
+      `SELECT s.session_id, s.client, s.label, s.created_at, s.last_seen_at
+       FROM sessions s
+       JOIN users u ON u.id = s.user_id
+       WHERE s.user_id = $1
+         AND s.revoked_at IS NULL
+         AND u.totp_confirmed_at IS NOT NULL
+         AND s.last_seen_at >= now() - interval '3 minutes'
+         AND (s.paused_at IS NULL OR s.paused_at >= now() - interval '15 seconds')
+       ORDER BY s.created_at DESC`,
       [userId],
     )
     return result.rows.map((row) => ({
@@ -955,6 +973,42 @@ export class Store {
   async touchSession(sessionId: string | null): Promise<void> {
     if (!sessionId) return
     await this.db.query('UPDATE sessions SET last_seen_at = now() WHERE session_id = $1 AND revoked_at IS NULL', [sessionId])
+  }
+
+  async pingSession(sessionId: string, beat: number): Promise<void> {
+    await this.db.query(
+      `UPDATE sessions
+       SET last_seen_at = now(),
+           paused_at = CASE WHEN $2 >= COALESCE(pause_beat, 0) THEN NULL ELSE paused_at END,
+           pause_beat = GREATEST(COALESCE(pause_beat, 0), $2)
+       WHERE session_id = $1 AND revoked_at IS NULL`,
+      [sessionId, beat],
+    )
+  }
+
+  async pauseSession(sessionId: string, beat: number): Promise<void> {
+    await this.db.query(
+      `UPDATE sessions
+       SET paused_at = CASE WHEN $2 > COALESCE(pause_beat, 0) THEN now() ELSE paused_at END,
+           pause_beat = GREATEST(COALESCE(pause_beat, 0), $2)
+       WHERE session_id = $1 AND revoked_at IS NULL`,
+      [sessionId, beat],
+    )
+  }
+
+  async sweepSessions(): Promise<void> {
+    await this.db.query(
+      `UPDATE sessions AS s
+       SET revoked_at = now()
+       FROM users AS u
+       WHERE s.user_id = u.id
+         AND s.revoked_at IS NULL
+         AND (
+           u.totp_confirmed_at IS NULL
+           OR s.last_seen_at < now() - interval '3 minutes'
+           OR (s.paused_at IS NOT NULL AND s.paused_at < now() - interval '15 seconds')
+         )`,
+    )
   }
 
   async revokeSession(userId: string, sessionId: string): Promise<boolean> {
@@ -992,6 +1046,132 @@ export class Store {
     const row = result.rows[0]
     if (!row) return null
     return { id: row.id, email: decryptJson<string>(row.email_payload, row.email_nonce) }
+  }
+
+  async totpFor(userId: string): Promise<{ secret: string; confirmedAt: Date | null } | null> {
+    const result = await this.db.query<{ totp_payload: Buffer | null; totp_nonce: Buffer | null; totp_confirmed_at: Date | null }>(
+      'SELECT totp_payload, totp_nonce, totp_confirmed_at FROM users WHERE id = $1',
+      [userId],
+    )
+    const row = result.rows[0]
+    if (!row?.totp_payload || !row.totp_nonce) return null
+    return {
+      secret: decryptJson<string>(row.totp_payload, row.totp_nonce),
+      confirmedAt: row.totp_confirmed_at,
+    }
+  }
+
+  async confirmTotp(userId: string, secret: string): Promise<void> {
+    const sealed = encryptJson(secret)
+    await this.db.query(
+      `UPDATE users
+       SET totp_payload = $2, totp_nonce = $3, totp_confirmed_at = COALESCE(totp_confirmed_at, now())
+       WHERE id = $1`,
+      [userId, sealed.payload, sealed.nonce],
+    )
+  }
+
+  async saveLoginChallenge(hmac: Buffer, userId: string, purpose: 'enroll' | 'code', expiresAt: Date): Promise<void> {
+    await this.db.query(
+      `INSERT INTO login_challenges (challenge_hmac, user_id, purpose, expires_at)
+       VALUES ($1, $2, $3, $4)`,
+      [hmac, userId, purpose, expiresAt],
+    )
+  }
+
+  async loginChallenge(hmac: Buffer): Promise<{
+    userId: string
+    purpose: 'enroll' | 'code'
+    secret: string | null
+    expiresAt: Date
+    attempts: number
+    usedAt: Date | null
+  } | null> {
+    const result = await this.db.query<{
+      user_id: string
+      purpose: string
+      payload: Buffer | null
+      nonce: Buffer | null
+      expires_at: Date
+      attempts: number
+      used_at: Date | null
+    }>(
+      `SELECT user_id, purpose, payload, nonce, expires_at, attempts, used_at
+       FROM login_challenges WHERE challenge_hmac = $1`,
+      [hmac],
+    )
+    const row = result.rows[0]
+    if (!row || (row.purpose !== 'enroll' && row.purpose !== 'code')) return null
+    return {
+      userId: row.user_id,
+      purpose: row.purpose,
+      secret: row.payload && row.nonce ? decryptJson<string>(row.payload, row.nonce) : null,
+      expiresAt: row.expires_at,
+      attempts: row.attempts,
+      usedAt: row.used_at,
+    }
+  }
+
+  async saveChallengeSecret(hmac: Buffer, secret: string): Promise<void> {
+    const sealed = encryptJson(secret)
+    await this.db.query(
+      `UPDATE login_challenges
+       SET payload = $2, nonce = $3
+       WHERE challenge_hmac = $1 AND payload IS NULL`,
+      [hmac, sealed.payload, sealed.nonce],
+    )
+  }
+
+  async failLoginChallenge(hmac: Buffer): Promise<number> {
+    const result = await this.db.query<{ attempts: number }>(
+      `UPDATE login_challenges
+       SET attempts = attempts + 1,
+           used_at = CASE WHEN attempts + 1 >= 5 THEN COALESCE(used_at, now()) ELSE used_at END
+       WHERE challenge_hmac = $1 AND used_at IS NULL
+       RETURNING attempts`,
+      [hmac],
+    )
+    return result.rows[0]?.attempts ?? 5
+  }
+
+  async useLoginChallenge(hmac: Buffer): Promise<boolean> {
+    const result = await this.db.query(
+      `UPDATE login_challenges
+       SET used_at = now()
+       WHERE challenge_hmac = $1 AND used_at IS NULL AND expires_at > now()`,
+      [hmac],
+    )
+    return (result.rowCount ?? 0) > 0
+  }
+
+  async replaceBackupCodes(userId: string, codeHmacs: Buffer[]): Promise<void> {
+    const client = await this.db.connect()
+    try {
+      await client.query('BEGIN')
+      await client.query('DELETE FROM totp_backup_codes WHERE user_id = $1', [userId])
+      for (const codeHmac of codeHmacs) {
+        await client.query(
+          'INSERT INTO totp_backup_codes (user_id, code_hmac) VALUES ($1, $2)',
+          [userId, codeHmac],
+        )
+      }
+      await client.query('COMMIT')
+    } catch (error) {
+      await client.query('ROLLBACK')
+      throw error
+    } finally {
+      client.release()
+    }
+  }
+
+  async consumeBackupCode(userId: string, codeHmac: Buffer): Promise<boolean> {
+    const result = await this.db.query(
+      `UPDATE totp_backup_codes
+       SET used_at = now()
+       WHERE user_id = $1 AND code_hmac = $2 AND used_at IS NULL`,
+      [userId, codeHmac],
+    )
+    return (result.rowCount ?? 0) > 0
   }
 
   async subscriptionFor(userId: string): Promise<{

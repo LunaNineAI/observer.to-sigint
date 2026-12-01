@@ -4,10 +4,13 @@ import { hmacKey } from './crypto.js'
 import { ApiError } from './http.js'
 import { sendEmail } from './mail.js'
 import type { Store } from './store.js'
+import { base32Decode, generateBackupCode, generateTotpSecret, normalizeBackupCode, otpauthUrl, totpMatches } from './totp.js'
 
 const recentLinks = new Map<string, number>()
 const LINK_WINDOW_MS = 60_000
 const LINK_TTL_MS = 15 * 60_000
+const CHALLENGE_TTL_MS = 10 * 60_000
+const MAX_CHALLENGE_ATTEMPTS = 5
 
 export function normalizeEmail(value: unknown): string | null {
   if (typeof value !== 'string') return null
@@ -133,18 +136,140 @@ async function issueLogin(store: Store, email: string, base: string): Promise<vo
       'This link expires in 15 minutes and works once:',
       url,
       '',
+      'After the link, enter the code from your authenticator app.',
+      '',
       'If you did not ask for this, you can ignore this email.',
     ].join('\n'),
   })
 }
 
-export async function verifyLogin(store: Store, raw: unknown, client?: unknown): Promise<{ token: string; email: string }> {
+export interface LoginChallenge {
+  challenge: string
+  email: string
+  step: 'enroll' | 'code'
+}
+
+export async function verifyLogin(store: Store, raw: unknown): Promise<LoginChallenge> {
   if (typeof raw !== 'string' || raw.length < 20 || raw.length > 200) throw new ApiError(401, 'unauthorized')
   const hmac = createHmac('sha256', hmacKey()).update(`login:${raw}`).digest()
   const user = await store.consumeLoginToken(hmac)
   if (!user) throw new ApiError(401, 'unauthorized')
+  const totp = await store.totpFor(user.id)
+  const step = totp?.confirmedAt ? 'code' : 'enroll'
+  const challenge = challengeToken()
+  await store.saveLoginChallenge(challenge.hmac, user.id, step, new Date(Date.now() + CHALLENGE_TTL_MS))
+  return { challenge: challenge.raw, email: user.email, step }
+}
+
+export async function setupTotp(store: Store, raw: unknown): Promise<{ secret: string; otpauth: string }> {
+  const row = await requireChallenge(store, raw, 'enroll')
+  let secret = row.secret
+  if (!secret) {
+    await store.saveChallengeSecret(row.hmac, generateTotpSecret())
+    secret = (await store.loginChallenge(row.hmac))?.secret ?? null
+  }
+  if (!secret) throw new ApiError(401, 'unauthorized')
+  const user = await store.userById(row.userId)
+  if (!user) throw new ApiError(401, 'unauthorized')
+  return { secret, otpauth: otpauthUrl(user.email, secret) }
+}
+
+export async function confirmTotp(
+  store: Store,
+  raw: unknown,
+  code: unknown,
+  client?: unknown,
+): Promise<{ token: string; email: string; backupCodes: string[] }> {
+  const row = await requireChallenge(store, raw, 'enroll')
+  const secret = row.secret
+  const entered = typeof code === 'string' ? code : ''
+  if (!secret || !totpMatches(base32Decode(secret), entered)) return rejectChallenge(store, row.hmac)
+  const user = await store.userById(row.userId)
+  if (!user) throw new ApiError(401, 'unauthorized')
+  if (!await store.useLoginChallenge(row.hmac)) throw new ApiError(401, 'unauthorized')
+  await store.confirmTotp(user.id, secret)
+  const backupCodes = Array.from({ length: 8 }, () => generateBackupCode())
+  await store.replaceBackupCodes(user.id, backupCodes.map((item) => backupHmac(item)))
+  return { token: await issueSession(store, user, client), email: user.email, backupCodes }
+}
+
+export async function completeTotp(
+  store: Store,
+  raw: unknown,
+  code: unknown,
+  client?: unknown,
+): Promise<{ token: string; email: string }> {
+  const row = await requireChallenge(store, raw, 'code')
+  const totp = await store.totpFor(row.userId)
+  const entered = typeof code === 'string' ? code : ''
+  const totpOk = Boolean(totp?.confirmedAt && totp.secret && totpMatches(base32Decode(totp.secret), entered))
+  const user = await store.userById(row.userId)
+  if (!user) throw new ApiError(401, 'unauthorized')
+  if (totpOk) {
+    if (!await store.useLoginChallenge(row.hmac)) throw new ApiError(401, 'unauthorized')
+    return { token: await issueSession(store, user, client), email: user.email }
+  }
+  const backup = backupHmacOrNull(entered)
+  if (backup && await store.consumeBackupCode(row.userId, backup)) {
+    if (!await store.useLoginChallenge(row.hmac)) throw new ApiError(401, 'unauthorized')
+    return { token: await issueSession(store, user, client), email: user.email }
+  }
+  return rejectChallenge(store, row.hmac)
+}
+
+export async function replaceBackupCodes(store: Store, userId: string, code: unknown): Promise<string[]> {
+  const totp = await store.totpFor(userId)
+  if (!totp?.confirmedAt || typeof code !== 'string' || !totpMatches(base32Decode(totp.secret), code)) {
+    throw new ApiError(401, 'unauthorized')
+  }
+  const backupCodes = Array.from({ length: 8 }, () => generateBackupCode())
+  await store.replaceBackupCodes(userId, backupCodes.map((item) => backupHmac(item)))
+  return backupCodes
+}
+
+function challengeToken(): { raw: string; hmac: Buffer } {
+  const raw = randomBytes(32).toString('base64url')
+  return { raw, hmac: challengeHmac(raw) }
+}
+
+function challengeHmac(raw: string): Buffer {
+  return createHmac('sha256', hmacKey()).update(`challenge:${raw}`).digest()
+}
+
+function backupHmac(code: string): Buffer {
+  const hmac = backupHmacOrNull(code)
+  if (!hmac) throw new ApiError(401, 'unauthorized')
+  return hmac
+}
+
+function backupHmacOrNull(code: string): Buffer | null {
+  const normalized = normalizeBackupCode(code)
+  if (!normalized) return null
+  return createHmac('sha256', hmacKey()).update(`backup:${normalized}`).digest()
+}
+
+async function requireChallenge(store: Store, raw: unknown, purpose: 'enroll' | 'code'): Promise<{
+  hmac: Buffer
+  userId: string
+  secret: string | null
+}> {
+  if (typeof raw !== 'string' || raw.length < 20 || raw.length > 200) throw new ApiError(401, 'unauthorized')
+  const hmac = challengeHmac(raw)
+  const row = await store.loginChallenge(hmac)
+  if (!row || row.purpose !== purpose || row.usedAt || row.expiresAt.getTime() <= Date.now() || row.attempts >= MAX_CHALLENGE_ATTEMPTS) {
+    throw new ApiError(401, 'unauthorized')
+  }
+  return { hmac, userId: row.userId, secret: row.secret }
+}
+
+async function rejectChallenge(store: Store, hmac: Buffer): Promise<never> {
+  await store.failLoginChallenge(hmac)
+  throw new ApiError(401, 'unauthorized')
+}
+
+async function issueSession(store: Store, user: { id: string; email: string }, client: unknown): Promise<string> {
   const kind = sessionClient(client)
   const sid = randomUUID()
   await store.createSession(user.id, sid, kind, sessionLabel(kind))
-  return { token: await signSession(user, '30d', sid), email: user.email }
+  return signSession(user, '30d', sid)
 }

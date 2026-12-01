@@ -200,6 +200,8 @@ button:disabled { opacity: 0.6; }
 }
 .price p { margin: 8px 0 0; color: var(--text-secondary); }
 .signin-block { display: grid; gap: 8px; justify-items: start; }
+.backup-codes { margin: 0; padding-left: 18px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.secret { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
 .signin-block a, .legal-gate a { color: var(--link); }
 .signin { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; }
 .signin input {

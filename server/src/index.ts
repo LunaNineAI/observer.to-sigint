@@ -10,7 +10,7 @@ import { isDispositionKind } from '../../shared/disposition.js'
 import { catalogBundleCsv } from '../../shared/csv.js'
 import { catalogForensicsMarkdown } from '../../shared/forensics.js'
 import { AlertWorker, deliverCriticalAlerts, digestFor } from './alerts.js'
-import { appOrigin, normalizeEmail, readSession, requestLogin, sessionClient, verifyLogin } from './auth.js'
+import { appOrigin, completeTotp, confirmTotp, normalizeEmail, readSession, replaceBackupCodes, requestLogin, setupTotp, verifyLogin } from './auth.js'
 import { askAccount } from './ask.js'
 import { acceptWebhook, startCheckout, startPortal } from './billing.js'
 import { asOwnedDevice, asOwnedLan, asPlaceFilter } from './intake.js'
@@ -25,6 +25,7 @@ import { requireOperatingAccount } from './access.js'
 import { createApiToken, handleReadApi } from './readApi.js'
 import { findingsArchiveFor } from './findingsArchiveData.js'
 import { siteReportFor, siteReportPdfFor } from './siteReportData.js'
+import { SessionSweeper } from './sessionSweep.js'
 import { Store, type ScanInput } from './store.js'
 import type { PlaceInfo, ScanAp, ScanCell, ScanDevice } from './types.js'
 
@@ -67,6 +68,13 @@ async function readBody(req: IncomingMessage): Promise<string> {
     chunks.push(buffer)
   }
   return Buffer.concat(chunks).toString('utf8')
+}
+
+function beatOf(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 1_000_000_000) {
+    throw new ApiError(400, 'beat is invalid')
+  }
+  return value
 }
 
 function numberOrNull(value: unknown): number | null {
@@ -286,7 +294,22 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
   }
   if (req.method === 'POST' && url.pathname === '/api/auth/verify') {
     const body = JSON.parse(await readBody(req)) as { token?: unknown }
-    send(res, 200, await verifyLogin(store, body.token, sessionClient((body as { client?: unknown }).client)))
+    send(res, 200, await verifyLogin(store, body.token))
+    return
+  }
+  if (req.method === 'POST' && url.pathname === '/api/auth/totp/setup') {
+    const body = JSON.parse(await readBody(req)) as { challenge?: unknown }
+    send(res, 200, await setupTotp(store, body.challenge))
+    return
+  }
+  if (req.method === 'POST' && url.pathname === '/api/auth/totp/confirm') {
+    const body = JSON.parse(await readBody(req)) as { challenge?: unknown; code?: unknown; client?: unknown }
+    send(res, 200, await confirmTotp(store, body.challenge, body.code, body.client))
+    return
+  }
+  if (req.method === 'POST' && url.pathname === '/api/auth/totp') {
+    const body = JSON.parse(await readBody(req)) as { challenge?: unknown; code?: unknown; client?: unknown }
+    send(res, 200, await completeTotp(store, body.challenge, body.code, body.client))
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/analytics/redeem') {
@@ -310,6 +333,24 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
   if (!await store.sessionAllowed(session.id, session.sid, session.iat)) throw new ApiError(401, 'unauthorized')
   const user = await store.userById(session.id)
   if (!user) throw new ApiError(401, 'unauthorized')
+  await store.touchSession(session.sid)
+  if (req.method === 'POST' && url.pathname === '/api/sessions/ping') {
+    const body = JSON.parse(await readBody(req)) as { beat?: unknown }
+    if (session.sid) await store.pingSession(session.sid, beatOf(body.beat))
+    send(res, 200, { ok: true })
+    return
+  }
+  if (req.method === 'POST' && url.pathname === '/api/sessions/pause') {
+    const body = JSON.parse(await readBody(req)) as { beat?: unknown }
+    if (session.sid) await store.pauseSession(session.sid, beatOf(body.beat))
+    send(res, 200, { ok: true })
+    return
+  }
+  if (req.method === 'POST' && url.pathname === '/api/sessions/end') {
+    if (session.sid) await store.revokeSession(user.id, session.sid)
+    send(res, 200, { ok: true })
+    return
+  }
   if (req.method === 'POST' && url.pathname === '/api/legal/accept') {
     const body = JSON.parse(await readBody(req)) as { bornOn?: unknown; tosVersion?: unknown; privacyVersion?: unknown }
     const bornOn = typeof body.bornOn === 'string' ? body.bornOn : ''
@@ -329,7 +370,6 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     if (!consent.accepted) throw new ApiError(403, 'consent required')
   }
   if (req.method === 'GET' && (url.pathname === '/api/me' || url.pathname === '/api/billing')) {
-    if (url.pathname === '/api/me') await store.touchSession(session.sid)
     const consent = await store.consentFor(user.id)
     const alerts = await store.subscriptionFor(user.id)
     const profile = await store.profileFor(user.id)
@@ -815,6 +855,11 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     send(res, 200, { ok: true })
     return
   }
+  if (req.method === 'POST' && url.pathname === '/api/account/backup-codes') {
+    const body = JSON.parse(await readBody(req)) as { code?: unknown }
+    send(res, 200, { backupCodes: await replaceBackupCodes(store, user.id, body.code) })
+    return
+  }
   if (req.method === 'GET' && url.pathname === '/api/sites/walks') {
     const siteId = url.searchParams.get('id') ?? ''
     if (!UUID.test(siteId)) throw new ApiError(400, 'site id is invalid')
@@ -897,6 +942,7 @@ async function main(): Promise<void> {
     )
     : null
   const alertWorker = new AlertWorker(store)
+  const sessionSweeper = new SessionSweeper(store)
   const runAlertsHere = process.env.RENDER !== 'true'
   const port = Number(process.env.PORT ?? 8443)
   const onRequest = (req: IncomingMessage, res: ServerResponse) => {
@@ -915,6 +961,7 @@ async function main(): Promise<void> {
     console.log(`listening on ${port}`)
     enrichmentWorker?.start()
     if (runAlertsHere) alertWorker.start()
+    sessionSweeper.start()
   })
   let closing = false
   const close = async () => {
@@ -922,6 +969,7 @@ async function main(): Promise<void> {
     closing = true
     await enrichmentWorker?.stop()
     if (runAlertsHere) alertWorker.stop()
+    sessionSweeper.stop()
     await new Promise<void>((resolveClose) => server.close(() => resolveClose()))
     await store.close()
   }

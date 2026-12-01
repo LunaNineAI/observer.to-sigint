@@ -62,5 +62,8 @@ interface Window {
     wardrive: MacWardriveBridge
     security?: MacSecurityBridge
     occupancy?: MacOccupancyBridge
+    session?: {
+      set(options: { token: string }): Promise<void>
+    }
   }
 }

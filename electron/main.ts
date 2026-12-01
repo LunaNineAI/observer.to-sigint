@@ -80,6 +80,9 @@ let flushAgain = false
 let discarding = false
 let chain = Promise.resolve()
 let serverClose: (() => Promise<void>) | null = null
+let apiAgent: Agent | null = null
+let rendererToken = ''
+let endingSession = false
 let promptedLocationStatus: string | null = null
 let driveId: string | null = null
 
@@ -109,6 +112,61 @@ function readSensor(): SensorPrefs {
 function writeSensor(prefs: SensorPrefs): void {
   mkdirSync(app.getPath('userData'), { recursive: true })
   writeFileSync(sensorFile(), JSON.stringify(prefs))
+}
+
+function clearSavedDriveToken(): void {
+  const prefs = readSensor()
+  if (!prefs.token) return
+  writeSensor({ keep: prefs.keep, apiUrl: prefs.apiUrl, token: '' })
+}
+
+function revokeRemote(token: string): Promise<void> {
+  const origin = apiOrigin()
+  const url = new URL('/api/sessions/end', origin)
+  const body = '{}'
+  return new Promise((resolve, reject) => {
+    const req = httpsRequest({
+      protocol: url.protocol,
+      hostname: url.hostname,
+      port: url.port || undefined,
+      method: 'POST',
+      path: url.pathname,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+        'Content-Length': Buffer.byteLength(body),
+      },
+      agent: apiAgent ?? undefined,
+      ...(localHost(url.hostname) ? { servername: 'localhost' } : {}),
+    }, (res) => {
+      res.resume()
+      res.on('end', () => resolve())
+    })
+    req.setTimeout(3000, () => {
+      req.destroy(new Error('session revoke timed out'))
+    })
+    req.on('error', reject)
+    req.end(body)
+  })
+}
+
+async function clearRendererSession(): Promise<void> {
+  rendererToken = ''
+  const page = window
+  if (!page || page.isDestroyed()) return
+  await page.webContents.executeJavaScript('localStorage.removeItem("observer.session")').catch(() => undefined)
+}
+
+async function finishQuit(tokens: string[]): Promise<void> {
+  await Promise.race([
+    Promise.all(tokens.map((token) => revokeRemote(token).catch((error: unknown) => {
+      console.error(error instanceof Error ? error.message : 'session revoke failed')
+    }))),
+    new Promise((resolve) => setTimeout(resolve, 4000)),
+  ])
+  clearSavedDriveToken()
+  await clearRendererSession()
+  app.quit()
 }
 
 function beginDrive(nextUrl: string, nextToken: string): void {
@@ -573,6 +631,9 @@ function deliverAuth(raw: string): void {
 
 function registerIpc(): void {
   discardRetiredMacFiles()
+  ipcMain.handle('session:set', (_event, options: { token?: string }) => {
+    rendererToken = typeof options?.token === 'string' ? options.token : ''
+  })
   ipcMain.handle('security:scan', async () => scanThisMac())
   ipcMain.handle('mac-security:read', async () => readMacSecurity())
   ipcMain.handle('mac-security:apply', async () => applyMacSecurity())
@@ -720,6 +781,7 @@ async function openWindow(): Promise<void> {
     ...(localHost(hostname) ? { servername: 'localhost' } : {}),
     ...(devCa ? { ca: devCa } : {}),
   })
+  apiAgent = agent
   const ui = await listen(join(app.getAppPath(), 'dist'), origin, agent)
   serverClose = ui.close
   uiPort = ui.port
@@ -783,7 +845,23 @@ app.on('window-all-closed', () => {
   if (!running) app.quit()
 })
 
-app.on('before-quit', () => {
+app.on('before-quit', (event) => {
+  if (!endingSession) {
+    const tokens = [...new Set([rendererToken, readSensor().token].filter((token) => token.length > 20))]
+    quitting = true
+    running = false
+    occupancyOn = false
+    holdAwake(false)
+    csi.stop()
+    scanner?.stop()
+    if (tokens.length > 0 || window) {
+      event.preventDefault()
+      endingSession = true
+      void finishQuit(tokens)
+      return
+    }
+    clearSavedDriveToken()
+  }
   quitting = true
   running = false
   occupancyOn = false

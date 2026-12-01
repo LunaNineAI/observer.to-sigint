@@ -5,8 +5,11 @@ import { App } from './App'
 import { captureDemoQuery } from './demo'
 import { installTracker } from './analytics'
 import { LegalGate } from './LegalGate'
+import { publishSession } from './session'
 import { Verify } from './Verify'
 import './styles.css'
+
+publishSession()
 
 captureDemoQuery()
 installTracker()

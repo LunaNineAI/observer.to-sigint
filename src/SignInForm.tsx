@@ -32,6 +32,7 @@ export function SignInForm({ action = 'Start free', onDemo }: { action?: string;
       <div className="signin-block">
         <p className="note">
           Check your email for a sign-in link. It expires in 15 minutes and works once.
+          After the link opens, enter the code from your authenticator app.
           {macApp() ? ' On this Mac, the link opens Observer.to.' : ''}
         </p>
         <Agreement />

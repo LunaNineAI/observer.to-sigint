@@ -7,11 +7,13 @@ import { SignInForm } from './SignInForm'
 import { BrandMark } from './BrandMark'
 import { ThemeSelect } from './ThemeSelect'
 import { clearSession, sessionToken } from './session'
+import { useSessionPresence } from './sessionPresence'
 import { isAdult } from '../shared/legal'
 import { profileUnlocksApp } from '../shared/profile'
 import type { AccountProfile } from '../shared/profile'
 
 export function LegalGate({ children }: { children: ReactNode }) {
+  useSessionPresence()
   const [documents, setDocuments] = useState<LegalDocuments | null>(null)
   const [demo, setDemo] = useState(isDemoMode)
   const [accepted, setAccepted] = useState<boolean | null>(sessionToken() ? null : false)
@@ -70,7 +72,7 @@ export function LegalGate({ children }: { children: ReactNode }) {
             <ThemeSelect />
           </div>
         </header>
-        <p className="lede">Sign in with your email.</p>
+        <p className="lede">Sign in with your email. The next step is a code from your authenticator app.</p>
         {refused && (
           <section className="confirm" role="alert">
             <div>

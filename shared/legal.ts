@@ -1,5 +1,5 @@
-export const TOS_VERSION = '2026-11-30.3'
-export const PRIVACY_VERSION = '2026-11-30.3'
+export const TOS_VERSION = '2026-11-30.4'
+export const PRIVACY_VERSION = '2026-11-30.4'
 
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/
 
@@ -37,6 +37,7 @@ export function routeNeedsConsent(method: string, pathname: string): boolean {
   if (pathname === '/health') return false
   if (pathname === '/api/legal') return false
   if (pathname.startsWith('/api/auth/')) return false
+  if (pathname === '/api/sessions/ping' || pathname === '/api/sessions/pause' || pathname === '/api/sessions/end') return false
   if (pathname === '/api/billing/webhook') return false
   if (method === 'GET' && (pathname === '/api/me' || pathname === '/api/billing')) return false
   if (method === 'POST' && pathname === '/api/legal/accept') return false

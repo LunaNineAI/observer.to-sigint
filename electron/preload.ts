@@ -1,6 +1,9 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 
 contextBridge.exposeInMainWorld('wifiMapping', {
+  session: {
+    set: (options: { token: string }) => ipcRenderer.invoke('session:set', options),
+  },
   security: {
     scan: () => ipcRenderer.invoke('security:scan'),
     read: () => ipcRenderer.invoke('mac-security:read'),

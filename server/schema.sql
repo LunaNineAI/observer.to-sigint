@@ -272,6 +272,33 @@ CREATE TABLE IF NOT EXISTS sessions (
 
 CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user_id, created_at DESC);
 
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS paused_at timestamptz;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS pause_beat integer;
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_payload bytea;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_nonce bytea;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_confirmed_at timestamptz;
+
+CREATE TABLE IF NOT EXISTS login_challenges (
+  challenge_hmac bytea PRIMARY KEY,
+  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  purpose text NOT NULL CHECK (purpose IN ('enroll', 'code')),
+  payload bytea,
+  nonce bytea,
+  expires_at timestamptz NOT NULL,
+  attempts int NOT NULL DEFAULT 0,
+  used_at timestamptz
+);
+
+CREATE INDEX IF NOT EXISTS login_challenges_user ON login_challenges (user_id);
+
+CREATE TABLE IF NOT EXISTS totp_backup_codes (
+  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  code_hmac bytea NOT NULL,
+  used_at timestamptz,
+  PRIMARY KEY (user_id, code_hmac)
+);
+
 CREATE TABLE IF NOT EXISTS scanners (
   user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   scanner_id uuid NOT NULL,

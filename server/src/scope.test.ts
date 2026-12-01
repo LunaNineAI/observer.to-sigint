@@ -219,6 +219,7 @@ try {
   const questions = await store.questions(userA.id)
   assert.ok(questions.some((row) => row.question.includes('Cafe') && row.excerpt.includes('Cafe Only A')))
 
+  await store.confirmTotp(userA.id, 'JBSWY3DPEHPK3PXP')
   const sid = crypto.randomUUID()
   await store.createSession(userA.id, sid, 'web', 'Web')
   const live = await signSession(userA, '1h', sid)

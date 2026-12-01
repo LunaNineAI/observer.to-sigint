@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { FormEvent, useEffect, useRef, useState } from 'react'
 import type { AccountScore } from '../shared/score'
 import { api, type Account } from './api'
 import { AccountProfileForm } from './AccountProfileForm'
@@ -195,7 +195,9 @@ export function AccountBar({ account: incoming }: { account: Account }) {
   }
 
   async function signOut() {
+    await api.endSession().catch(() => undefined)
     await Wardrive.stopDrive().catch(() => undefined)
+    await Wardrive.setKeep({ keep: false, apiUrl: '', token: '' }).catch(() => undefined)
     clearSession()
     window.location.assign('/')
   }
@@ -240,6 +242,7 @@ export function AccountBar({ account: incoming }: { account: Account }) {
             </ul>
           )}
           <button type="button" onClick={() => void revokeAll()}>Sign out everywhere</button>
+          {!isDemoMode() && <BackupCodes />}
           {error && <p className="warn">{error}</p>}
         </div>
       )}
@@ -261,6 +264,51 @@ export function AccountBar({ account: incoming }: { account: Account }) {
       )}
       {profilesOpen && <AccountProfiles onClose={() => setProfilesOpen(false)} />}
     </div>
+  )
+}
+
+function BackupCodes() {
+  const [code, setCode] = useState('')
+  const [codes, setCodes] = useState<string[] | null>(null)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      setCodes(await api.replaceBackupCodes(code))
+      setCode('')
+    } catch (reason: unknown) {
+      const message = reason instanceof Error ? reason.message : ''
+      setError(message === 'unauthorized' ? 'That authenticator code was not accepted.' : (message || 'Backup codes could not be replaced.'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form className="signin" onSubmit={(event) => void submit(event)}>
+      <p className="note">Authenticator is on. Enter the current 6-digit code to replace the backup codes.</p>
+      <label>
+        Current authenticator code
+        <input
+          inputMode="numeric"
+          autoComplete="one-time-code"
+          required
+          value={code}
+          onChange={(event) => setCode(event.target.value)}
+        />
+      </label>
+      <button type="submit" disabled={busy}>{busy ? 'Replacing…' : 'Replace backup codes'}</button>
+      {codes && (
+        <ul className="backup-codes">
+          {codes.map((item) => <li key={item}><code>{item}</code></li>)}
+        </ul>
+      )}
+      {error && <p className="warn">{error}</p>}
+    </form>
   )
 }
 

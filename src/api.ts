@@ -118,8 +118,35 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(client ? { email, client } : { email }),
     }).then(() => undefined),
-  verify: async (token: string, client?: 'web' | 'mac' | 'android'): Promise<{ token: string; email: string }> =>
-    request('/api/auth/verify', { method: 'POST', body: JSON.stringify({ token, client }) }).then((response) => response.json()),
+  verify: async (token: string): Promise<{ challenge: string; email: string; step: 'enroll' | 'code' }> =>
+    request('/api/auth/verify', { method: 'POST', body: JSON.stringify({ token }) }).then((response) => response.json()),
+  setupTotp: async (challenge: string): Promise<{ secret: string; otpauth: string }> =>
+    request('/api/auth/totp/setup', { method: 'POST', body: JSON.stringify({ challenge }) }).then((response) => response.json()),
+  confirmTotp: async (challenge: string, code: string, client?: 'web' | 'mac' | 'android'): Promise<{ token: string; email: string; backupCodes: string[] }> =>
+    request('/api/auth/totp/confirm', { method: 'POST', body: JSON.stringify({ challenge, code, client }) }).then((response) => response.json()),
+  finishTotp: async (challenge: string, code: string, client?: 'web' | 'mac' | 'android'): Promise<{ token: string; email: string }> =>
+    request('/api/auth/totp', { method: 'POST', body: JSON.stringify({ challenge, code, client }) }).then((response) => response.json()),
+  pingSession: (beat: number): Promise<void> =>
+    request('/api/sessions/ping', { method: 'POST', body: JSON.stringify({ beat }) }).then(() => undefined),
+  pauseSession(beat: number): void {
+    const token = sessionToken()
+    if (!token || typeof fetch === 'undefined') return
+    void fetch('/api/sessions/pause', {
+      method: 'POST',
+      keepalive: true,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ beat }),
+    }).catch(() => undefined)
+  },
+  endSession: (): Promise<void> =>
+    request('/api/sessions/end', { method: 'POST' }).then(() => undefined),
+  replaceBackupCodes: async (code: string): Promise<string[]> => {
+    const body = await request('/api/account/backup-codes', { method: 'POST', body: JSON.stringify({ code }) }).then((response) => response.json() as Promise<{ backupCodes: string[] }>)
+    return body.backupCodes
+  },
   checkout: async (plan: 'pro' | 'team' = 'pro', quantity = 1): Promise<string> =>
     request('/api/billing/checkout', { method: 'POST', body: JSON.stringify({ plan, quantity }) }).then(async (response) => {
       const body = await response.json() as { url: string }
