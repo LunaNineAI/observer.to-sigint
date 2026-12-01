@@ -1,6 +1,5 @@
 import { Capacitor, WebPlugin, registerPlugin, type PluginListenerHandle } from '@capacitor/core'
 import type { JournalScan, LocalCatalog } from '../../shared/catalog'
-import type { DeviceDetails, OwnedConsent, SubnetCatalog } from '../../shared/ownedNetwork'
 
 export interface DriveStatus {
   running: boolean
@@ -24,11 +23,6 @@ interface WardrivePlugin {
   enqueue(options: { scans: string }): Promise<void>
   clearLocal(): Promise<void>
   replaceLocal(options: { catalog: string; journal: string }): Promise<void>
-  catalogSubnet(options: { consent: boolean }): Promise<SubnetCatalog>
-  deviceDetails(options: { consent: boolean; browser: string }): Promise<DeviceDetails>
-  getOwnedPrefs(): Promise<OwnedConsent | null>
-  setOwnedPrefs(options: OwnedConsent): Promise<OwnedConsent>
-  clearOwnedPrefs(): Promise<void>
   apiOrigin(): Promise<string>
   joinedNetwork(): Promise<{ ssid?: string; bssid?: string } | null>
   addListener(eventName: 'scanQueued', listenerFunc: () => void): Promise<PluginListenerHandle>
@@ -106,24 +100,6 @@ class WardriveWeb extends WebPlugin implements WardrivePlugin {
     this.journal = options.journal.trim() ? options.journal : '[]'
   }
 
-  async catalogSubnet(): Promise<SubnetCatalog> {
-    throw new Error('The browser cannot catalog a subnet. Use the Android or macOS app on a network you own.')
-  }
-
-  async deviceDetails(): Promise<DeviceDetails> {
-    throw new Error('The browser cannot read device details. Use the Android or macOS app on a network you own.')
-  }
-
-  async getOwnedPrefs(): Promise<OwnedConsent | null> {
-    return null
-  }
-
-  async setOwnedPrefs(options: OwnedConsent): Promise<OwnedConsent> {
-    return { addresses: options.addresses === true, details: options.addresses === true && options.details === true }
-  }
-
-  async clearOwnedPrefs(): Promise<void> {}
-
   async joinedNetwork(): Promise<{ ssid?: string; bssid?: string } | null> {
     return null
   }
@@ -153,11 +129,6 @@ interface MacBridge {
   enqueue(options: { scans: string }): Promise<void>
   clearLocal(): Promise<void>
   replaceLocal(options: { catalog: string; journal: string }): Promise<void>
-  catalogSubnet(options: { consent: boolean }): Promise<SubnetCatalog>
-  deviceDetails(options: { consent: boolean; browser: string }): Promise<DeviceDetails>
-  getOwnedPrefs(): Promise<OwnedConsent | null>
-  setOwnedPrefs(options: OwnedConsent): Promise<OwnedConsent>
-  clearOwnedPrefs(): Promise<void>
   apiOrigin(): Promise<string>
   joinedNetwork(): Promise<{ ssid?: string; bssid?: string } | null>
   promptLocation(): Promise<void>
@@ -211,26 +182,6 @@ class WardriveMac extends WebPlugin {
 
   replaceLocal(options: { catalog: string; journal: string }): Promise<void> {
     return this.bridge.replaceLocal(options)
-  }
-
-  catalogSubnet(options: { consent: boolean }): Promise<SubnetCatalog> {
-    return this.bridge.catalogSubnet(options)
-  }
-
-  deviceDetails(options: { consent: boolean; browser: string }): Promise<DeviceDetails> {
-    return this.bridge.deviceDetails(options)
-  }
-
-  getOwnedPrefs(): Promise<OwnedConsent | null> {
-    return this.bridge.getOwnedPrefs()
-  }
-
-  setOwnedPrefs(options: OwnedConsent): Promise<OwnedConsent> {
-    return this.bridge.setOwnedPrefs(options)
-  }
-
-  clearOwnedPrefs(): Promise<void> {
-    return this.bridge.clearOwnedPrefs()
   }
 
   apiOrigin(): Promise<string> {

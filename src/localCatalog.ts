@@ -2,7 +2,7 @@ import { api } from './api'
 import { countBand, track } from './analytics'
 import { isDemoMode } from './demo'
 import { demoScans } from './demoData'
-import { Wardrive } from './native/drive'
+import { onMacApp, Wardrive } from './native/drive'
 import { sessionToken } from './session'
 import {
   emptyCatalog,
@@ -203,7 +203,7 @@ export async function loadView(mode: RefreshMode): Promise<LocalView> {
   let nextMode = mode
   if (nextMode === 'sync' && (await Wardrive.getStatus()).running) nextMode = 'local'
   if (sessionToken()) {
-    if (nextMode === 'sync') {
+    if (nextMode === 'sync' && !onMacApp()) {
       const uploaded = await uploadPending(journal)
       journal = uploaded.journal
       syncedNow = uploaded.uploadedCount

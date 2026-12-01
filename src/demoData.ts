@@ -1,6 +1,5 @@
 import type { JournalScan } from '../shared/catalog'
 import { ownedChangeText, type OwnedChange } from '../shared/ownedDiff'
-import type { SubnetCatalog } from '../shared/ownedNetwork'
 import type { WeeklyReview } from '../shared/review'
 import { siteFindings, type SiteRecord } from '../shared/sites'
 import type { ScanAp, ScanCell, ScanDevice } from '../shared/types'
@@ -307,21 +306,6 @@ export function demoReview(): { id: string; builtAt: string; digest: WeeklyRevie
       overdueWalks: [],
       occupantAlerts: [],
     },
-  }
-}
-
-export function demoSubnet(): SubnetCatalog {
-  return {
-    cidr: '192.168.8.0/24',
-    interfacePrefix: 24,
-    limited: false,
-    checked: 3,
-    internetRoute: true,
-    hosts: [
-      { ip: '192.168.8.1', role: 'host', present: true, mac: '02:4a:10:00:00:01', name: 'Harbor gateway', services: [], ports: [] },
-      { ip: '192.168.8.20', role: 'host', present: true, mac: '0e:33:88:00:00:20', name: 'Lobby NVR', services: ['rtsp'], ports: [554] },
-      { ip: '192.168.8.42', role: 'host', present: true, mac: '0a:21:55:00:00:42', name: 'Front desk phone', services: [], ports: [] },
-    ],
   }
 }
 

@@ -151,7 +151,7 @@ export function foldScans(catalog: LocalCatalog, scans: JournalScan[]): LocalCat
       else cells.unshift(merged)
     }
     history = trimHistory([...history, stripPing(ping)])
-    phone = fix
+    if (fix.lat != null && fix.lon != null) phone = fix
     speedMps = numberOrNull(scan.speedMps)
     heardBssids = heard
     folded.add(scan.scanId)

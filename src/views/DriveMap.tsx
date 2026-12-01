@@ -650,14 +650,45 @@ export function DriveMap({
         fillOpacity: 0.06,
       }).addTo(group)
     }
-    const frameKey = `${map.anchor?.lat ?? ''},${map.anchor?.lon ?? ''},${building?.widthM ?? ''},${building?.bearingDeg ?? ''}`
-    if (viewed.current !== frameKey && (shown || map.anchor)) {
-      const spots: L.LatLngExpression[] = []
-      if (shown) spots.push([shown.lat, shown.lon])
-      if (map.anchor) spots.push([map.anchor.lat, map.anchor.lon])
-      if (building) {
-        for (const point of building.ring) spots.push([point.lat, point.lon])
+    const others: L.LatLngTuple[] = []
+    const push = (lat: number | null | undefined, lon: number | null | undefined) => {
+      if (lat == null || lon == null || !Number.isFinite(lat) || !Number.isFinite(lon)) return
+      others.push([lat, lon])
+    }
+    if (map.anchor) {
+      push(map.anchor.lat, map.anchor.lon)
+      if (!shown) push(map.anchor.deviceLat, map.anchor.deviceLon)
+    }
+    if (building) {
+      for (const point of building.ring) push(point.lat, point.lon)
+    }
+    if (kinds.has('wifi')) {
+      for (const ap of map.accessPoints) {
+        const plot = apPlot(map, ap)
+        if (plot) push(plot.lat, plot.lon)
       }
+    }
+    if (kinds.has('bluetooth')) {
+      for (const advertiser of map.advertisers) {
+        const plot = advertiserPlot(map, advertiser)
+        if (plot) push(plot.lat, plot.lon)
+      }
+    }
+    for (const room of map.rooms) {
+      if (room.lat == null || room.lon == null || !kinds.has(room.originKind)) continue
+      push(room.lat, room.lon)
+    }
+    if (kinds.has('cell')) {
+      for (const cell of map.cells ?? []) {
+        if (cell.siteLat != null && cell.siteLon != null) push(cell.siteLat, cell.siteLon)
+        else push(cell.bestLat, cell.bestLon)
+      }
+    }
+    const deviceSpot: L.LatLngTuple | null = shown ? [shown.lat, shown.lon] : null
+    const otherKey = others.map(([lat, lon]) => `${lat.toFixed(4)},${lon.toFixed(4)}`).sort().join(';')
+    const frameKey = otherKey || (deviceSpot ? `${deviceSpot[0].toFixed(3)},${deviceSpot[1].toFixed(3)}` : '')
+    if (frameKey && viewed.current !== frameKey) {
+      const spots: L.LatLngTuple[] = deviceSpot ? [...others, deviceSpot] : others
       if (spots.length > 1) mapView.fitBounds(L.latLngBounds(spots), { padding: [48, 48], maxZoom: 18 })
       else if (spots[0]) mapView.setView(spots[0], 17)
       viewed.current = frameKey

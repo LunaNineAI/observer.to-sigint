@@ -82,6 +82,7 @@ function sameUuids(left: string[], right: string[]): string[] {
 export function mergeDevice(existing: DeviceRecord | null, incoming: ScanDevice, fix: Fix, seenAt: string): DeviceRecord {
   const address = normalizeMac(incoming.address)
   const stronger = !existing || incoming.rssi > existing.bestRssi
+  const located = fix.lat != null && fix.lon != null
   const hadHeight = existing?.bestAltitudeM != null || existing?.bestRelativeM != null
   const takeHeight = stronger || (!hadHeight && incoming.rssi >= (existing?.bestRssi ?? incoming.rssi))
   const observation: SignalObservation = {
@@ -104,9 +105,9 @@ export function mergeDevice(existing: DeviceRecord | null, incoming: ScanDevice,
     lastLat: fix.lat,
     lastLon: fix.lon,
     lastAccuracy: fix.accuracy,
-    bestLat: stronger ? fix.lat : existing.bestLat,
-    bestLon: stronger ? fix.lon : existing.bestLon,
-    bestAccuracy: stronger ? fix.accuracy : existing.bestAccuracy,
+    bestLat: stronger && located ? fix.lat : existing?.bestLat ?? null,
+    bestLon: stronger && located ? fix.lon : existing?.bestLon ?? null,
+    bestAccuracy: stronger && located ? fix.accuracy : existing?.bestAccuracy ?? null,
     lastAltitudeM: fix.altitudeM,
     lastVerticalAccuracyM: fix.verticalAccuracyM,
     lastRelativeM: fix.relativeM,
@@ -191,6 +192,7 @@ export function estimateSite(record: Pick<CellRecord, 'observations'>): { siteLa
 export function mergeCell(existing: CellRecord | null, incoming: ScanCell, fix: Fix, seenAt: string): CellRecord {
   const key = cellKeyOf(incoming)
   const stronger = !existing || incoming.rssi > existing.bestRssi
+  const located = fix.lat != null && fix.lon != null
   const hadHeight = existing?.bestAltitudeM != null || existing?.bestRelativeM != null
   const takeHeight = stronger || (!hadHeight && incoming.rssi >= (existing?.bestRssi ?? incoming.rssi))
   const distanceM = incoming.timingAdvanceM ?? coarseCellRangeM(incoming.rssi)
@@ -217,9 +219,9 @@ export function mergeCell(existing: CellRecord | null, incoming: ScanCell, fix: 
     lastLat: fix.lat,
     lastLon: fix.lon,
     lastAccuracy: fix.accuracy,
-    bestLat: stronger ? fix.lat : existing.bestLat,
-    bestLon: stronger ? fix.lon : existing.bestLon,
-    bestAccuracy: stronger ? fix.accuracy : existing.bestAccuracy,
+    bestLat: stronger && located ? fix.lat : existing?.bestLat ?? null,
+    bestLon: stronger && located ? fix.lon : existing?.bestLon ?? null,
+    bestAccuracy: stronger && located ? fix.accuracy : existing?.bestAccuracy ?? null,
     lastAltitudeM: fix.altitudeM,
     lastVerticalAccuracyM: fix.verticalAccuracyM,
     lastRelativeM: fix.relativeM,

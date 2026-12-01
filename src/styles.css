@@ -857,24 +857,9 @@ th, td { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--bord
 .remediation-actions button { padding: 5px 9px; font-size: 12px; }
 .remediation-actions span { color: var(--text-muted); min-height: 1em; }
 
-.owned-network { display: grid; gap: 10px; margin: 12px 0; min-width: 0; max-width: 100%; }
-.owned-network > * { min-width: 0; }
-.owned-network h2, .owned-network h3 { font-size: 16px; }
 .host-scan h3 { margin: 12px 0 0; font-size: 16px; }
 .host-scan .diff-list { overflow-wrap: anywhere; }
-.disclaimer, .owned-help { margin: 0; color: var(--text-secondary); }
-.disclaimer {
-  padding: 10px 12px;
-  border-radius: 12px;
-  background: var(--background);
-}
-.owned-help { color: var(--text-muted); font-size: 13px; }
-.owned-options { border: 0; margin: 0; padding: 0; display: grid; gap: 8px; }
-.owned-options label { align-items: flex-start; color: var(--text); }
-.owned-options label:has(input:disabled) { color: var(--text-muted); }
-.owned-options input { margin-top: 3px; accent-color: var(--link); }
-.owned-options input:disabled { opacity: 0.55; }
-.owned-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.owned-help { margin: 0; color: var(--text-muted); font-size: 13px; }
 .prompt {
   display: flex;
   justify-content: space-between;
@@ -980,55 +965,9 @@ th, td { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--bord
 .site-detail { display: grid; gap: 8px; margin-top: 12px; }
 .location-prompt { margin: 12px 0; }
 .location-prompt h3 { margin: 0; font-size: 16px; font-weight: 650; }
-.host-scroll { min-width: 0; max-width: 100%; max-height: 320px; overflow: auto; }
-.host-flagged td { background: rgba(231, 179, 172, 0.18); }
-.host-notice { display: block; font-weight: 600; }
-.host-reasons { display: block; color: var(--text-muted); font-size: 12px; }
-.owned-network .meta { margin: 0; }
-.owned-network .meta dd { overflow-wrap: anywhere; }
-.owned-network table {
-  width: 100%;
-  table-layout: fixed;
-}
-.owned-network th,
-.owned-network td {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.owned-network td:has(.disposition) {
-  overflow: hidden;
-  white-space: normal;
-  text-overflow: clip;
-  min-width: 0;
-  max-width: 100%;
-}
-.owned-network th.row-actions,
-.owned-network td.row-actions {
-  width: 11rem;
-}
-.owned-network .disposition {
-  flex-direction: column;
-  align-items: stretch;
-  min-width: 0;
-  max-width: 100%;
-}
-.owned-network .disposition label {
-  display: grid;
-  align-items: stretch;
-  min-width: 0;
-  max-width: 100%;
-}
-.owned-network .disposition input,
-.owned-network .disposition button,
 .ask button {
   width: 100%;
   min-width: 0;
-  max-width: 100%;
-}
-.owned-network .disposition select {
-  width: 0;
-  min-width: 100%;
   max-width: 100%;
 }
 .legal-gate { display: grid; gap: 16px; }

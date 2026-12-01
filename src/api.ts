@@ -1,7 +1,6 @@
 import { clearSession, sessionToken } from './session'
 import { track } from './analytics'
 import type { Disposition, DispositionKind, DispositionStatus } from '../shared/disposition'
-import type { OwnedChange } from '../shared/ownedDiff'
 import type { WeeklyReview } from '../shared/review'
 import type { OccupantAlert, OccupantRoom, OccupantSettings } from '../shared/occupancy'
 import type { SiteDraft, SiteRecord } from '../shared/sites'
@@ -37,10 +36,6 @@ export interface Account {
     privacyVersion: string | null
     currentTosVersion: string
     currentPrivacyVersion: string
-  }
-  owned: {
-    addresses: boolean
-    details: boolean
   }
   profile: AccountProfile | null
   profileCompleted: boolean
@@ -197,21 +192,6 @@ export const api = {
     if (filter.city) params.set('city', filter.city)
     const body = await request(`/api/wifi?${params}`).then((response) => response.json() as Promise<{ networks: WifiPlace[] }>)
     return body.networks
-  },
-  saveDevice: (body: unknown): Promise<void> =>
-    request('/api/device', { method: 'POST', body: JSON.stringify(body) }).then(() => undefined),
-  saveOwned: (body: { addresses: boolean; details: boolean }): Promise<{ addresses: boolean; details: boolean }> =>
-    request('/api/owned', { method: 'POST', body: JSON.stringify(body) }).then((response) => response.json()),
-  saveLan: async (body: unknown): Promise<{ count: number; changes: OwnedChange[] }> =>
-    request('/api/lan', { method: 'POST', body: JSON.stringify(body) }).then((response) => response.json()),
-  lanInventories: async (siteId?: string | null): Promise<{ id: string; siteId: string | null; observedAt: string; count: number; changes: OwnedChange[] }[]> => {
-    const params = siteId ? `?siteId=${encodeURIComponent(siteId)}` : ''
-    const body = await request(`/api/lan/inventories${params}`).then((response) => response.json() as Promise<{ inventories: { id: string; siteId: string | null; observedAt: string; count: number; changes: OwnedChange[] }[] }>)
-    return body.inventories
-  },
-  lanChanges: async (): Promise<OwnedChange[]> => {
-    const body = await request('/api/lan/changes').then((response) => response.json() as Promise<{ changes: OwnedChange[] }>)
-    return body.changes
   },
   sites: async (): Promise<SiteRecord[]> => {
     const body = await request('/api/sites').then((response) => response.json() as Promise<{ sites: SiteRecord[] }>)

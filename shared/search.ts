@@ -5,7 +5,6 @@ export const SEARCH_TABS = [
   'log',
   'sites',
   'changes',
-  'owned',
   'mac',
 ] as const
 
@@ -18,7 +17,6 @@ export const SEARCH_TAB_LABEL: Record<SearchTab, string> = {
   log: 'Log',
   sites: 'Sites',
   changes: 'Changes',
-  owned: 'Network you own',
   mac: 'This Mac',
 }
 

@@ -18,27 +18,8 @@ interface MacWardriveBridge {
   enqueue(options: { scans: string }): Promise<void>
   clearLocal(): Promise<void>
   replaceLocal(options: { catalog: string; journal: string }): Promise<void>
-  catalogSubnet(options: { consent: boolean }): Promise<{
-    cidr: string
-    interfacePrefix: number
-    limited: boolean
-    checked: number
-    internetRoute: boolean
-    hosts: { ip: string; role: 'network' | 'broadcast' | 'device' | 'host'; present: boolean; mac: string | null; name: string | null; services: string[]; ports: number[] }[]
-  }>
-  deviceDetails(options: { consent: boolean; browser: string }): Promise<{
-    os: string
-    browser: string
-    ramBytes: number
-    cpu: string
-    hostname: string
-    collectedAt: string
-  }>
   apiOrigin(): Promise<string>
   joinedNetwork(): Promise<{ ssid?: string; bssid?: string } | null>
-  getOwnedPrefs(): Promise<{ addresses: boolean; details: boolean } | null>
-  setOwnedPrefs(options: { addresses: boolean; details: boolean }): Promise<{ addresses: boolean; details: boolean }>
-  clearOwnedPrefs(): Promise<void>
   promptLocation(): Promise<void>
   addListener(eventName: 'scanQueued' | 'scansSynced', listener: (event?: { count?: number }) => void): Promise<{ remove: () => Promise<void> }>
 }

@@ -13,7 +13,6 @@ import { CatalogStore, type StoredScan } from './catalog'
 import { scanThisMac } from './hostScan'
 import { CsiListener, validAllow } from './occupancy'
 import { applyMacSecurity, readMacSecurity } from './macSecurity'
-import { catalogLocalSubnet, localDeviceDetails } from './ownedNetwork'
 import { listen } from './server'
 
 const require = createRequire(__filename)
@@ -27,7 +26,9 @@ const RETIRED_MAC_FILES = [
   'secure-links.json',
   'baseline.md',
   'baseline.md.tmp',
+  'owned-prefs.json',
 ]
+const DRAIN_RETRY_MS = 5000
 
 interface ScannerModule {
   start(callback: (json: string) => void): void
@@ -80,6 +81,7 @@ let chain = Promise.resolve()
 let serverClose: (() => Promise<void>) | null = null
 let apiAgent: Agent | null = null
 let rendererToken = ''
+let drainTimer: ReturnType<typeof setTimeout> | null = null
 let endingSession = false
 let promptedLocationStatus: string | null = null
 let driveId: string | null = null
@@ -148,8 +150,45 @@ function revokeRemote(token: string): Promise<void> {
   })
 }
 
+function signedInToken(): string {
+  return rendererToken.trim()
+}
+
+function uploadToken(): string {
+  const signedIn = signedInToken()
+  if (signedIn) return signedIn
+  if (running) return token.trim()
+  return ''
+}
+
+function uploadOrigin(): string {
+  return apiUrl.startsWith('https://') ? apiUrl : apiOrigin()
+}
+
+function clearDrain(): void {
+  if (!drainTimer) return
+  clearTimeout(drainTimer)
+  drainTimer = null
+}
+
+function scheduleDrain(delayMs = 0): void {
+  if (!uploadToken()) {
+    clearDrain()
+    return
+  }
+  if (drainTimer) return
+  drainTimer = setTimeout(() => {
+    drainTimer = null
+    void flush().catch((error: unknown) => {
+      console.error(error instanceof Error ? error.message : error)
+      if (uploadToken()) scheduleDrain(DRAIN_RETRY_MS)
+    })
+  }, delayMs)
+}
+
 async function clearRendererSession(): Promise<void> {
   rendererToken = ''
+  clearDrain()
   const page = window
   if (!page || page.isDestroyed()) return
   await page.webContents.executeJavaScript('localStorage.removeItem("observer.session")').catch(() => undefined)
@@ -376,35 +415,9 @@ function syncingStatus(count: number): string {
   return `Syncing. ${count} ${noun} still waiting.`
 }
 
-function ownedPrefsPath(): string {
-  return join(app.getPath('userData'), 'owned-prefs.json')
-}
-
 function discardRetiredMacFiles(): void {
   const directory = app.getPath('userData')
   for (const name of RETIRED_MAC_FILES) rmSync(join(directory, name), { force: true })
-}
-
-function readOwnedChoice(): { addresses: boolean; details: boolean } | null {
-  try {
-    const value = JSON.parse(readFileSync(ownedPrefsPath(), 'utf8')) as { addresses?: unknown; details?: unknown }
-    const addresses = value.addresses === true
-    return { addresses, details: addresses && value.details === true }
-  } catch (error) {
-    const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : ''
-    if (code === 'ENOENT') return null
-    return { addresses: false, details: false }
-  }
-}
-
-function writeOwnedChoice(options: { addresses?: boolean; details?: boolean }): { addresses: boolean; details: boolean } {
-  const addresses = options?.addresses === true
-  const details = addresses && options?.details === true
-  const directory = app.getPath('userData')
-  mkdirSync(directory, { recursive: true })
-  const choice = { addresses, details }
-  writeFileSync(ownedPrefsPath(), JSON.stringify(choice))
-  return choice
 }
 
 function permissionNotice(text: string | undefined): boolean {
@@ -455,13 +468,14 @@ function toScan(payload: NativeScan): StoredScan {
 
 function postJson(path: string, body: unknown, timeoutMs: number): Promise<ScanReply | null> {
   return new Promise((resolve) => {
-    if (!token) {
+    const auth = uploadToken()
+    if (!auth) {
       resolve(null)
       return
     }
     let target: URL
     try {
-      target = new URL(path, apiUrl)
+      target = new URL(path, uploadOrigin())
     } catch {
       resolve(null)
       return
@@ -475,7 +489,7 @@ function postJson(path: string, body: unknown, timeoutMs: number): Promise<ScanR
       path: target.pathname,
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${token}`,
+        Authorization: `Bearer ${auth}`,
         'Content-Type': 'application/json',
         'Content-Length': payload.length,
       },
@@ -572,15 +586,16 @@ async function flush(): Promise<void> {
   } finally {
     flushing = false
   }
+  const pending = await exclusive(() => store.unuploaded().length)
   if (accepted > 0) {
     const noun = accepted === 1 ? 'scan' : 'scans'
     message = `Synced ${accepted} ${noun}.`
     window?.webContents.send('wardrive:synced', { count: accepted })
-  } else {
-    const pending = await exclusive(() => store.unuploaded().length)
-    if (pending > 0) message = pendingStatus(pending)
+  } else if (pending > 0) {
+    message = pendingStatus(pending)
   }
   applyPeriod()
+  if (pending > 0 && !discarding && uploadToken()) scheduleDrain(DRAIN_RETRY_MS)
 }
 
 async function onNativeScan(json: string): Promise<void> {
@@ -649,6 +664,8 @@ function registerIpc(): void {
   discardRetiredMacFiles()
   ipcMain.handle('session:set', (_event, options: { token?: string }) => {
     rendererToken = typeof options?.token === 'string' ? options.token : ''
+    if (signedInToken()) scheduleDrain()
+    else clearDrain()
   })
   ipcMain.handle('security:scan', async () => scanThisMac())
   ipcMain.handle('mac-security:read', async () => readMacSecurity())
@@ -678,6 +695,7 @@ function registerIpc(): void {
     message = 'Drive is stopped.'
     holdAwake(false)
     detachScanner()
+    scheduleDrain()
   })
   ipcMain.handle('occupancy:start', async (_event, options: { allow?: unknown }) => {
     if (!scanner) throw new Error('The Wi-Fi scanner is unavailable')
@@ -734,6 +752,7 @@ function registerIpc(): void {
     const scans = JSON.parse(options?.scans || '[]') as StoredScan[]
     await exclusive(() => store.enqueue(Array.isArray(scans) ? scans : []))
     window?.webContents.send('wardrive:queued', {})
+    scheduleDrain()
   })
   ipcMain.handle('wardrive:replace', async (_event, options: { catalog?: string; journal?: string }) => {
     discarding = true
@@ -743,27 +762,15 @@ function registerIpc(): void {
       discarding = false
     }
   })
-  ipcMain.handle('wardrive:subnet', async (_event, options: { consent?: boolean }) => {
-    if (options?.consent !== true) throw new Error('Cataloging IP addresses stays off until you allow it for a network you own.')
-    return catalogLocalSubnet()
-  })
-  ipcMain.handle('wardrive:details', async (_event, options: { consent?: boolean; browser?: string }) => {
-    if (options?.consent !== true) throw new Error('Device details stay off until you allow them for a network you own.')
-    return localDeviceDetails(options?.browser ?? '')
-  })
   ipcMain.handle('wardrive:joined', () => readJoinedNetwork())
   ipcMain.handle('wardrive:api-origin', () => apiOrigin())
-  ipcMain.handle('wardrive:owned-get', () => readOwnedChoice())
-  ipcMain.handle('wardrive:owned-set', (_event, options: { addresses?: boolean; details?: boolean }) => writeOwnedChoice(options ?? {}))
-  ipcMain.handle('wardrive:owned-clear', () => {
-    rmSync(ownedPrefsPath(), { force: true })
-  })
   ipcMain.handle('wardrive:clear', async () => {
     running = false
     promptedLocationStatus = null
     message = 'Drive is stopped.'
     holdAwake(false)
     scanner?.stop()
+    clearDrain()
     discarding = true
     try {
       while (flushing) {
@@ -774,6 +781,7 @@ function registerIpc(): void {
       discardRetiredMacFiles()
     } finally {
       discarding = false
+      clearDrain()
     }
   })
 }

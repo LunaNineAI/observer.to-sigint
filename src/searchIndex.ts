@@ -1,10 +1,7 @@
 import { labelIds, onlyHeard } from '../shared/accessPoints'
 import { enrichmentSearchText } from '../shared/enrichment'
 import { SECURITY_CHECKS, type SecurityReading } from '../shared/macSecurity'
-import { ownedChangeText, type OwnedChange } from '../shared/ownedDiff'
-import { roleLabel, type DeviceDetails, type SubnetCatalog, type SubnetHost } from '../shared/ownedNetwork'
 import { postalLabel } from '../shared/postal'
-import { classifyRecorder } from '../shared/recorders'
 import { findRotatingAddresses } from '../shared/rotation'
 import type { WeeklyReview } from '../shared/review'
 import { boundaryLabel, type SiteRecord } from '../shared/sites'
@@ -13,7 +10,6 @@ import {
   changeFindingSearchId,
   changeOccupantSearchId,
   changeOpenSearchId,
-  changeOwnedSearchId,
   changeRadioSearchId,
   changeRiskSearchId,
   changeWalkSearchId,
@@ -21,10 +17,7 @@ import {
   eventSearchId,
   findingSearchId,
   hostCheckSearchId,
-  hostSearchId,
   openRowId,
-  ownedChangeSearchId,
-  OWNED_DEVICE_SEARCH_ID,
   securitySearchId,
   siteSearchId,
   type SearchHit,
@@ -33,10 +26,9 @@ import { stackSignals } from '../shared/sources'
 import type { HostScanReport } from '../shared/hostScan'
 import type { DeviceEnrichment } from '../shared/types'
 import { api } from './api'
-import { demoOwnedChange, demoReview, demoSite, demoSubnet } from './demoData'
+import { demoReview, demoSite } from './demoData'
 import { isDemoMode } from './demo'
 import { onMacApp } from './native/drive'
-import { resolveOwnedPrefs } from './ownedPrefs'
 import { lastHostScan, lastSecurityReadings } from './searchMemory'
 import { sessionToken } from './session'
 import type {
@@ -84,23 +76,16 @@ export async function loadAccountHits(): Promise<SearchHit[]> {
       return [
         ...siteHits([demoSite()]),
         ...reviewHits(demoReview().digest),
-        ...ownedHits(demoSubnet(), [demoOwnedChange()]),
       ]
     }
-    if (!sessionToken()) {
-      const prefs = await resolveOwnedPrefs().catch(() => null)
-      return ownedHits(prefs?.catalog ?? null, [], prefs?.device ?? null)
-    }
-    const [sites, review, changes, prefs] = await Promise.all([
+    if (!sessionToken()) return []
+    const [sites, review] = await Promise.all([
       api.sites().catch(() => [] as SiteRecord[]),
       api.review().catch(() => null),
-      api.lanChanges().catch(() => [] as OwnedChange[]),
-      resolveOwnedPrefs().catch(() => null),
     ])
     return [
       ...siteHits(sites),
       ...(review?.digest ? reviewHits(review.digest) : []),
-      ...ownedHits(prefs?.catalog ?? null, changes, prefs?.device ?? null),
     ]
   } catch {
     return []
@@ -310,13 +295,6 @@ function reviewHits(digest: WeeklyReview): SearchHit[] {
       detail: row.site,
       text: textOf([row.site, row.label, row.kind, row.bssid, row.severity, 'event']),
     })),
-    ...(digest.ownedChanges ?? []).map((row, index) => makeHit({
-      tab: 'changes',
-      id: changeOwnedSearchId(row.text, index),
-      title: row.text,
-      detail: 'Owned-network change',
-      text: textOf([row.text, 'owned']),
-    })),
     ...(digest.occupantAlerts ?? []).map((row) => makeHit({
       tab: 'changes',
       id: changeOccupantSearchId(row.site, row.detail, row.at),
@@ -325,32 +303,6 @@ function reviewHits(digest: WeeklyReview): SearchHit[] {
       text: textOf([row.site, row.room, row.detail, 'occupant']),
     })),
   ]
-}
-
-function ownedHits(catalog: SubnetCatalog | null, changes: OwnedChange[], device?: DeviceDetails | null): SearchHit[] {
-  const hits = [
-    ...(catalog?.hosts ?? []).map((host) => hostHit(host)),
-    ...changes.map((change) => {
-      const title = ownedChangeText(change)
-      return makeHit({
-        tab: 'owned',
-        id: ownedChangeSearchId(change.kind, change.ip, change.name),
-        title,
-        detail: change.ip,
-        text: textOf([title, change.kind, change.ip, change.name, change.previousName]),
-      })
-    }),
-  ]
-  if (device) {
-    hits.push(makeHit({
-      tab: 'owned',
-      id: OWNED_DEVICE_SEARCH_ID,
-      title: device.hostname,
-      detail: [device.os, device.browser, device.cpu].filter(Boolean).join(' · '),
-      text: textOf([device.hostname, device.os, device.browser, device.cpu, 'this device']),
-    }))
-  }
-  return hits
 }
 
 function securityHits(readings: SecurityReading[] | null): SearchHit[] {
@@ -475,28 +427,6 @@ function roomHit(room: Room, nameFor: CatalogSearchInput['nameFor']): SearchHit 
     text: textOf([title, room.originLabel, room.originBssid, ...room.members.flatMap((member) => [member.label, member.id])]),
     lat: room.lat,
     lon: room.lon,
-  })
-}
-
-function hostHit(host: SubnetHost): SearchHit {
-  const flag = classifyRecorder(host)
-  const notice = flag ? (flag.kind === 'recorder' ? 'Likely recorder' : 'Likely camera') : ''
-  return makeHit({
-    tab: 'owned',
-    id: hostSearchId(host.ip),
-    title: host.name || host.ip,
-    detail: [host.ip, roleLabel(host.role), host.mac, notice].filter(Boolean).join(' · '),
-    text: textOf([
-      host.ip,
-      host.name,
-      host.mac,
-      roleLabel(host.role),
-      host.present ? 'present' : 'absent',
-      notice,
-      ...(flag?.reasons ?? []),
-      ...host.services,
-      ...host.ports.map(String),
-    ]),
   })
 }
 

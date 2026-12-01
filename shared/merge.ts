@@ -37,6 +37,7 @@ export function mergeRecord(existing: NetworkRecord | null, incoming: ScanAp, fi
   const learned = named.hidden ? existing?.ssid ?? '' : named.ssid
   const hidden = learned.length === 0
   const stronger = !existing || incoming.rssi > existing.bestRssi
+  const located = fix.lat != null && fix.lon != null
   const hadHeight = existing?.bestAltitudeM != null || existing?.bestRelativeM != null
   const takeHeight = stronger || (!hadHeight && incoming.rssi >= (existing?.bestRssi ?? incoming.rssi))
   return {
@@ -77,9 +78,9 @@ export function mergeRecord(existing: NetworkRecord | null, incoming: ScanAp, fi
     lastLat: fix.lat,
     lastLon: fix.lon,
     lastAccuracy: fix.accuracy,
-    bestLat: stronger ? fix.lat : existing.bestLat,
-    bestLon: stronger ? fix.lon : existing.bestLon,
-    bestAccuracy: stronger ? fix.accuracy : existing.bestAccuracy,
+    bestLat: stronger && located ? fix.lat : existing?.bestLat ?? null,
+    bestLon: stronger && located ? fix.lon : existing?.bestLon ?? null,
+    bestAccuracy: stronger && located ? fix.accuracy : existing?.bestAccuracy ?? null,
     lastAltitudeM: fix.altitudeM,
     lastVerticalAccuracyM: fix.verticalAccuracyM,
     lastRelativeM: fix.relativeM,

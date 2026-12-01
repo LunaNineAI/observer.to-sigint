@@ -6,7 +6,6 @@ import {
   changeFindingSearchId,
   changeOccupantSearchId,
   changeOpenSearchId,
-  changeOwnedSearchId,
   changeRadioSearchId,
   changeRiskSearchId,
   changeWalkSearchId,
@@ -85,7 +84,6 @@ export function ChangesView({
   const findings = digest?.siteFindings ?? []
   const walks = digest?.overdueWalks ?? []
   const openNetworks = digest?.openNetworks ?? []
-  const owned = digest?.ownedChanges ?? []
   const occupants = digest?.occupantAlerts ?? []
   const highRisk = digest?.highRisk ?? []
   const newRadios = digest?.newRadios ?? []
@@ -100,7 +98,6 @@ export function ChangesView({
     || findings.length > 0
     || walks.length > 0
     || openNetworks.length > 0
-    || owned.length > 0
     || occupants.length > 0
     || hasNew
   )
@@ -146,7 +143,6 @@ export function ChangesView({
           {findings.length > 0 && <li>{countLabel(findings.length, 'finding')}</li>}
           {walks.length > 0 && <li>{countLabel(walks.length, 'walk due', 'walks due')}</li>}
           {openNetworks.length > 0 && <li>{countLabel(openNetworks.length, 'open network')}</li>}
-          {owned.length > 0 && <li>{countLabel(owned.length, 'owned-network change')}</li>}
           {occupants.length > 0 && <li>{countLabel(occupants.length, 'occupant alert')}</li>}
           {(newTotal || newRadios.length + newRemainder) > 0 && (
             <li>{countLabel(newTotal || newRadios.length + newRemainder, 'new radio')}</li>
@@ -225,12 +221,6 @@ export function ChangesView({
         <ReviewList title="Open networks" rows={openNetworks.map((row) => ({
           id: changeOpenSearchId(row.name, row.security),
           text: openNetworkText(row),
-        }))} />
-      )}
-      {digest && owned.length > 0 && (
-        <ReviewList title="Owned-network changes" rows={owned.map((row, index) => ({
-          id: changeOwnedSearchId(row.text, index),
-          text: row.text,
         }))} />
       )}
       {digest && occupants.length > 0 && (

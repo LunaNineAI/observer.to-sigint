@@ -20,12 +20,10 @@ import { SearchBar } from './SearchBar'
 import { catalogSearchHits, loadAccountHits, loadMacHits } from './searchIndex'
 import { subscribeSearchMemory } from './searchMemory'
 import { onDevice, onMacApp, promptLocation, Wardrive } from './native/drive'
-import { clearOwnedPrefs } from './ownedPrefs'
 import type { EnrichmentQueueStatus, MapState, OpenRow, RangeSnapshot } from './types'
 import { DriveMap } from './views/DriveMap'
 import { FieldView } from './views/FieldView'
 import { LogView } from './views/LogView'
-import { OwnedNetwork } from './views/OwnedNetwork'
 import { OpenList } from './views/OpenList'
 import { SitesView } from './views/SitesView'
 import { ChangesView } from './views/ChangesView'
@@ -43,7 +41,6 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'log', label: 'Log' },
   { id: 'sites', label: 'Sites' },
   { id: 'changes', label: 'Changes' },
-  { id: 'owned', label: 'Network you own' },
 ]
 
 const WEB_SEARCH_TABS: Tab[] = TABS.map((item) => item.id)
@@ -108,7 +105,6 @@ export function App() {
   searchQueryRef.current = searchQuery
   const [eraseStep, setEraseStep] = useState<0 | 1 | 2>(0)
   const [erasing, setErasing] = useState(false)
-  const [ownedReset, setOwnedReset] = useState(0)
   const [dispositions, setDispositions] = useState<Disposition[]>([])
   const [arrivals, setArrivals] = useState<SiteArrival[]>([])
   const [sites, setSites] = useState<SiteRecord[]>([])
@@ -275,7 +271,7 @@ export function App() {
     if (!searchNeedle(searchQueryRef.current)) return
     remoteLoaded.current = true
     refreshRemote()
-  }, [ownedReset, account?.id, refreshRemote])
+  }, [account?.id, refreshRemote])
 
   useEffect(() => {
     if (isDemoMode() || !sessionToken()) {
@@ -458,6 +454,7 @@ export function App() {
       if (stop) return
       setRunning(status.running)
       await refresh(status.running ? 'local' : 'sync')
+      if (!stop && sessionToken()) await refresh('pull')
     })().catch((reason: unknown) => {
       if (!stop) setError(reason instanceof Error ? reason.message : 'The catalog is unavailable')
     })
@@ -574,8 +571,6 @@ export function App() {
       setErasing(false)
     }
     clear()
-    await clearOwnedPrefs()
-    setOwnedReset((value) => value + 1)
     setRunning(false)
     setFocus(null)
     setSyncedCount(0)
@@ -896,16 +891,6 @@ export function App() {
             setLogQuery(radio.id)
             setTab('log')
           }}
-        />
-      )}
-      {tab === 'owned' && (
-        <OwnedNetwork
-          focusId={focusId}
-          active={onDevice()}
-          resetToken={ownedReset}
-          phone={range?.phone ?? null}
-          dispositions={dispositions}
-          onDisposition={saveDisposition}
         />
       )}
       </div>
