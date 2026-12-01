@@ -30,6 +30,7 @@ interface WardrivePlugin {
   setOwnedPrefs(options: OwnedConsent): Promise<OwnedConsent>
   clearOwnedPrefs(): Promise<void>
   apiOrigin(): Promise<string>
+  joinedNetwork(): Promise<{ ssid?: string; bssid?: string } | null>
   addListener(eventName: 'scanQueued', listenerFunc: () => void): Promise<PluginListenerHandle>
   addListener(eventName: 'scansSynced', listenerFunc: (event: { count: number }) => void): Promise<PluginListenerHandle>
 }
@@ -122,6 +123,10 @@ class WardriveWeb extends WebPlugin implements WardrivePlugin {
   }
 
   async clearOwnedPrefs(): Promise<void> {}
+
+  async joinedNetwork(): Promise<{ ssid?: string; bssid?: string } | null> {
+    return null
+  }
 }
 
 function parseJournal(text: string): JournalScan[] {
@@ -154,6 +159,7 @@ interface MacBridge {
   setOwnedPrefs(options: OwnedConsent): Promise<OwnedConsent>
   clearOwnedPrefs(): Promise<void>
   apiOrigin(): Promise<string>
+  joinedNetwork(): Promise<{ ssid?: string; bssid?: string } | null>
   promptLocation(): Promise<void>
   addListener(eventName: 'scanQueued' | 'scansSynced', listener: (event?: { count?: number }) => void): Promise<PluginListenerHandle>
 }
@@ -229,6 +235,10 @@ class WardriveMac extends WebPlugin {
 
   apiOrigin(): Promise<string> {
     return this.bridge.apiOrigin()
+  }
+
+  joinedNetwork(): Promise<{ ssid?: string; bssid?: string } | null> {
+    return this.bridge.joinedNetwork()
   }
 
   addListener(eventName: 'scanQueued' | 'scansSynced', listenerFunc: (event?: { count?: number }) => void): Promise<PluginListenerHandle> {

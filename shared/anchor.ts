@@ -164,6 +164,33 @@ export function scanOffer(history: {
   return null
 }
 
+const REDACTED_BSSID = new Set(['00:00:00:00:00:00', '02:00:00:00:00:00'])
+
+export function joinedSsid(value: string | null | undefined): string {
+  const trimmed = value?.trim() ?? ''
+  if (!trimmed || trimmed === '<unknown ssid>' || trimmed === '0x') return ''
+  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) return trimmed.slice(1, -1).trim()
+  return trimmed
+}
+
+export function joinedChoice(
+  networks: { bssid: string; ssid: string }[],
+  joined: { ssid?: string | null; bssid?: string | null } | null,
+): string | null {
+  if (!joined || networks.length === 0) return null
+  const bssid = joined.bssid?.trim().toLowerCase() ?? ''
+  if (BSSID.test(bssid) && !REDACTED_BSSID.has(bssid)) {
+    const match = networks.find((network) => network.bssid.toLowerCase() === bssid)
+    if (match) return match.bssid
+  }
+  const name = joinedSsid(joined.ssid)
+  if (!name) return null
+  const exact = networks.find((network) => network.ssid === name)
+  if (exact) return exact.bssid
+  const folded = name.toLocaleLowerCase()
+  return networks.find((network) => network.ssid.toLocaleLowerCase() === folded)?.bssid ?? null
+}
+
 export function eligibleWifi(bssid: string, anchorBssid: string): boolean {
   const id = bssid.trim().toLowerCase()
   return BSSID.test(id) && id !== anchorBssid.trim().toLowerCase()

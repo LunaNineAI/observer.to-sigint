@@ -1,7 +1,8 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import L from 'leaflet'
-import { scanOffer, type StoredAnchor } from '../shared/anchor'
+import { joinedChoice, scanOffer, type StoredAnchor } from '../shared/anchor'
 import { api } from './api'
+import { Wardrive } from './native/drive'
 import { streetTiles } from './tiles'
 import type { ScenePing } from './types'
 
@@ -20,6 +21,8 @@ export function AnchorPrompt({
 }) {
   const offer = useMemo(() => scanOffer(history), [history])
   const [selectedId, setSelectedId] = useState<string | null>(anchor?.bssid ?? null)
+  const chosen = useRef(false)
+  const listRef = useRef<HTMLUListElement>(null)
   const [step, setStep] = useState<'list' | 'pin'>(!required && anchor?.status === 'placed' ? 'pin' : 'list')
   const [pin, setPin] = useState<{ lat: number; lon: number } | null>(
     anchor?.lat != null && anchor.lon != null ? { lat: anchor.lat, lon: anchor.lon } : null,
@@ -34,6 +37,23 @@ export function AnchorPrompt({
     ?? (anchor?.status === 'placed' && anchor.bssid && anchor.bssid === selectedId
       ? { bssid: anchor.bssid, ssid: anchor.ssid ?? '', rssi: null as number | null }
       : null)
+
+  useEffect(() => {
+    let cancel = false
+    void Wardrive.joinedNetwork().then((joined) => {
+      if (cancel || chosen.current) return
+      const choice = joinedChoice(offer?.networks ?? [], joined)
+      if (choice) setSelectedId(choice)
+    }).catch(() => undefined)
+    return () => {
+      cancel = true
+    }
+  }, [offer])
+
+  useLayoutEffect(() => {
+    if (step !== 'list' || !selectedId) return
+    listRef.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' })
+  }, [step, selectedId, offer])
 
   useLayoutEffect(() => {
     if (step !== 'pin' || !host.current) return
@@ -117,21 +137,24 @@ export function AnchorPrompt({
 
   return (
     <section className="anchor-prompt" role="dialog" aria-labelledby="anchor-title">
-      <div>
+      <div className="anchor-copy">
         <h2 id="anchor-title">Which Wi-Fi network is this device connected to?</h2>
         <p>The strongest signal is listed first. This chooses the access point you will place on the map. This device and that pin are the first two points. A phone drive at the same place adds a third range.</p>
       </div>
-      {step === 'list' && (
-        <>
-          {offer ? (
-            <ul className="anchor-choices">
+      <div className="anchor-scroll">
+        {step === 'list' && (
+          offer ? (
+            <ul className="anchor-choices" ref={listRef}>
               {offer.networks.map((network) => (
                 <li key={network.bssid}>
                   <button
                     type="button"
                     className={selectedId === network.bssid ? 'active' : ''}
                     aria-pressed={selectedId === network.bssid}
-                    onClick={() => setSelectedId(network.bssid)}
+                    onClick={() => {
+                      chosen.current = true
+                      setSelectedId(network.bssid)
+                    }}
                   >
                     {network.ssid || 'Hidden network'} · {network.rssi} dBm
                     <span>{network.bssid}</span>
@@ -141,28 +164,34 @@ export function AnchorPrompt({
             </ul>
           ) : (
             <p>Start a drive where this device can hear your Wi-Fi, then choose the network.</p>
-          )}
-          <div className="actions">
+          )
+        )}
+        {step === 'pin' && selected && (
+          <>
+            <p>{selected.ssid || 'Hidden network'} · {selected.bssid}</p>
+            <p>The gold pin starts where this device is, or on the spot you saved. Click the map to move it onto the access point, then save.</p>
+            <div ref={host} className="map anchor-map" />
+          </>
+        )}
+      </div>
+      <div className="anchor-actions">
+        {step === 'list' && (
+          <p className="anchor-selected">{selected ? `Selected ${selected.ssid || 'Hidden network'}` : 'Choose a network to continue.'}</p>
+        )}
+        {error && <p className="warn">{error}</p>}
+        <div className="actions">
+          {step === 'list' ? (
             <button type="button" disabled={!selected || busy} onClick={openPin}>Place this access point</button>
-            {required && <button type="button" disabled={busy} onClick={() => void skip()}>Skip for now</button>}
-            {!required && <button type="button" onClick={onClose}>Close</button>}
-          </div>
-        </>
-      )}
-      {step === 'pin' && selected && (
-        <>
-          <p>{selected.ssid || 'Hidden network'} · {selected.bssid}</p>
-          <p>The gold pin starts where this device is, or on the spot you saved. Click the map to move it onto the access point, then save.</p>
-          <div ref={host} className="map anchor-map" />
-          <div className="actions">
-            <button type="button" onClick={() => setStep('list')}>Back</button>
-            <button type="button" disabled={!pin || busy} onClick={() => void save()}>{busy ? 'Saving…' : 'Save this access point'}</button>
-            {required && <button type="button" disabled={busy} onClick={() => void skip()}>Skip for now</button>}
-            {!required && <button type="button" onClick={onClose}>Close</button>}
-          </div>
-        </>
-      )}
-      {error && <p className="warn">{error}</p>}
+          ) : (
+            <>
+              <button type="button" onClick={() => setStep('list')}>Back</button>
+              <button type="button" disabled={!pin || busy} onClick={() => void save()}>{busy ? 'Saving…' : 'Save this access point'}</button>
+            </>
+          )}
+          {required && <button type="button" disabled={busy} onClick={() => void skip()}>Skip for now</button>}
+          {!required && <button type="button" onClick={onClose}>Close</button>}
+        </div>
+      </div>
     </section>
   )
 }

@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld('wifiMapping', {
     setOwnedPrefs: (options: { addresses: boolean; details: boolean }) => ipcRenderer.invoke('wardrive:owned-set', options),
     clearOwnedPrefs: () => ipcRenderer.invoke('wardrive:owned-clear'),
     apiOrigin: () => ipcRenderer.invoke('wardrive:api-origin'),
+    joinedNetwork: () => ipcRenderer.invoke('wardrive:joined'),
     promptLocation: () => ipcRenderer.invoke('wardrive:prompt-location'),
     addListener: (eventName: 'scanQueued' | 'scansSynced', listener: (event?: { count?: number }) => void) => {
       const channel = eventName === 'scansSynced' ? 'wardrive:synced' : 'wardrive:queued'

@@ -5,6 +5,7 @@ import {
   calibratedRangeM,
   eligibleBluetooth,
   eligibleWifi,
+  joinedChoice,
   rotatingBluetoothAddresses,
   scanOffer,
   solveAnchor,
@@ -125,6 +126,11 @@ assert.equal(offer?.networks[0].ssid, 'Lobby')
 assert.equal(offer?.networks[0].bssid, 'aa:bb:cc:dd:ee:11')
 assert.equal(offer?.networks.length, 2)
 assert.equal(scanOffer([{ observedAt: '2026-11-30T18:00:00.000Z', lat: null, lon: null, networks: [] }]), null)
+assert.equal(joinedChoice(offer?.networks ?? [], { ssid: 'Cafe', bssid: '02:00:00:00:00:00' }), target)
+assert.equal(joinedChoice(offer?.networks ?? [], { ssid: '"Lobby"', bssid: '' }), 'aa:bb:cc:dd:ee:11')
+assert.equal(joinedChoice(offer?.networks ?? [], { ssid: 'cafe', bssid: 'aa:bb:cc:dd:ee:99' }), target)
+assert.equal(joinedChoice(offer?.networks ?? [], { ssid: '<unknown ssid>', bssid: '' }), null)
+assert.equal(joinedChoice(offer?.networks ?? [], null), null)
 
 assert.deepEqual(anchorDraft({ status: 'skipped', ssid: 'Cafe' }), { status: 'skipped' })
 const placed = anchorDraft({ status: 'placed', ssid: ' Cafe ', bssid: 'AA:BB:CC:DD:EE:01', lat: pin.lat, lon: pin.lon })

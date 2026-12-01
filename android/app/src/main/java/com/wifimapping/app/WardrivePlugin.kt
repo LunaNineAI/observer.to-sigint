@@ -3,6 +3,7 @@ package com.wifimapping.app
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -119,6 +120,32 @@ class WardrivePlugin : Plugin() {
             call.resolve(SubnetCataloger(context).details(call.getString("browser") ?: ""))
         } catch (error: Exception) {
             call.reject(error.message ?: "Device details could not be read")
+        }
+    }
+
+    @PluginMethod
+    fun joinedNetwork(call: PluginCall) {
+        val result = JSObject()
+        val joined = currentWifi()
+        if (joined != null) {
+            result.put("ssid", joined.first)
+            result.put("bssid", joined.second)
+        }
+        call.resolve(result)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun currentWifi(): Pair<String, String>? {
+        return try {
+            val manager = context.applicationContext.getSystemService(android.content.Context.WIFI_SERVICE) as? WifiManager
+                ?: return null
+            val info = manager.connectionInfo ?: return null
+            val ssid = info.ssid ?: ""
+            val bssid = info.bssid ?: ""
+            if (ssid.isBlank() && bssid.isBlank()) return null
+            ssid to bssid
+        } catch (_: SecurityException) {
+            null
         }
     }
 

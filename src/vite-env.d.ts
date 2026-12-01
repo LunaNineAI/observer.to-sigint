@@ -35,6 +35,7 @@ interface MacWardriveBridge {
     collectedAt: string
   }>
   apiOrigin(): Promise<string>
+  joinedNetwork(): Promise<{ ssid?: string; bssid?: string } | null>
   getOwnedPrefs(): Promise<{ addresses: boolean; details: boolean } | null>
   setOwnedPrefs(options: { addresses: boolean; details: boolean }): Promise<{ addresses: boolean; details: boolean }>
   clearOwnedPrefs(): Promise<void>

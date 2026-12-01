@@ -728,25 +728,53 @@ th, td { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--bord
 }
 .prompt p { margin: 4px 0 0; color: var(--text-secondary); }
 .anchor-prompt {
-  display: grid;
-  gap: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
   margin: 12px 0;
-  padding: 14px;
+  padding: 0;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 16px;
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 520px;
+  max-height: min(520px, 100%);
+  overflow: hidden;
 }
+.anchor-copy, .anchor-actions { flex: 0 0 auto; }
+.anchor-copy { padding: 14px 14px 0; }
 .anchor-prompt h2 { margin: 0; font-size: 18px; }
 .anchor-prompt p { margin: 4px 0 0; color: var(--text-secondary); }
-.anchor-map { height: 280px; }
+.anchor-scroll {
+  flex: 1 1 auto;
+  min-height: 140px;
+  max-height: 280px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 10px 14px;
+}
+.anchor-actions {
+  display: grid;
+  gap: 8px;
+  padding: 10px 14px 14px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+.anchor-selected { margin: 0; color: var(--text); }
+.anchor-map { height: 220px; }
 .anchor-choices { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
 .anchor-choices button {
   display: grid;
   text-align: left;
   width: 100%;
+  border-radius: 12px;
 }
 .anchor-choices button span { color: var(--text-muted); font-size: 12px; }
-.anchor-choices button.active { border-color: var(--link); }
+.anchor-choices button.active {
+  border-color: var(--link);
+  background: color-mix(in srgb, var(--link) 16%, var(--control));
+}
 .presence-dialog { margin: 12px 0; align-items: start; }
 .presence-dialog h3 { margin: 0; }
 .diff-list { list-style: none; padding: 0; margin: 8px 0 12px; display: grid; gap: 6px; }

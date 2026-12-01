@@ -36,6 +36,7 @@ interface ScannerModule {
   setPeriod(ms: number): void
   promptLocation(): void
   locationStatus(): string
+  joinedNetwork?: () => { ssid?: string; bssid?: string } | null
 }
 
 interface NativeScan {
@@ -327,6 +328,20 @@ function caPath(): string | null {
     if (existsSync(candidate)) return candidate
   }
   return null
+}
+
+function readJoinedNetwork(): { ssid: string; bssid: string } | null {
+  const current = scanner ?? loadScanner()
+  if (!current?.joinedNetwork) return null
+  try {
+    const joined = current.joinedNetwork()
+    const ssid = typeof joined?.ssid === 'string' ? joined.ssid : ''
+    const bssid = typeof joined?.bssid === 'string' ? joined.bssid : ''
+    if (!ssid && !bssid) return null
+    return { ssid, bssid }
+  } catch {
+    return null
+  }
 }
 
 function loadScanner(): ScannerModule | null {
@@ -735,6 +750,7 @@ function registerIpc(): void {
     if (options?.consent !== true) throw new Error('Device details stay off until you allow them for a network you own.')
     return localDeviceDetails(options?.browser ?? '')
   })
+  ipcMain.handle('wardrive:joined', () => readJoinedNetwork())
   ipcMain.handle('wardrive:api-origin', () => apiOrigin())
   ipcMain.handle('wardrive:owned-get', () => readOwnedChoice())
   ipcMain.handle('wardrive:owned-set', (_event, options: { addresses?: boolean; details?: boolean }) => writeOwnedChoice(options ?? {}))

@@ -114,6 +114,7 @@ static BOOL AsksFor(NSString *status, NSString *permission) {
 - (void)setPeriod:(int)ms;
 - (void)promptLocation;
 - (NSString *)locationStatus;
+- (NSDictionary *)joinedNetwork;
 @end
 
 @implementation RadioScanner
@@ -278,6 +279,17 @@ static BOOL AsksFor(NSString *status, NSString *permission) {
   if ([iface respondsToSelector:@selector(noiseMeasurement)]) payload[@"interfaceNoise"] = @(iface.noiseMeasurement);
   [self addLocation:payload];
   return payload;
+}
+
+- (NSDictionary *)joinedNetwork {
+  CWInterface *iface = [CWWiFiClient sharedWiFiClient].interface;
+  if (!iface || !iface.powerOn) return nil;
+  NSString *ssid = iface.ssid;
+  NSString *bssid = iface.bssid.lowercaseString;
+  NSMutableDictionary *json = [NSMutableDictionary dictionary];
+  if (ssid.length) json[@"ssid"] = ssid;
+  if (bssid.length && MacAddress(bssid)) json[@"bssid"] = bssid;
+  return json.count ? json : nil;
 }
 
 - (NSString *)statusMessage {
@@ -650,12 +662,24 @@ static Napi::Value LocationStatus(const Napi::CallbackInfo &info) {
   return Napi::String::New(info.Env(), [SharedScanner() locationStatus].UTF8String);
 }
 
+static Napi::Value JoinedNetwork(const Napi::CallbackInfo &info) {
+  NSDictionary *joined = [SharedScanner() joinedNetwork];
+  if (!joined) return info.Env().Null();
+  Napi::Object result = Napi::Object::New(info.Env());
+  id ssid = joined[@"ssid"];
+  id bssid = joined[@"bssid"];
+  if ([ssid isKindOfClass:[NSString class]]) result.Set("ssid", Napi::String::New(info.Env(), [(NSString *)ssid UTF8String]));
+  if ([bssid isKindOfClass:[NSString class]]) result.Set("bssid", Napi::String::New(info.Env(), [(NSString *)bssid UTF8String]));
+  return result;
+}
+
 Napi::Object Init(Napi::Env env, Napi::Object exports) {
   exports.Set("start", Napi::Function::New(env, Start));
   exports.Set("stop", Napi::Function::New(env, Stop));
   exports.Set("setPeriod", Napi::Function::New(env, SetPeriod));
   exports.Set("promptLocation", Napi::Function::New(env, PromptLocation));
   exports.Set("locationStatus", Napi::Function::New(env, LocationStatus));
+  exports.Set("joinedNetwork", Napi::Function::New(env, JoinedNetwork));
   return exports;
 }
 
