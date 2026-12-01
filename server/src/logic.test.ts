@@ -122,12 +122,12 @@ assert.equal(classifySecurity('[ESS]', []), 'open')
 
 const drone = timingFor(91.4, 44.704)
 assert.ok(Math.abs(drone.dwellSeconds - 4.088) < 0.01)
-assert.ok(Math.abs(drone.scanPeriodSeconds - 10 / 44.704) < 0.001)
+assert.ok(Math.abs(drone.scanPeriodSeconds - 30 / 44.704) < 0.001)
 const walk = timingFor(91.4, 0.82)
 assert.ok(Math.abs(walk.dwellSeconds - 222.93) < 0.1)
-assert.equal(walk.scanPeriodSeconds, 1)
-assert.equal(timingFor(91.4, null).scanPeriodSeconds, 1)
-assert.equal(timingFor(91.4, 250).scanPeriodSeconds, 0.1)
+assert.equal(walk.scanPeriodSeconds, 3)
+assert.equal(timingFor(91.4, null).scanPeriodSeconds, 3)
+assert.equal(timingFor(91.4, 250).scanPeriodSeconds, 0.12)
 
 const records = [first, mergeRecord(null, ap({ ssid: 'Cafe', bssid: 'aa:bb:cc:dd:ee:02', rssi: -55, capabilities: '[ESS]' }), fix, '2026-01-01T00:00:00.000Z'), mergeRecord(null, ap({ ssid: 'Home', bssid: 'aa:bb:cc:dd:ee:03', rssi: -50, capabilities: '[WPA2-PSK-CCMP][ESS]' }), fix, '2026-01-01T00:00:00.000Z'), mergeRecord(null, ap({ ssid: '', bssid: 'aa:bb:cc:dd:ee:04', rssi: -65, capabilities: '[ESS]' }), fix, '2026-01-01T00:00:00.000Z')] as NetworkRecord[]
 const rows = openRows(records)
