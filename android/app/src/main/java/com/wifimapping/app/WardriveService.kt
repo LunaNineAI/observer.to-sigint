@@ -41,6 +41,7 @@ import java.util.ArrayDeque
 import java.util.UUID
 import javax.net.ssl.HttpsURLConnection
 import kotlin.math.max
+import kotlin.math.round
 
 class WardriveService : Service() {
     private val handler = Handler(Looper.getMainLooper())
@@ -48,9 +49,9 @@ class WardriveService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var apiUrl = ""
     private var token = ""
-    private var radiusM = 91.4
     private var speedMps: Double? = null
-    private var periodMs = 30_000L
+    private var periodMs = 1_000L
+    private var throttleUntil = 0L
     private var lastFingerprint = ""
     private var flushing = false
     private var flushAgain = false
@@ -179,13 +180,16 @@ class WardriveService : Service() {
         altitudeM = if (location.hasAltitude()) location.altitude else null
         verticalAccuracyM = if (location.hasVerticalAccuracy()) location.verticalAccuracyMeters.toDouble() else null
         if (!location.hasSpeed()) return
-        val previous = periodMs
         speedMps = location.speed.toDouble()
-        val next = periodFor(radiusM, speedMps)
-        if (next + 1_000 < previous) {
+        val next = periodFor(speedMps)
+        if (System.currentTimeMillis() < throttleUntil) {
+            periodMs = next
+            return
+        }
+        if (next + 100 < periodMs) {
             periodMs = next
             schedule(next)
-            updateStatus("Speed changed. Next scan in ${next / 1000}s")
+            updateStatus("Speed changed. Next scan in ${"%.2f".format(next / 1000.0)}s")
         } else {
             periodMs = next
         }
@@ -196,21 +200,31 @@ class WardriveService : Service() {
         while (scanTimes.isNotEmpty() && now - scanTimes.first() > 120_000) scanTimes.removeFirst()
         if (scanTimes.size >= 4) {
             updateStatus("Android throttled the scan")
-            schedule(periodMs)
+            val wait = throttleDelay(now)
+            throttleUntil = now + wait
+            schedule(wait)
             return
         }
         @Suppress("DEPRECATION")
         val started = wifiManager.startScan()
         if (started) {
             scanTimes.addLast(now)
-        } else {
-            updateStatus("Android throttled the scan")
+            throttleUntil = 0L
+            periodMs = periodFor(speedMps)
+            schedule(periodMs)
+            return
         }
-        schedule(periodFor(radiusM, speedMps))
+        updateStatus("Android throttled the scan")
+        throttleUntil = now + 1_000L
+        schedule(1_000L)
+    }
+
+    private fun throttleDelay(now: Long): Long {
+        val oldest = scanTimes.firstOrNull() ?: return 1_000L
+        return max(oldest + 120_000 - now, 1L)
     }
 
     private fun schedule(delayMs: Long) {
-        periodMs = delayMs
         handler.removeCallbacks(scanTask)
         handler.postDelayed(scanTask, delayMs)
     }
@@ -307,10 +321,6 @@ class WardriveService : Service() {
                             val bssid = networks.getJSONObject(index).optString("bssid").trim().lowercase()
                             if (bssid.isNotEmpty()) synced += bssid
                         }
-                    }
-                    response.optDouble("radiusM").takeIf { it.isFinite() && it > 0 }?.let { radiusM = it }
-                    response.optDouble("scanPeriodSeconds").takeIf { it.isFinite() && it > 0 }?.let {
-                        periodMs = (it * 1000).toLong()
                     }
                 }
                 if (uploadedIds.isNotEmpty()) {
@@ -469,8 +479,6 @@ class WardriveService : Service() {
         private const val ALERT_CHANNEL_ID = "site-alerts"
         private const val NOTIFICATION_ID = 41
         private const val ALERT_NOTIFICATION_ID = 80
-        private const val V_SLOW = 0.82
-        private const val V_MAX = 44.704
 
         @Volatile var running = false
         @Volatile var uploadsOpen = true
@@ -489,15 +497,9 @@ class WardriveService : Service() {
             }
         }
 
-        fun periodFor(radiusM: Double, speedMps: Double?): Long {
-            val speed = when {
-                speedMps == null -> V_MAX
-                speedMps < V_SLOW -> V_SLOW
-                speedMps > V_MAX -> V_MAX
-                else -> speedMps
-            }
-            val dwellMs = (2 * radiusM / speed) * 1000
-            return max(dwellMs.toLong(), 30_000L)
+        fun periodFor(speedMps: Double?): Long {
+            if (speedMps == null || !speedMps.isFinite() || speedMps <= 10.0) return 1_000L
+            return round(max(0.1, 10.0 / speedMps) * 1000.0).toLong()
         }
     }
 }

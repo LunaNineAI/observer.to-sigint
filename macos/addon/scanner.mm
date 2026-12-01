@@ -124,7 +124,7 @@ static BOOL AsksFor(NSString *status, NSString *permission) {
   if (!self) return nil;
   _adverts = [NSMutableDictionary dictionary];
   _bleRemote = [NSMutableArray array];
-  _periodMs = 30000;
+  _periodMs = 1000;
   dispatch_async(dispatch_get_main_queue(), ^{
     self.central = [[CBCentralManager alloc] initWithDelegate:self queue:dispatch_get_main_queue() options:@{
       CBCentralManagerOptionShowPowerAlertKey: @NO,
@@ -154,7 +154,7 @@ static BOOL AsksFor(NSString *status, NSString *permission) {
   });
   dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, queue);
   self.timer = timer;
-  dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)self.periodMs * NSEC_PER_MSEC), (uint64_t)self.periodMs * NSEC_PER_MSEC, NSEC_PER_SEC);
+  dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)self.periodMs * NSEC_PER_MSEC), (uint64_t)self.periodMs * NSEC_PER_MSEC, 50 * NSEC_PER_MSEC);
   __weak RadioScanner *weakSelf = self;
   dispatch_source_set_event_handler(timer, ^{
     [weakSelf scanOnce];
@@ -175,10 +175,10 @@ static BOOL AsksFor(NSString *status, NSString *permission) {
 }
 
 - (void)setPeriod:(int)ms {
-  if (ms < 30000) ms = 30000;
+  if (ms < 100) ms = 100;
   self.periodMs = ms;
   if (!self.timer) return;
-  dispatch_source_set_timer(self.timer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)ms * NSEC_PER_MSEC), (uint64_t)ms * NSEC_PER_MSEC, NSEC_PER_SEC);
+  dispatch_source_set_timer(self.timer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)ms * NSEC_PER_MSEC), (uint64_t)ms * NSEC_PER_MSEC, 50 * NSEC_PER_MSEC);
 }
 
 - (void)scanOnce {
@@ -650,7 +650,7 @@ static void Stop(const Napi::CallbackInfo &) {
 }
 
 static void SetPeriod(const Napi::CallbackInfo &info) {
-  int ms = info.Length() ? info[0].As<Napi::Number>().Int32Value() : 30000;
+  int ms = info.Length() ? info[0].As<Napi::Number>().Int32Value() : 1000;
   [SharedScanner() setPeriod:ms];
 }
 

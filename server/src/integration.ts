@@ -63,7 +63,7 @@ const firstBody = JSON.parse(first.body) as { applied: boolean; heard: { bssid: 
 assert.equal(firstBody.applied, true)
 assert.equal(firstBody.heard.length, 2)
 assert.equal(firstBody.heard.find((network) => network.bssid === 'aa:bb:cc:dd:ee:01')?.bestRssi, -42)
-assert.equal(firstBody.scanPeriodSeconds, 30)
+assert.ok(Math.abs(firstBody.scanPeriodSeconds - 10 / 44.704) < 0.001)
 assert.ok(firstBody.dwellSeconds < 5)
 
 const retry = await api('/api/scans', { method: 'POST', body: JSON.stringify(scan) })

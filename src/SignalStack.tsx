@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { shownReasons, type Disposition } from '../shared/disposition'
 import { SIGNAL_COLORS, SIGNAL_NAMES, signalKinds, type SignalKind, type SignalRow } from '../shared/sources'
 import type { DeviceEnrichment, EvidenceSource } from './types'
@@ -6,14 +6,18 @@ import type { DeviceEnrichment, EvidenceSource } from './types'
 export function SignalLegend({
   selected,
   onToggle,
+  children,
+  ariaLabel = 'Signal types',
 }: {
   selected?: ReadonlySet<SignalKind>
   onToggle?: (kind: SignalKind) => void
+  children?: ReactNode
+  ariaLabel?: string
 } = {}) {
   const kinds = ['wifi', 'bluetooth', 'gps', 'cell'] as const
   if (selected && onToggle) {
     return (
-      <div className="legend-filters" role="group" aria-label="Signal types">
+      <div className="legend-filters" role="group" aria-label={ariaLabel}>
         {kinds.map((kind) => (
           <button
             key={kind}
@@ -26,6 +30,7 @@ export function SignalLegend({
             {SIGNAL_NAMES[kind]}
           </button>
         ))}
+        {children}
       </div>
     )
   }

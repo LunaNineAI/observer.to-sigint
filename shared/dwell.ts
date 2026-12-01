@@ -1,6 +1,9 @@
+import { RUN_LIMIT_MPS } from './types.js'
+
 export const V_SLOW_MPS = 0.82
 export const V_MAX_MPS = 44.704
-export const MIN_SCAN_SECONDS = 30
+export const SCAN_FLOOR_SECONDS = 1
+export const SCAN_MIN_SECONDS = 0.1
 export const DEFAULT_RADIUS_M = 91.4
 export const MIN_RADIUS_M = 50
 export const MAX_RADIUS_M = 500
@@ -15,6 +18,12 @@ export function clampSpeed(speedMps: number | null): number {
   return Math.min(V_MAX_MPS, Math.max(V_SLOW_MPS, speedMps))
 }
 
+/** One second at a run or slower. Shorter as speed rises, and never under a tenth of a second. */
+export function scanPeriodFor(speedMps: number | null): number {
+  if (speedMps == null || !Number.isFinite(speedMps) || speedMps <= RUN_LIMIT_MPS) return SCAN_FLOOR_SECONDS
+  return Math.max(SCAN_MIN_SECONDS, SCAN_FLOOR_SECONDS * (RUN_LIMIT_MPS / speedMps))
+}
+
 export function timingFor(radiusM: number, speedMps: number | null): {
   speed: number
   dwellSeconds: number
@@ -25,6 +34,6 @@ export function timingFor(radiusM: number, speedMps: number | null): {
   return {
     speed,
     dwellSeconds,
-    scanPeriodSeconds: Math.max(dwellSeconds, MIN_SCAN_SECONDS),
+    scanPeriodSeconds: scanPeriodFor(speedMps),
   }
 }

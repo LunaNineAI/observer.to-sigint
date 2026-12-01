@@ -9,8 +9,8 @@ export const FLY_GPS_M = 30
 export const TRACK_JUMP_M = 500
 
 /**
- * The scanner waits at least 30 seconds between samples, and a slow pass can
- * wait about 20 minutes. A gap past half an hour is a new outing, not one leg.
+ * Samples arrive about once a second, and faster while driving or flying.
+ * A gap past half an hour is a new outing, not one leg.
  */
 export const TRACK_GAP_MS = 30 * 60 * 1000
 

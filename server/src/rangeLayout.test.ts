@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { RANGE_OUTER_PX, activeDevice, connectedBssid, rangeLayout, type RangeAnchor, type RangeSpot } from '../../shared/rangeLayout.js'
+import { PHONE_ID, RANGE_OUTER_PX, activeDevice, connectedBssid, rangeLayout, rotatePoints, type RangeAnchor, type RangeSpot } from '../../shared/rangeLayout.js'
 
 const ORIGIN = { lat: 47.62, lon: -122.35 }
 const JOINED = 'aa:bb:cc:dd:ee:01'
@@ -164,3 +164,98 @@ assert.ok(Math.abs(walked.lon - expected.lon) < 1e-6)
 const pinnedOnly = activeDevice(ORIGIN, { ...placedAnchor, deviceObservedAt: null }, [])!
 assert.ok(Math.abs(pinnedOnly.lat - devicePin.lat) < 1e-8)
 assert.equal(activeDevice(ORIGIN, null, [])?.lat, ORIGIN.lat)
+
+const ring = rangeLayout({
+  phone: { lat: null, lon: null },
+  anchor: null,
+  fixes: {},
+  spots: [spot({ id: 'near', rssi: -40 }), spot({ id: 'far', rssi: -80 })],
+})
+const ringNear = ring.find((point) => point.id === 'near')!
+const ringFar = ring.find((point) => point.id === 'far')!
+const added = rangeLayout({
+  phone: { lat: null, lon: null },
+  anchor: null,
+  fixes: {},
+  spots: [spot({ id: 'near', rssi: -40 }), spot({ id: 'far', rssi: -80 }), spot({ id: 'mid', rssi: -65 })],
+  hold: ring,
+})
+const keptNear = added.find((point) => point.id === 'near')!
+const keptFar = added.find((point) => point.id === 'far')!
+assert.ok(angleBetween(Math.atan2(ringNear.y, ringNear.x), Math.atan2(keptNear.y, keptNear.x)) < 0.001)
+assert.ok(angleBetween(Math.atan2(ringFar.y, ringFar.x), Math.atan2(keptFar.y, keptFar.x)) < 0.001)
+assert.ok(added.some((point) => point.id === 'mid'))
+
+const louder = rangeLayout({
+  phone: { lat: null, lon: null },
+  anchor: null,
+  fixes: {},
+  spots: [spot({ id: 'near', rssi: -40 }), spot({ id: 'far', rssi: -60 })],
+  hold: ring,
+})
+const louderFar = louder.find((point) => point.id === 'far')!
+assert.ok(angleBetween(Math.atan2(ringFar.y, ringFar.x), Math.atan2(louderFar.y, louderFar.x)) < 0.001)
+assert.ok(Math.abs(radius(louderFar) - 370) < 1)
+assert.ok(Math.abs(radius(ringFar) - radius(louderFar)) > 1)
+
+const heardLayout = rangeLayout({
+  phone: ORIGIN,
+  anchor: anchor(),
+  fixes: {},
+  spots: [spot({ id: 'joined', addresses: [JOINED] }), spot({ id: 'heard', addresses: ['aa:bb:cc:dd:ee:05'], rssi: -55 })],
+})
+const heardBefore = heardLayout.find((point) => point.id === 'heard')!
+const phoneBefore = heardLayout.find((point) => point.id === 'phone')!
+const heardNext = rangeLayout({
+  phone: ORIGIN,
+  anchor: anchor(),
+  fixes: {},
+  spots: [
+    spot({ id: 'joined', addresses: [JOINED] }),
+    spot({ id: 'heard', addresses: ['aa:bb:cc:dd:ee:05'], rssi: -75 }),
+    spot({ id: 'other', addresses: ['aa:bb:cc:dd:ee:06'], rssi: -65 }),
+  ],
+  hold: heardLayout,
+})
+const heardAfter = heardNext.find((point) => point.id === 'heard')!
+const phoneAfter = heardNext.find((point) => point.id === 'phone')!
+assert.ok(angleBetween(
+  Math.atan2(heardBefore.y - phoneBefore.y, heardBefore.x - phoneBefore.x),
+  Math.atan2(heardAfter.y - phoneAfter.y, heardAfter.x - phoneAfter.x),
+) < 0.001)
+assert.ok(Math.abs(Math.hypot(heardAfter.x - phoneAfter.x, heardAfter.y - phoneAfter.y) - RANGE_OUTER_PX) < 1)
+
+const stillSouth = rangeLayout({
+  phone: ORIGIN,
+  anchor: anchor(),
+  fixes: { [`wifi:${OTHER}`]: { ...place(0, -200), radiusM: 40 } },
+  spots: [spot({ id: 'south', addresses: [OTHER] })],
+  hold: [{ id: PHONE_ID, x: 0, y: 0, located: false }, { id: 'south', x: -400, y: 0, located: false }],
+})
+const southHeld = stillSouth.find((point) => point.id === 'south')!
+assert.ok(Math.abs(southHeld.x) < 1 && southHeld.y > 0, 'a fix still places the radio from geography')
+
+const again = rangeLayout({
+  phone: { lat: null, lon: null },
+  anchor: null,
+  fixes: {},
+  spots: [spot({ id: 'near', rssi: -40 }), spot({ id: 'far', rssi: -80 })],
+  hold: ring,
+})
+for (const id of ['near', 'far', PHONE_ID]) {
+  const before = ring.find((point) => point.id === id)!
+  const after = again.find((point) => point.id === id)!
+  assert.ok(Math.abs(before.x - after.x) < 1e-6 && Math.abs(before.y - after.y) < 1e-6)
+}
+
+const spinning = [
+  { id: PHONE_ID, x: 5, y: -2 },
+  { id: 'east', x: 15, y: -2 },
+]
+assert.equal(rotatePoints(spinning, 0), spinning)
+const quarter = rotatePoints(spinning, Math.PI / 2)
+assert.equal(quarter[0].x, 5)
+assert.equal(quarter[0].y, -2)
+assert.ok(Math.abs(quarter[1].x - 5) < 1e-9)
+assert.ok(Math.abs(quarter[1].y - 8) < 1e-9)
+assert.equal(spinning[1].x, 15)

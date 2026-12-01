@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path'
 import { request as httpsRequest } from 'node:https'
 import { app, BrowserWindow, ipcMain, nativeImage, Notification, powerSaveBlocker } from 'electron'
 import { heardRadios, sweepFromNative } from '../shared/channel.js'
+import { scanPeriodFor } from '../shared/dwell.js'
 import { CatalogStore, type StoredScan } from './catalog'
 import { scanThisMac } from './hostScan'
 import { CsiListener, validAllow } from './occupancy'
@@ -17,9 +18,6 @@ import { listen } from './server'
 const require = createRequire(__filename)
 const CLOUD_API = 'https://observer.to'
 const LOCAL_API = 'https://127.0.0.1:9453'
-const MIN_PERIOD_MS = 30_000
-const V_SLOW = 0.82
-const V_MAX = 44.704
 const RETIRED_MAC_FILES = [
   'processes.json',
   'allowlist.md',
@@ -57,7 +55,6 @@ interface NativeScan {
 }
 
 interface ScanReply {
-  radiusM?: number
   evilTwins?: { site?: string; ssid?: string; bssid?: string }[]
 }
 
@@ -74,7 +71,6 @@ let sleepBlocker = -1
 let message = 'Drive is stopped.'
 let apiUrl = ''
 let token = ''
-let radiusM = 91.4
 let lastSpeed: number | null = null
 let flushing = false
 let flushAgain = false
@@ -178,7 +174,6 @@ function beginDrive(nextUrl: string, nextToken: string): void {
   promptedLocationStatus = null
   running = true
   driveId = randomUUID()
-  radiusM = 91.4
   lastSpeed = null
   message = 'Scanning nearby networks.'
   holdAwake(true)
@@ -357,13 +352,8 @@ function numberOrNull(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
 
-function periodFor(radius: number, speedMps: number | null): number {
-  const speed = speedMps == null ? V_MAX : Math.min(V_MAX, Math.max(V_SLOW, speedMps))
-  return Math.max((2 * radius / speed) * 1000, MIN_PERIOD_MS)
-}
-
 function applyPeriod(): void {
-  scanner?.setPeriod(Math.round(periodFor(radiusM, lastSpeed)))
+  scanner?.setPeriod(Math.round(scanPeriodFor(lastSpeed) * 1000))
 }
 
 function holdAwake(active: boolean): void {
@@ -553,7 +543,6 @@ async function flush(): Promise<void> {
           const bssid = network.bssid?.trim().toLowerCase()
           if (bssid) synced.push(bssid)
         }
-        if (typeof response.radiusM === 'number' && response.radiusM > 0) radiusM = response.radiusM
         notifyEvilTwins(response.evilTwins)
       }
       if (uploadedIds.length) {

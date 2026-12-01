@@ -86,6 +86,7 @@ export function rangeLayout(input: {
   anchor: RangeAnchor | null
   fixes: Record<string, RangeFix>
   spots: RangeSpot[]
+  hold?: RangePoint[]
 }): RangePoint[] {
   const active = deviceOrigin(input.phone, input.anchor)
   const accessPoint = input.anchor ? pair(input.anchor.lat, input.anchor.lon) : null
@@ -104,14 +105,9 @@ export function rangeLayout(input: {
   const deviceMeters = deviceOffset ? Math.hypot(deviceOffset.east, deviceOffset.north) : 0
 
   if (!origin || (located.length === 0 && deviceMeters < 1)) {
-    return [
-      { id: PHONE_ID, x: 0, y: 0, located: false },
-      ...input.spots.map((spot, index) => ({
-        id: spot.id,
-        located: false,
-        ...evenPoint(index, input.spots.length, spot.rssi),
-      })),
-    ]
+    const device = { id: PHONE_ID, x: 0, y: 0, located: false }
+    const placed = placeUnlocated(input.spots, device, [], input.hold)
+    return [device, ...input.spots.map((spot) => placed.get(spot.id)!)]
   }
 
   const scaleM = Math.max(DEFAULT_SITE_RADIUS_M, deviceMeters, ...located.map((item) => item.meters), 1)
@@ -127,18 +123,9 @@ export function rangeLayout(input: {
   }
 
   const unlocated = input.spots.filter((spot) => !placed.has(spot.id))
-  unlocated.forEach((spot, index) => {
-    const distance = ringDistance(spot.rssi)
-    const start = (index / Math.max(unlocated.length, 1)) * Math.PI * 2 - Math.PI / 2
-    const angle = nearestOpen(start, blocked)
-    blocked.push(angle)
-    placed.set(spot.id, {
-      id: spot.id,
-      x: device.x + Math.cos(angle) * distance,
-      y: device.y + Math.sin(angle) * distance,
-      located: false,
-    })
-  })
+  for (const [id, point] of placeUnlocated(unlocated, device, blocked, input.hold)) {
+    placed.set(id, point)
+  }
 
   return [
     device,
@@ -148,6 +135,73 @@ export function rangeLayout(input: {
     { id: 'bound-south', x: 0, y: RANGE_OUTER_PX, located: false, bound: true },
     { id: 'bound-west', x: -RANGE_OUTER_PX, y: 0, located: false, bound: true },
   ]
+}
+
+export function rotatePoints<T extends { id: string; x: number; y: number }>(points: T[], angle: number): T[] {
+  if (!angle) return points
+  const origin = points.find((point) => point.id === PHONE_ID) ?? { x: 0, y: 0 }
+  const cos = Math.cos(angle)
+  const sin = Math.sin(angle)
+  return points.map((point) => {
+    if (point.id === PHONE_ID) return point
+    const dx = point.x - origin.x
+    const dy = point.y - origin.y
+    return {
+      ...point,
+      x: origin.x + dx * cos - dy * sin,
+      y: origin.y + dx * sin + dy * cos,
+    }
+  })
+}
+
+function placeUnlocated(
+  spots: RangeSpot[],
+  device: { x: number; y: number },
+  blocked: number[],
+  hold: RangePoint[] | undefined,
+): Map<string, RangePoint> {
+  const placed = new Map<string, RangePoint>()
+  const fresh: RangeSpot[] = []
+  for (const spot of spots) {
+    const angle = heldAngle(spot.id, hold)
+    if (angle == null) {
+      fresh.push(spot)
+      continue
+    }
+    const kept = nearestOpen(angle, blocked)
+    blocked.push(kept)
+    const distance = ringDistance(spot.rssi)
+    placed.set(spot.id, {
+      id: spot.id,
+      located: false,
+      x: device.x + Math.cos(kept) * distance,
+      y: device.y + Math.sin(kept) * distance,
+    })
+  }
+  fresh.forEach((spot, index) => {
+    const distance = ringDistance(spot.rssi)
+    const start = (index / Math.max(fresh.length, 1)) * Math.PI * 2 - Math.PI / 2
+    const angle = nearestOpen(start, blocked)
+    blocked.push(angle)
+    placed.set(spot.id, {
+      id: spot.id,
+      located: false,
+      x: device.x + Math.cos(angle) * distance,
+      y: device.y + Math.sin(angle) * distance,
+    })
+  })
+  return placed
+}
+
+function heldAngle(id: string, hold: RangePoint[] | undefined): number | null {
+  if (!hold) return null
+  const prev = hold.find((point) => point.id === id)
+  if (!prev || prev.bound || prev.id === PHONE_ID) return null
+  const device = hold.find((point) => point.id === PHONE_ID)
+  const dx = prev.x - (device?.x ?? 0)
+  const dy = prev.y - (device?.y ?? 0)
+  if (Math.hypot(dx, dy) < 1) return null
+  return Math.atan2(dy, dx)
 }
 
 function pointAt(id: string, east: number, north: number, scaleM: number, located: boolean): RangePoint {
@@ -206,12 +260,6 @@ function same(left: string, right: string): boolean {
 function ringDistance(rssi: number): number {
   const ring = rssi >= -50 ? 4 : rssi >= -60 ? 3 : rssi >= -70 ? 2 : 1
   return (5 - ring) * RING_STEP_PX + RING_BASE_PX
-}
-
-function evenPoint(index: number, count: number, rssi: number): { x: number; y: number } {
-  const distance = ringDistance(rssi)
-  const angle = (index / Math.max(count, 1)) * Math.PI * 2 - Math.PI / 2
-  return { x: Math.cos(angle) * distance, y: Math.sin(angle) * distance }
 }
 
 function nearestOpen(angle: number, blocked: number[]): number {

@@ -20,6 +20,25 @@ import { streetTiles } from '../tiles'
 import type { RadioFix } from '../../shared/anchor'
 import type { MapState, NetworkRecord, PlaceInfo, Room } from '../types'
 
+const SITE_OVERLAY_COLOR = '#e6b15c'
+const SITE_OVERLAY_KEY = 'observer.siteOverlay'
+
+function readSiteOverlay(): boolean {
+  try {
+    return localStorage.getItem(SITE_OVERLAY_KEY) !== '0'
+  } catch {
+    return true
+  }
+}
+
+function writeSiteOverlay(shown: boolean): void {
+  try {
+    localStorage.setItem(SITE_OVERLAY_KEY, shown ? '1' : '0')
+  } catch {
+    // The toggle still applies for this visit when storage is blocked.
+  }
+}
+
 function levelLabel(map: MapState, network: NetworkRecord | null): string | null {
   const ground = gpsGround([
     { altitudeM: map.phone.altitudeM ?? null },
@@ -336,6 +355,7 @@ export function DriveMap({
 }) {
   const demo = isDemoMode()
   const [areas, setAreas] = useState<{ label: string; area: RadioArea }[]>([])
+  const [showSites, setShowSites] = useState(readSiteOverlay)
   const [kinds, setKinds] = useState<Set<SignalKind>>(() => new Set(SIGNAL_KINDS))
   const host = useRef<HTMLDivElement>(null)
   const leaflet = useRef<L.Map | null>(null)
@@ -587,10 +607,10 @@ export function DriveMap({
       track(marker, nameFor(cell.key, `${label}, heard here`), cell.key)
       marker.on('click', () => setPickedKey(cell.key))
     }
-    for (const item of areas) {
+    if (showSites) for (const item of areas) {
       const circle = L.circle([item.area.lat, item.area.lon], {
         radius: item.area.radiusM,
-        color: '#e6b15c',
+        color: SITE_OVERLAY_COLOR,
         weight: 1,
         fillOpacity: 0.06,
       }).addTo(group)
@@ -622,7 +642,7 @@ export function DriveMap({
       mapView.off('resize', layout)
       pins.current = []
     }
-  }, [map, roomsByAp, nameFor, nameForGroup, demo, areas, kinds, history])
+  }, [map, roomsByAp, nameFor, nameForGroup, demo, areas, showSites, kinds, history])
 
   useEffect(() => {
     if (demo || !sessionToken()) {
@@ -916,14 +936,34 @@ export function DriveMap({
           <button type="button" onClick={onEditAnchor}>Joined network</button>
         </div>
       )}
-      <SignalLegend selected={kinds} onToggle={(kind) => {
-        setKinds((current) => {
-          const next = new Set(current)
-          if (next.has(kind)) next.delete(kind)
-          else next.add(kind)
-          return next
-        })
-      }} />
+      <SignalLegend
+        ariaLabel="Map layers"
+        selected={kinds}
+        onToggle={(kind) => {
+          setKinds((current) => {
+            const next = new Set(current)
+            if (next.has(kind)) next.delete(kind)
+            else next.add(kind)
+            return next
+          })
+        }}
+      >
+        {areas.length > 0 && (
+          <button
+            type="button"
+            className={showSites ? 'filter-chip active' : 'filter-chip'}
+            aria-pressed={showSites}
+            onClick={() => setShowSites((current) => {
+              const next = !current
+              writeSiteOverlay(next)
+              return next
+            })}
+          >
+            <i style={{ background: SITE_OVERLAY_COLOR }} />
+            Sites
+          </button>
+        )}
+      </SignalLegend>
       {kinds.size === 0 && <p className="empty">No signal types selected.</p>}
       <div ref={host} className="map" />
       {pickedSignals.length > 0 && (

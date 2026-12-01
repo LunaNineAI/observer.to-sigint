@@ -685,7 +685,7 @@ export function App() {
       {!embed && <section className="status">
         <span>Speed {range?.speedMps ?? 'unknown'} m/s</span>
         <span>Dwell {range ? range.dwellSeconds.toFixed(1) : '…'} s</span>
-        <span>Scan every {range ? range.scanPeriodSeconds.toFixed(0) : '…'} s</span>
+        <span>Scan every {range ? range.scanPeriodSeconds.toFixed(2) : '…'} s</span>
         <span>Radius {range ? range.radiusM.toFixed(0) : '…'} m</span>
         <span>{map?.accessPoints.length ?? 0} access points</span>
         {waiting > 0 && <span>{waitingText(waiting)}</span>}
