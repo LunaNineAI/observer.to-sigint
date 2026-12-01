@@ -55,6 +55,7 @@ export class EnrichmentWorker {
     while (this.running) {
       try {
         if (Date.now() - this.lastBackfill >= this.backfillIntervalMs) {
+          await this.store.pruneDeepSeekCalls()
           await this.store.enqueueEnrichmentBackfill()
           this.lastBackfill = Date.now()
         }

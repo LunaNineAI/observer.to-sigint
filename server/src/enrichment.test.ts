@@ -9,14 +9,18 @@ import { catalogCsv } from '../../shared/csv.js'
 import { mergeRecord } from '../../shared/merge.js'
 import { mergeDevice } from '../../shared/radios.js'
 import type { DeviceEnrichment, NetworkRecord, ScanAp, ScanDevice } from '../../shared/types.js'
+import type { DeepSeekCallCache, DeepSeekCallKind, EnrichmentLookupRecord } from './enrichment/cache.js'
 import { DeepSeekEnrichmentClient, validateEnrichment } from './enrichment/deepseek.js'
 import {
   canonicalInput,
+  enrichmentIdentity,
+  enrichmentIdentityHmac,
   enrichmentLookupHmac,
   inputForDevice,
   inputForNetwork,
 } from './enrichment/input.js'
 import { EnrichmentWorker } from './enrichment/worker.js'
+import { decryptJson, encryptJson } from './crypto.js'
 import { Store } from './store.js'
 
 process.env.DATA_KEY = Buffer.alloc(32, 17).toString('base64')
@@ -88,6 +92,17 @@ assert.ok(networkInput)
 assert.ok(sameInput)
 assert.equal(canonicalInput(networkInput), canonicalInput(sameInput))
 assert.equal(enrichmentLookupHmac(networkInput).equals(enrichmentLookupHmac(sameInput)), true)
+const variedInput = inputForNetwork({
+  ...network,
+  stationCount: 9,
+  capabilities: '[ESS]',
+  security: 'open',
+  channelWidthMhz: 80,
+})
+assert.ok(variedInput)
+assert.equal(enrichmentIdentity(networkInput), enrichmentIdentity(variedInput))
+assert.equal(enrichmentIdentityHmac(networkInput).equals(enrichmentIdentityHmac(variedInput)), true)
+assert.equal(enrichmentLookupHmac(networkInput).equals(enrichmentLookupHmac(variedInput)), false)
 const serializedInput = JSON.stringify(networkInput)
 assert.equal(serializedInput.includes(network.bssid), false)
 assert.match(serializedInput, /WPA2-PSK-CCMP/)
@@ -384,6 +399,7 @@ let workerFailures = 0
 let workerCompletions = 0
 const fakeStore = {
   enqueueEnrichmentBackfill: async () => 1,
+  pruneDeepSeekCalls: async () => undefined,
   claimEnrichmentJob: async () => {
     workerClaims += 1
     if (workerClaims > 2) return null
@@ -467,9 +483,183 @@ const responsesRequest = requests.find((request) => request.url.endsWith('/respo
 const responsesInput = String((responsesRequest?.body as { input?: string } | undefined)?.input ?? '')
 assert.ok(responsesInput.includes(pocUrl))
 assert.equal(responsesInput.includes('Public exploit reference for CVE-2025-1234'), false)
+assert.equal(responsesInput.includes('WPA2-PSK-CCMP'), false)
+assert.equal(responsesInput.includes('stationCount'), false)
+assert.equal(responsesInput.includes('identification hints'), false)
 
 blankResponse = true
 await assert.rejects(() => client.enrich(networkInput), /no structured output/)
+
+class MemoryCallCache implements DeepSeekCallCache {
+  readonly entries = new Map<string, unknown>()
+  readonly puts: DeepSeekCallKind[] = []
+
+  async get(kind: DeepSeekCallKind, request: unknown): Promise<unknown | null> {
+    const key = `${kind}:${JSON.stringify(request)}`
+    return this.entries.has(key) ? this.entries.get(key) ?? null : null
+  }
+
+  async put(kind: DeepSeekCallKind, request: unknown, response: unknown): Promise<void> {
+    this.puts.push(kind)
+    this.entries.set(`${kind}:${JSON.stringify(request)}`, response)
+  }
+}
+
+blankResponse = true
+const callCache = new MemoryCallCache()
+const lookups: EnrichmentLookupRecord[] = []
+const cachedClient = new DeepSeekEnrichmentClient({
+  apiKey: 'test-key',
+  fetchImpl: mockFetch,
+  now: () => now,
+  cache: callCache,
+  recordLookup: async (record) => {
+    lookups.push(record)
+  },
+})
+const responsePuts = () => callCache.puts.filter((kind) => kind === 'response').length
+await assert.rejects(() => cachedClient.enrich(networkInput), /no structured output/)
+assert.equal(responsePuts(), 0)
+const failedLookup = lookups.at(-1)
+assert.equal(failedLookup?.outcome, 'failed')
+assert.equal(failedLookup?.calls.filter((call) => call.kind === 'search').length, 3)
+assert.equal(failedLookup?.calls.find((call) => call.kind === 'response')?.ok, false)
+assert.equal(failedLookup?.calls.find((call) => call.kind === 'response')?.cacheHit, false)
+assert.ok(failedLookup?.calls.some((call) => call.kind === 'search' && call.target.includes('official support')))
+assert.ok(failedLookup?.calls.some((call) => call.kind === 'fetch' && call.target === supportUrl))
+
+blankResponse = false
+const beforeRecovery = requests.length
+await cachedClient.enrich(networkInput)
+assert.equal(requests.length - beforeRecovery, 1)
+assert.ok(requests.at(-1)?.url.endsWith('/responses'))
+assert.equal(responsePuts(), 1)
+const recovered = lookups.at(-1)
+assert.equal(recovered?.outcome, 'complete')
+assert.ok(recovered?.calls.filter((call) => call.kind === 'search').every((call) => call.cacheHit))
+assert.ok(recovered?.calls.some((call) => call.kind === 'fetch' && call.target === supportUrl && call.cacheHit))
+
+const beforeRepeat = requests.length
+await cachedClient.enrich(variedInput)
+assert.equal(requests.length, beforeRepeat)
+const repeated = lookups.at(-1)
+assert.equal(repeated?.outcome, 'complete')
+assert.equal(repeated?.identity, enrichmentIdentity(networkInput))
+assert.equal(repeated?.input.stationCount, 9)
+assert.ok(repeated?.calls.every((call) => call.cacheHit))
+assert.equal(repeated?.calls.filter((call) => call.kind === 'search').length, 3)
+assert.equal(repeated?.calls.find((call) => call.kind === 'response')?.target, 'responses')
+
+const sealedNetwork = encryptJson(network)
+const resultRows = new Map<string, { lookup_hmac: Buffer; payload: Buffer; nonce: Buffer }>()
+const callRows = new Map<string, { payload: Buffer; nonce: Buffer; expires_at: Date }>()
+const lookupRows = new Map<string, { payload: Buffer; nonce: Buffer }>()
+const jobInserts: { sql: string; params: unknown[] }[] = []
+const routingDb = {
+  query: async (sql: string, params: unknown[] = []) => {
+    if (sql.includes('INSERT INTO enrichment_jobs')) {
+      jobInserts.push({ sql, params })
+      const current = params[0] as Buffer
+      const legacy = params[3] as Buffer
+      if (resultRows.has(current.toString('hex')) || resultRows.has(legacy.toString('hex'))) return { rowCount: 0, rows: [] }
+      return { rowCount: 1, rows: [] }
+    }
+    if (sql.includes('FROM networks WHERE user_id')) return { rowCount: 1, rows: [sealedNetwork] }
+    if (sql.includes('FROM enrichment_results')) return { rowCount: resultRows.size, rows: [...resultRows.values()] }
+    if (sql.includes('INSERT INTO deepseek_calls')) {
+      callRows.set((params[0] as Buffer).toString('hex'), {
+        payload: params[2] as Buffer,
+        nonce: params[3] as Buffer,
+        expires_at: params[4] as Date,
+      })
+      return { rowCount: 1, rows: [] }
+    }
+    if (sql.includes('DELETE FROM deepseek_calls')) {
+      for (const [key, row] of callRows) {
+        if (row.expires_at <= new Date()) callRows.delete(key)
+      }
+      return { rowCount: 0, rows: [] }
+    }
+    if (sql.includes('FROM deepseek_calls')) {
+      const row = callRows.get((params[0] as Buffer).toString('hex'))
+      if (!row || row.expires_at <= new Date()) return { rowCount: 0, rows: [] }
+      return { rowCount: 1, rows: [row] }
+    }
+    if (sql.includes('INSERT INTO enrichment_lookups')) {
+      lookupRows.set((params[0] as Buffer).toString('hex'), {
+        payload: params[1] as Buffer,
+        nonce: params[2] as Buffer,
+      })
+      return { rowCount: 1, rows: [] }
+    }
+    return { rowCount: 0, rows: [] }
+  },
+}
+const routingStore = new Store(routingDb as never, {} as never)
+const variedNetwork: NetworkRecord = {
+  ...network,
+  stationCount: 9,
+  capabilities: '[ESS]',
+  security: 'open',
+  channelWidthMhz: 80,
+}
+const queued = await routingStore.enqueueEnrichmentRecords([network, variedNetwork], [])
+assert.equal(queued, 1)
+assert.equal(jobInserts.length, 1)
+assert.match(jobInserts[0].sql, /lookup_hmac = \$4/)
+assert.equal((jobInserts[0].params[0] as Buffer).equals(enrichmentIdentityHmac(networkInput)), true)
+assert.equal((jobInserts[0].params[3] as Buffer).equals(enrichmentLookupHmac(variedInput)), true)
+
+const legacy = enrichmentLookupHmac(networkInput)
+const sealedEnrichment = encryptJson(enrichment)
+resultRows.set(legacy.toString('hex'), {
+  lookup_hmac: legacy,
+  payload: sealedEnrichment.payload,
+  nonce: sealedEnrichment.nonce,
+})
+assert.equal(await routingStore.enqueueEnrichmentRecords([network], []), 0)
+const attached = await routingStore.catalog('00000000-0000-0000-0000-000000000001')
+assert.equal(attached[0]?.enrichment?.manufacturer, 'HP')
+assert.equal(attached[0]?.enrichment?.summary, enrichment.summary)
+
+const identity = enrichmentIdentityHmac(networkInput)
+const shared = encryptJson({ ...enrichment, summary: 'shared identity' })
+resultRows.set(identity.toString('hex'), {
+  lookup_hmac: identity,
+  payload: shared.payload,
+  nonce: shared.nonce,
+})
+assert.equal(await routingStore.enqueueEnrichmentRecords([variedNetwork], []), 0)
+const preferred = await routingStore.catalog('00000000-0000-0000-0000-000000000001')
+assert.equal(preferred[0]?.enrichment?.summary, 'shared identity')
+
+const searchBody = { results: [{ url: supportUrl }] }
+await routingStore.writeDeepSeekCall('search', { query: 'hp support', count: 8 }, searchBody)
+const cachedSearch = await routingStore.readDeepSeekCall('search', { count: 8, query: 'hp support' })
+assert.deepEqual(cachedSearch, searchBody)
+const storedCall = [...callRows.values()][0]
+assert.ok(storedCall)
+storedCall.expires_at = new Date(Date.now() - 1000)
+assert.equal(await routingStore.readDeepSeekCall('search', { query: 'hp support', count: 8 }), null)
+await routingStore.pruneDeepSeekCalls()
+assert.equal(callRows.size, 0)
+
+await routingStore.saveEnrichmentLookup(identity, {
+  identity: enrichmentIdentity(networkInput),
+  input: networkInput,
+  model: 'deepseek-flash',
+  startedAt: now.toISOString(),
+  finishedAt: now.toISOString(),
+  outcome: 'complete',
+  error: null,
+  calls: [{ kind: 'search', target: '"hp" official support firmware driver', cacheHit: true, ok: true, at: now.toISOString() }],
+})
+const savedLookup = lookupRows.get(identity.toString('hex'))
+assert.ok(savedLookup)
+const decodedLookup = decryptJson<EnrichmentLookupRecord>(savedLookup.payload, savedLookup.nonce)
+assert.equal(decodedLookup.outcome, 'complete')
+assert.equal(decodedLookup.calls[0]?.cacheHit, true)
+assert.match(decodedLookup.calls[0]?.target ?? '', /official support/)
 
 function jsonResponse(value: unknown): Response {
   return new Response(JSON.stringify(value), {

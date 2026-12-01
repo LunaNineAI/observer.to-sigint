@@ -107,6 +107,33 @@ export function canonicalInput(input: EnrichmentInput): string {
   })
 }
 
+export function enrichmentIdentity(input: EnrichmentInput): string {
+  return JSON.stringify({
+    kind: input.kind,
+    title: input.title.toLowerCase(),
+    vendorOuis: [...input.vendorOuis].sort(),
+    serviceUuids: [...input.serviceUuids].sort(),
+    wifiStandard: input.wifiStandard?.toLowerCase() ?? null,
+    addressType: input.addressType,
+  })
+}
+
+/** Fields sent to DeepSeek. Station count, capabilities, security, and channel width stay local. */
+export function researchInput(input: EnrichmentInput): EnrichmentInput {
+  return {
+    kind: input.kind,
+    title: input.title,
+    vendorOuis: [...input.vendorOuis].sort(),
+    serviceUuids: [...input.serviceUuids].sort(),
+    wifiStandard: input.wifiStandard ?? null,
+    addressType: input.addressType ?? null,
+  }
+}
+
 export function enrichmentLookupHmac(input: EnrichmentInput): Buffer {
   return bssidHmac(`device-enrichment:v1:${canonicalInput(input)}`)
+}
+
+export function enrichmentIdentityHmac(input: EnrichmentInput): Buffer {
+  return bssidHmac(`device-enrichment:v2:${enrichmentIdentity(input)}`)
 }

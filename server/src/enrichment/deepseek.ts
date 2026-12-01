@@ -18,7 +18,8 @@ import type {
   VulnerabilityArtifact,
   VulnerabilitySeverity,
 } from '../types.js'
-import type { EnrichmentInput } from './input.js'
+import type { DeepSeekCallCache, EnrichmentCallTrace, EnrichmentLookupRecord } from './cache.js'
+import { enrichmentIdentity, researchInput, type EnrichmentInput } from './input.js'
 
 interface DeepSeekOptions {
   apiKey: string
@@ -26,6 +27,8 @@ interface DeepSeekOptions {
   baseUrl?: string
   fetchImpl?: typeof fetch
   now?: () => Date
+  cache?: DeepSeekCallCache
+  recordLookup?: (record: EnrichmentLookupRecord) => Promise<void>
 }
 
 interface SearchResult {
@@ -545,6 +548,8 @@ export class DeepSeekEnrichmentClient {
   private readonly baseUrl: string
   private readonly fetchImpl: typeof fetch
   private readonly now: () => Date
+  private readonly cache: DeepSeekCallCache | null
+  private readonly recordLookup: ((record: EnrichmentLookupRecord) => Promise<void>) | null
 
   constructor(options: DeepSeekOptions) {
     if (!options.apiKey.trim()) throw new Error('DEEPSEEK_API_KEY is required')
@@ -553,13 +558,30 @@ export class DeepSeekEnrichmentClient {
     this.baseUrl = (options.baseUrl?.trim() || 'https://api.deepseek.com').replace(/\/$/, '')
     this.fetchImpl = options.fetchImpl ?? fetch
     this.now = options.now ?? (() => new Date())
+    this.cache = options.cache ?? null
+    this.recordLookup = options.recordLookup ?? null
   }
 
   async enrich(input: EnrichmentInput): Promise<DeviceEnrichment> {
+    const startedAt = this.now().toISOString()
+    const calls: EnrichmentCallTrace[] = []
+    try {
+      const enrichment = await this.research(input, calls)
+      await this.persistLookup(input, startedAt, 'complete', null, calls)
+      return enrichment
+    } catch (error) {
+      await this.persistLookup(input, startedAt, 'failed', error, calls).catch(() => {
+        console.error('failed to save enrichment lookup')
+      })
+      throw error
+    }
+  }
+
+  private async research(input: EnrichmentInput, calls: EnrichmentCallTrace[]): Promise<DeviceEnrichment> {
     const searches = await Promise.all([
-      this.search(searchQuery(input.title, 'official support firmware driver'), 'support'),
-      this.search(searchQuery(input.title, 'security advisory CVE NVD'), 'advisory'),
-      this.search(searchQuery(input.title, 'CISA KEV public exploit PoC'), 'exploit'),
+      this.search(searchQuery(input.title, 'official support firmware driver'), 'support', calls),
+      this.search(searchQuery(input.title, 'security advisory CVE NVD'), 'advisory', calls),
+      this.search(searchQuery(input.title, 'CISA KEV public exploit PoC'), 'exploit', calls),
     ])
     const byUrl = new Map<string, ResearchHit>()
     for (const hit of searches.flat()) {
@@ -576,11 +598,11 @@ export class DeepSeekEnrichmentClient {
         return priority(left) - priority(right) || (right.authority ?? 0) - (left.authority ?? 0)
       })
       .slice(0, 5)
-    const fetched = await Promise.allSettled(fetchable.map((hit) => this.fetchPage(hit.url)))
+    const fetched = await Promise.allSettled(fetchable.map((hit) => this.fetchPage(hit.url, calls)))
     const pages = fetched.flatMap((result) => result.status === 'fulfilled' ? [result.value] : [])
 
     const evidence = {
-      device: input,
+      device: researchInput(input),
       searchResults: hits.slice(0, 15).map((hit) => ({
         queryKind: hit.queryKind,
         title: compact(hit.title, 300),
@@ -595,10 +617,10 @@ export class DeepSeekEnrichmentClient {
         content: page.content.slice(0, 8000),
       })),
     }
-    const response = await this.requestJson<unknown>('/responses', {
+    const responseBody = {
       model: this.model,
       instructions: SYSTEM_INSTRUCTIONS,
-      input: `Research this device using only the JSON evidence below. capabilities, security, channel width, and station count are identification hints. A hardware address is not included.\n${JSON.stringify(evidence)}`,
+      input: `Research this device using only the JSON evidence below. A hardware address is not included.\n${JSON.stringify(evidence)}`,
       max_output_tokens: 12_000,
       text: {
         format: {
@@ -607,28 +629,60 @@ export class DeepSeekEnrichmentClient {
           schema: RESPONSE_SCHEMA,
         },
       },
-    })
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(responseOutputText(response)) as unknown
-    } catch (error) {
-      throw new Error(`DeepSeek returned invalid JSON: ${error instanceof Error ? error.message : 'parse failed'}`)
     }
-    return validateEnrichment(parsed, {
-      input,
-      hits,
-      pages,
-      model: this.model,
-      now: this.now(),
-    })
+    const at = this.now().toISOString()
+    let responseHit = false
+    let response: unknown
+    let cached: unknown = null
+    if (this.cache) {
+      try {
+        cached = await this.cache.get('response', responseBody)
+      } catch {
+        console.error('failed to read a DeepSeek call cache')
+      }
+    }
+    try {
+      if (cached != null) {
+        response = cached
+        responseHit = true
+      } else {
+        response = await this.fetchJson<unknown>('/responses', responseBody)
+      }
+      calls.push({ kind: 'response', target: 'responses', cacheHit: responseHit, ok: true, at })
+      const parsed = JSON.parse(responseOutputText(response)) as unknown
+      const enrichment = validateEnrichment(parsed, {
+        input,
+        hits,
+        pages,
+        model: this.model,
+        now: this.now(),
+      })
+      if (!responseHit && this.cache) {
+        await this.cache.put('response', responseBody, response).catch(() => {
+          console.error('failed to cache a DeepSeek response')
+        })
+      }
+      return enrichment
+    } catch (error) {
+      const recorded = [...calls].reverse().find((call) => call.kind === 'response')
+      if (recorded) recorded.ok = false
+      else calls.push({ kind: 'response', target: 'responses', cacheHit: false, ok: false, at })
+      throw error
+    }
   }
 
-  private async search(query: string, queryKind: ResearchHit['queryKind']): Promise<ResearchHit[]> {
-    const body = await this.requestJson<{ results?: SearchResult[] }>('/v1/tools/search', {
+  private async search(
+    query: string,
+    queryKind: ResearchHit['queryKind'],
+    calls: EnrichmentCallTrace[],
+  ): Promise<ResearchHit[]> {
+    const body = await this.cachedJson<{ results?: SearchResult[] }>(
+      '/v1/tools/search',
+      { query, count: 8, need_content: false },
+      'search',
       query,
-      count: 8,
-      need_content: false,
-    })
+      calls,
+    )
     return (Array.isArray(body.results) ? body.results : []).flatMap((result) => {
       const url = canonicalUrl(result.url)
       if (!url) return []
@@ -647,8 +701,14 @@ export class DeepSeekEnrichmentClient {
     })
   }
 
-  private async fetchPage(url: string): Promise<FetchedPage> {
-    const body = await this.requestJson<{ title?: unknown; content?: unknown }>('/v1/tools/fetch', { url })
+  private async fetchPage(url: string, calls: EnrichmentCallTrace[]): Promise<FetchedPage> {
+    const body = await this.cachedJson<{ title?: unknown; content?: unknown }>(
+      '/v1/tools/fetch',
+      { url },
+      'fetch',
+      url,
+      calls,
+    )
     return {
       title: compact(body.title, 300) ?? new URL(url).hostname,
       url,
@@ -656,7 +716,41 @@ export class DeepSeekEnrichmentClient {
     }
   }
 
-  private async requestJson<T>(path: string, body: unknown): Promise<T> {
+  private async cachedJson<T>(
+    path: string,
+    body: unknown,
+    kind: EnrichmentCallTrace['kind'],
+    target: string,
+    calls: EnrichmentCallTrace[],
+  ): Promise<T> {
+    const at = this.now().toISOString()
+    if (this.cache) {
+      try {
+        const cached = await this.cache.get(kind, body)
+        if (cached != null) {
+          calls.push({ kind, target, cacheHit: true, ok: true, at })
+          return cached as T
+        }
+      } catch {
+        console.error('failed to read a DeepSeek call cache')
+      }
+    }
+    try {
+      const value = await this.fetchJson<T>(path, body)
+      if (this.cache) {
+        await this.cache.put(kind, body, value).catch(() => {
+          console.error('failed to cache a DeepSeek call')
+        })
+      }
+      calls.push({ kind, target, cacheHit: false, ok: true, at })
+      return value
+    } catch (error) {
+      calls.push({ kind, target, cacheHit: false, ok: false, at })
+      throw error
+    }
+  }
+
+  private async fetchJson<T>(path: string, body: unknown): Promise<T> {
     const response = await this.fetchImpl(`${this.baseUrl}${path}`, {
       method: 'POST',
       headers: {
@@ -671,5 +765,26 @@ export class DeepSeekEnrichmentClient {
       throw new Error(`DeepSeek request failed (${response.status})${detail ? `: ${detail}` : ''}`)
     }
     return response.json() as Promise<T>
+  }
+
+  private async persistLookup(
+    input: EnrichmentInput,
+    startedAt: string,
+    outcome: EnrichmentLookupRecord['outcome'],
+    error: unknown,
+    calls: EnrichmentCallTrace[],
+  ): Promise<void> {
+    if (!this.recordLookup) return
+    const message = error instanceof Error ? error.message.slice(0, 500) : null
+    await this.recordLookup({
+      identity: enrichmentIdentity(input),
+      input,
+      model: this.model,
+      startedAt,
+      finishedAt: this.now().toISOString(),
+      outcome,
+      error: outcome === 'failed' ? message ?? 'device enrichment failed' : null,
+      calls,
+    })
   }
 }

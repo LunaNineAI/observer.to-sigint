@@ -91,6 +91,26 @@ CREATE TABLE IF NOT EXISTS enrichment_results (
 CREATE INDEX IF NOT EXISTS enrichment_results_refresh
   ON enrichment_results (refresh_after);
 
+CREATE TABLE IF NOT EXISTS deepseek_calls (
+  call_hmac bytea PRIMARY KEY,
+  kind text NOT NULL CHECK (kind IN ('search', 'fetch', 'response')),
+  payload bytea NOT NULL,
+  nonce bytea NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS deepseek_calls_expires
+  ON deepseek_calls (expires_at);
+
+CREATE TABLE IF NOT EXISTS enrichment_lookups (
+  lookup_hmac bytea PRIMARY KEY,
+  payload bytea NOT NULL,
+  nonce bytea NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
 ALTER TABLE users ADD COLUMN IF NOT EXISTS born_payload bytea;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS born_nonce bytea;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS tos_version text;

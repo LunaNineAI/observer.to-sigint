@@ -15,6 +15,7 @@ import { askAccount } from './ask.js'
 import { acceptWebhook, startCheckout, startPortal } from './billing.js'
 import { asOwnedDevice, asOwnedLan, asPlaceFilter } from './intake.js'
 import { DeepSeekEnrichmentClient } from './enrichment/deepseek.js'
+import { enrichmentIdentityHmac } from './enrichment/input.js'
 import { EnrichmentWorker } from './enrichment/worker.js'
 import { lookupPlace } from './geocode.js'
 import { ApiError } from './http.js'
@@ -884,6 +885,11 @@ async function main(): Promise<void> {
       new DeepSeekEnrichmentClient({
         apiKey: deepSeekKey,
         model: process.env.DEEPSEEK_MODEL,
+        cache: {
+          get: (kind, request) => store.readDeepSeekCall(kind, request),
+          put: (kind, request, response) => store.writeDeepSeekCall(kind, request, response),
+        },
+        recordLookup: (record) => store.saveEnrichmentLookup(enrichmentIdentityHmac(record.input), record),
       }),
       {
         refreshDays: Number(process.env.ENRICHMENT_REFRESH_DAYS ?? 30),

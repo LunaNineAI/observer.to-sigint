@@ -24,7 +24,10 @@ import { cellKeyOf, collapseCells, collapseDevices, mergeCell, mergeDevice } fro
 import { collapseScan, mergeRecord, normalizeBssid } from './merge.js'
 import { inferScene, pingFrom, stripPing, trimHistory } from '../../shared/scene.js'
 import { DEFAULT_RADIUS_M, timingFor } from './dwell.js'
+import type { DeepSeekCallKind, EnrichmentLookupRecord } from './enrichment/cache.js'
+import { deepSeekCallHmac } from './enrichment/cache.js'
 import {
+  enrichmentIdentityHmac,
   enrichmentLookupHmac,
   inputForDevice,
   inputForNetwork,
@@ -480,7 +483,7 @@ export class Store {
     const enrichments = await this.enrichmentResultMap()
     return records.map((record) => {
       const input = inputForNetwork(record)
-      const enrichment = input ? enrichments.get(enrichmentLookupHmac(input).toString('hex')) ?? null : null
+      const enrichment = input ? this.enrichmentFor(input, enrichments) : null
       return { ...record, enrichment }
     })
   }
@@ -498,7 +501,7 @@ export class Store {
     const enrichments = await this.enrichmentResultMap()
     return records.map((record) => {
       const input = inputForDevice(record)
-      const enrichment = input ? enrichments.get(enrichmentLookupHmac(input).toString('hex')) ?? null : null
+      const enrichment = input ? this.enrichmentFor(input, enrichments) : null
       return { ...record, enrichment }
     })
   }
@@ -517,6 +520,12 @@ export class Store {
       [userId],
     )
     return result.rows.map(asCell)
+  }
+
+  private enrichmentFor(input: EnrichmentInput, enrichments: Map<string, DeviceEnrichment>): DeviceEnrichment | null {
+    return enrichments.get(enrichmentIdentityHmac(input).toString('hex'))
+      ?? enrichments.get(enrichmentLookupHmac(input).toString('hex'))
+      ?? null
   }
 
   private async enrichmentResultMap(): Promise<Map<string, DeviceEnrichment>> {
@@ -539,7 +548,7 @@ export class Store {
       ...networks.map(inputForNetwork),
       ...devices.map(inputForDevice),
     ].filter((input): input is EnrichmentInput => input != null)
-    const unique = new Map(inputs.map((input) => [enrichmentLookupHmac(input).toString('hex'), input]))
+    const unique = new Map(inputs.map((input) => [enrichmentIdentityHmac(input).toString('hex'), input]))
     let queued = 0
     for (const input of unique.values()) {
       if (await this.enqueueEnrichmentInput(input)) queued += 1
@@ -556,7 +565,8 @@ export class Store {
   }
 
   private async enqueueEnrichmentInput(input: EnrichmentInput): Promise<boolean> {
-    const lookupHmac = enrichmentLookupHmac(input)
+    const lookupHmac = enrichmentIdentityHmac(input)
+    const legacyHmac = enrichmentLookupHmac(input)
     const sealed = encryptJson(input)
     const result = await this.db.query(
       `INSERT INTO enrichment_jobs (
@@ -566,6 +576,10 @@ export class Store {
        WHERE NOT EXISTS (
          SELECT 1 FROM enrichment_results
          WHERE lookup_hmac = $1 AND refresh_after > now()
+       )
+       AND NOT EXISTS (
+         SELECT 1 FROM enrichment_results
+         WHERE lookup_hmac = $4 AND refresh_after > now()
        )
        ON CONFLICT (lookup_hmac) DO UPDATE
        SET payload = EXCLUDED.payload,
@@ -578,7 +592,7 @@ export class Store {
            updated_at = now()
        WHERE enrichment_jobs.status = 'failed'
          AND enrichment_jobs.updated_at < now() - interval '1 day'`,
-      [lookupHmac, sealed.payload, sealed.nonce],
+      [lookupHmac, sealed.payload, sealed.nonce, legacyHmac],
     )
     return (result.rowCount ?? 0) > 0
   }
@@ -712,6 +726,61 @@ export class Store {
        WHERE lookup_hmac = $1`,
       [lookupHmac, availableAt, message],
     )
+  }
+
+  async readDeepSeekCall(kind: DeepSeekCallKind, request: unknown): Promise<unknown | null> {
+    const result = await this.db.query<{ payload: Buffer; nonce: Buffer }>(
+      `SELECT payload, nonce
+       FROM deepseek_calls
+       WHERE call_hmac = $1 AND kind = $2 AND expires_at > now()`,
+      [deepSeekCallHmac(kind, request), kind],
+    )
+    const row = result.rows[0]
+    if (!row) return null
+    try {
+      return decryptJson<unknown>(row.payload, row.nonce)
+    } catch {
+      console.error('failed to decrypt a DeepSeek call')
+      return null
+    }
+  }
+
+  async writeDeepSeekCall(kind: DeepSeekCallKind, request: unknown, response: unknown): Promise<void> {
+    const sealed = encryptJson(response)
+    const expiresAt = new Date(Date.now() + this.deepSeekCacheDays() * 86_400_000)
+    await this.db.query(
+      `INSERT INTO deepseek_calls (call_hmac, kind, payload, nonce, created_at, expires_at)
+       VALUES ($1, $2, $3, $4, now(), $5)
+       ON CONFLICT (call_hmac) DO UPDATE
+       SET kind = EXCLUDED.kind,
+           payload = EXCLUDED.payload,
+           nonce = EXCLUDED.nonce,
+           created_at = now(),
+           expires_at = EXCLUDED.expires_at`,
+      [deepSeekCallHmac(kind, request), kind, sealed.payload, sealed.nonce, expiresAt],
+    )
+  }
+
+  async pruneDeepSeekCalls(): Promise<void> {
+    await this.db.query('DELETE FROM deepseek_calls WHERE expires_at <= now()')
+  }
+
+  async saveEnrichmentLookup(lookupHmac: Buffer, record: EnrichmentLookupRecord): Promise<void> {
+    const sealed = encryptJson(record)
+    await this.db.query(
+      `INSERT INTO enrichment_lookups (lookup_hmac, payload, nonce, created_at, updated_at)
+       VALUES ($1, $2, $3, now(), now())
+       ON CONFLICT (lookup_hmac) DO UPDATE
+       SET payload = EXCLUDED.payload,
+           nonce = EXCLUDED.nonce,
+           updated_at = now()`,
+      [lookupHmac, sealed.payload, sealed.nonce],
+    )
+  }
+
+  private deepSeekCacheDays(): number {
+    const value = Number(process.env.ENRICHMENT_REFRESH_DAYS ?? 30)
+    return Number.isFinite(value) ? Math.max(1, Math.min(365, Math.round(value))) : 30
   }
 
   async enrichmentStatus(enabled: boolean): Promise<EnrichmentQueueStatus> {
