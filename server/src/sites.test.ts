@@ -192,16 +192,20 @@ const stayed = visit(claimed, 10, [{ bssid: 'aa:bb:cc:dd:ee:02', ssid: 'Office',
 assert.equal(stayed.radios.find((radio) => radio.bssid === 'aa:bb:cc:dd:ee:01')?.departedAt, null)
 assert.equal(stayed.radios.find((radio) => radio.bssid === 'aa:bb:cc:dd:ee:01')?.misses, 0)
 
-const stranger = visit(office, 0, [
-  { bssid: 'b0:11:22:33:44:55', ssid: 'Office', security: 'open', channel: 1 },
-  { bssid: 'aa:bb:cc:dd:ee:11', ssid: 'Guest', security: 'wpa2', channel: 11 },
-])
+const strangerHeard = [
+  { bssid: 'b0:11:22:33:44:55', ssid: 'Office', security: 'open' as const, channel: 1 },
+  { bssid: 'aa:bb:cc:dd:ee:11', ssid: 'Guest', security: 'wpa2' as const, channel: 11 },
+]
+const strangerOnce = visit(office, 0, strangerHeard)
+assert.equal(strangerOnce.events.some((event) => event.kind === 'evil_twin'), false)
+assert.equal(strangerOnce.events.some((event) => event.kind === 'open'), false)
+assert.equal(reviewSiteEvents(strangerOnce, null).some((event) => event.kind === 'arrived' && event.bssid === 'aa:bb:cc:dd:ee:11'), true)
+const stranger = visit(strangerOnce, 1, strangerHeard)
 const twin = stranger.events.find((event) => event.kind === 'evil_twin')
 assert.equal(twin?.severity, 'critical')
 assert.equal(twin?.bssid, 'b0:11:22:33:44:55')
 assert.equal(stranger.events.some((event) => event.kind === 'evil_twin' && event.bssid === 'aa:bb:cc:dd:ee:11'), false)
 assert.equal(stranger.events.some((event) => event.kind === 'open' && event.bssid === 'b0:11:22:33:44:55'), true)
-assert.equal(reviewSiteEvents(stranger, null).some((event) => event.kind === 'arrived' && event.bssid === 'aa:bb:cc:dd:ee:11'), true)
 
 const hidden = visit(office, 0, [{ bssid: 'aa:bb:cc:dd:ee:12', ssid: '', security: 'wpa2' }])
 assert.equal(hidden.events.some((event) => event.kind === 'evil_twin'), false)
@@ -217,6 +221,12 @@ const shifted = visit(claimed, 10, [{ bssid: 'aa:bb:cc:dd:ee:01', ssid: 'Office'
 assert.equal(shifted.events.some((event) => event.kind === 'channel' && event.bssid === 'aa:bb:cc:dd:ee:01'), true)
 const held = visit(shifted, 12, [{ bssid: 'aa:bb:cc:dd:ee:01', ssid: 'Office', security: 'wpa2', channel: 11 }])
 assert.equal(held.events.filter((event) => event.kind === 'channel').length, 1)
+assert.equal(held.events.some((event) => event.kind === 'unstable'), false)
+const hopped = visit(held, 14, [{ bssid: 'aa:bb:cc:dd:ee:01', ssid: 'Office', security: 'wpa2', channel: 6 }])
+const unstable = hopped.events.find((event) => event.kind === 'unstable')
+assert.equal(unstable?.severity, 'critical')
+assert.match(unstable?.detail ?? '', /heard on a new channel again this walk/)
+assert.equal(hopped.events.filter((event) => event.kind === 'channel').length, 1)
 
 const weaker = visit(claimed, 10, [{ bssid: 'aa:bb:cc:dd:ee:01', ssid: 'Office', security: 'wpa', channel: 6 }])
 assert.equal(weaker.events.some((event) => event.severity === 'critical'), false)
@@ -240,6 +250,31 @@ assert.equal(left?.departedAt, at)
 assert.equal(presence.events.some((event) => event.kind === 'departed' && event.bssid === 'aa:bb:cc:dd:ee:01'), true)
 assert.equal(reviewSiteEvents(presence, null).some((event) => event.kind === 'departed'), true)
 
+let alone = visit(office, 0, [{ bssid: 'aa:bb:cc:dd:ee:01', ssid: 'Office', security: 'wpa2', channel: 6 }])
+alone = visit(alone, 31, [{ bssid: 'aa:bb:cc:dd:ee:11', ssid: 'Guest', security: 'wpa2', channel: 11 }])
+alone = visit(alone, 62, [{ bssid: 'aa:bb:cc:dd:ee:11', ssid: 'Guest', security: 'wpa2', channel: 11 }])
+assert.equal(alone.radios.find((radio) => radio.bssid === 'aa:bb:cc:dd:ee:01')?.misses, 1)
+assert.equal(alone.events.some((event) => event.kind === 'interference'), false)
+alone = visit(alone, 93, [{ bssid: 'aa:bb:cc:dd:ee:11', ssid: 'Guest', security: 'wpa2', channel: 11 }])
+assert.equal(alone.radios.find((radio) => radio.bssid === 'aa:bb:cc:dd:ee:01')?.departedAt, at)
+
+let shared = visit(office, 0, [
+  { bssid: 'aa:bb:cc:dd:ee:01', ssid: 'Office', security: 'wpa2', channel: 6 },
+  { bssid: 'aa:bb:cc:dd:ee:11', ssid: 'Guest', security: 'wpa2', channel: 6 },
+])
+shared = visit(shared, 31, [{ bssid: 'aa:bb:cc:dd:ee:21', ssid: 'Cafe', security: 'wpa2', channel: 11 }])
+shared = visit(shared, 62, [{ bssid: 'aa:bb:cc:dd:ee:21', ssid: 'Cafe', security: 'wpa2', channel: 11 }])
+const blocked = shared.events.find((event) => event.kind === 'interference')
+assert.equal(blocked?.severity, 'review')
+assert.match(blocked?.detail ?? '', /channel 6/)
+assert.match(blocked?.detail ?? '', /other channels were heard/)
+assert.equal(shared.radios.find((radio) => radio.bssid === 'aa:bb:cc:dd:ee:01')?.departedAt, null)
+assert.equal(shared.radios.find((radio) => radio.bssid === 'aa:bb:cc:dd:ee:01')?.misses, 0)
+assert.equal(reviewSiteEvents(shared, null).some((event) => event.kind === 'interference'), true)
+shared = visit(shared, 93, [{ bssid: 'aa:bb:cc:dd:ee:21', ssid: 'Cafe', security: 'wpa2', channel: 11 }])
+assert.equal(shared.events.filter((event) => event.kind === 'interference').length, 1)
+assert.equal(shared.radios.find((radio) => radio.bssid === 'aa:bb:cc:dd:ee:01')?.departedAt, null)
+
 const returned = visit(presence, 124, [{ bssid: 'aa:bb:cc:dd:ee:01', ssid: 'Office', security: 'wpa2', channel: 6 }])
 const back = returned.radios.find((radio) => radio.bssid === 'aa:bb:cc:dd:ee:01')
 assert.equal(back?.departedAt, null)
@@ -261,7 +296,7 @@ const roundTrip = asStoredSite(stranger.id, JSON.parse(JSON.stringify(stranger))
 assert.equal(roundTrip?.events.some((event) => event.kind === 'evil_twin'), true)
 
 let guest = visit(office, 0, [{ bssid: 'aa:bb:cc:dd:ee:11', ssid: 'Guest', security: 'wpa2', channel: 11, rssi: -70 }])
-assert.equal(guest.events.some((event) => event.kind === 'unclaimed' && event.severity === 'critical' && event.ssid === 'Guest'), true)
+assert.equal(guest.events.some((event) => event.kind === 'unclaimed'), false)
 guest = observeSite(guest, {
   at: minutesLater(10),
   lat: 47.6204,
@@ -269,6 +304,7 @@ guest = observeSite(guest, {
   heard: [{ bssid: 'aa:bb:cc:dd:ee:11', ssid: 'Guest', security: 'wpa2', channel: 6, rssi: -40 }],
   heardDevices: [],
 })
+assert.equal(guest.events.some((event) => event.kind === 'unclaimed' && event.severity === 'critical' && event.ssid === 'Guest'), true)
 const moved = guest.events.find((event) => event.kind === 'channel' && event.bssid === 'aa:bb:cc:dd:ee:11')
 assert.equal(moved?.severity, 'review')
 assert.equal(reviewSiteEvents(guest, null).some((event) => event.kind === 'channel' && event.severity === 'review'), true)
@@ -278,7 +314,9 @@ assert.equal((guestRadio?.samples ?? []).length, 2)
 const kept = asStoredSite(guest.id, JSON.parse(JSON.stringify(guest)) as unknown)
 assert.equal(kept?.radios.find((radio) => radio.bssid === 'aa:bb:cc:dd:ee:11')?.area?.radiusM, guestRadio?.area?.radiusM)
 
-const cafe = visit(office, 0, [{ bssid: 'aa:bb:cc:dd:ee:21', ssid: 'Cafe', security: 'open', channel: 1 }])
+const cafeOnce = visit(office, 0, [{ bssid: 'aa:bb:cc:dd:ee:21', ssid: 'Cafe', security: 'open', channel: 1 }])
+assert.equal(cafeOnce.events.some((event) => event.kind === 'open_network'), false)
+const cafe = visit(cafeOnce, 1, [{ bssid: 'aa:bb:cc:dd:ee:21', ssid: 'Cafe', security: 'open', channel: 1 }])
 assert.equal(cafe.events.some((event) => event.kind === 'open_network' && event.severity === 'critical'), true)
 assert.equal(cafe.events.some((event) => event.kind === 'open' && event.bssid === 'aa:bb:cc:dd:ee:21'), false)
 
@@ -312,8 +350,19 @@ const quietGuest = observeSite(office, {
 }, guestOften)
 assert.equal(quietGuest.events.some((event) => event.kind === 'unclaimed'), false)
 
-const halfGuest = observeSite(office, {
+const halfOnce = observeSite(office, {
   at,
+  lat: 47.62,
+  lon: -122.35,
+  heard: [{ bssid: 'aa:bb:cc:dd:ee:41', ssid: 'Guest', security: 'wpa2' }],
+  heardDevices: [],
+}, [
+  namedWalk('Guest', '2026-11-01T00:00:00.000Z'),
+  namedWalk('Other', '2026-11-02T00:00:00.000Z'),
+])
+assert.equal(halfOnce.events.some((event) => event.kind === 'unclaimed'), false)
+const halfGuest = observeSite(halfOnce, {
+  at: minutesLater(1),
   lat: 47.62,
   lon: -122.35,
   heard: [{ bssid: 'aa:bb:cc:dd:ee:41', ssid: 'Guest', security: 'wpa2' }],
@@ -339,8 +388,16 @@ assert.equal(quietCafe.events.some((event) => event.kind === 'open_network'), fa
 assert.equal(quietCafe.events.some((event) => event.kind === 'unclaimed'), false)
 
 const officeWalks = [1, 2, 3].map((day) => namedWalk('Office', `2026-11-0${day}T00:00:00.000Z`))
-const familiarTwin = observeSite(office, {
+const familiarOnce = observeSite(office, {
   at,
+  lat: 47.62,
+  lon: -122.35,
+  heard: [{ bssid: 'aa:bb:cc:dd:ee:99', ssid: 'Office', security: 'open', channel: 1 }],
+  heardDevices: [],
+}, officeWalks)
+assert.equal(familiarOnce.events.some((event) => event.kind === 'evil_twin'), false)
+const familiarTwin = observeSite(familiarOnce, {
+  at: minutesLater(1),
   lat: 47.62,
   lon: -122.35,
   heard: [{ bssid: 'aa:bb:cc:dd:ee:99', ssid: 'Office', security: 'open', channel: 1 }],
@@ -415,7 +472,11 @@ assert.equal(rohan.events.filter((event) => event.kind === 'arrived').length, 1)
 assert.equal(rohan.radios.length, 2)
 assert.equal(rohan.events.some((event) => event.kind === 'channel'), false)
 
-const openBand = visit(rohanClaim, 0, [
+const openOnce = visit(rohanClaim, 0, [
+  { bssid: 'fa:d0:0e:bb:d9:52', ssid: 'Routers of Rohan', security: 'open', channel: 44 },
+])
+assert.equal(openOnce.events.some((event) => event.kind === 'open'), false)
+const openBand = visit(openOnce, 1, [
   { bssid: 'fa:d0:0e:bb:d9:52', ssid: 'Routers of Rohan', security: 'open', channel: 44 },
 ])
 assert.equal(openBand.events.some((event) => event.kind === 'evil_twin'), false)
@@ -427,7 +488,7 @@ const both = visit(office, 0, [
   { bssid: 'fa:d0:0e:bb:d9:52', ssid: 'Neighbor', security: 'wpa2', channel: 44 },
 ])
 assert.equal(both.events.filter((event) => event.kind === 'arrived').length, 1)
-assert.equal(both.events.filter((event) => event.kind === 'unclaimed').length, 1)
+assert.equal(both.events.filter((event) => event.kind === 'unclaimed').length, 0)
 assert.equal(both.radios.length, 2)
 const secondLater = visit(both, 10, [
   { bssid: 'fa:d0:0e:bb:d9:52', ssid: 'Neighbor', security: 'wpa2', channel: 44 },
@@ -435,7 +496,11 @@ const secondLater = visit(both, 10, [
 assert.equal(secondLater.events.filter((event) => event.kind === 'arrived').length, 1)
 assert.equal(secondLater.events.filter((event) => event.kind === 'unclaimed').length, 1)
 
-const otherName = visit(rohanClaim, 0, [
+const otherOnce = visit(rohanClaim, 0, [
+  { bssid: 'f2:d0:0e:b4:d9:51', ssid: 'xfinitywifi', security: 'open', channel: 6 },
+])
+assert.equal(otherOnce.events.some((event) => event.kind === 'open_network'), false)
+const otherName = visit(otherOnce, 1, [
   { bssid: 'f2:d0:0e:b4:d9:51', ssid: 'xfinitywifi', security: 'open', channel: 6 },
 ])
 assert.equal(otherName.events.some((event) => event.kind === 'unclaimed' && event.ssid === 'xfinitywifi'), true)
@@ -443,12 +508,12 @@ assert.equal(otherName.events.some((event) => event.kind === 'open_network'), tr
 assert.equal(otherName.events.some((event) => event.kind === 'evil_twin'), false)
 
 let cafeReturn = visit(office, 0, [{ bssid: 'de:ad:be:ef:00:21', ssid: 'Lobby Open', security: 'open', channel: 1 }])
-assert.equal(cafeReturn.events.filter((event) => event.kind === 'open_network').length, 1)
+assert.equal(cafeReturn.events.filter((event) => event.kind === 'open_network').length, 0)
 cafeReturn = visit(cafeReturn, 31, [])
 cafeReturn = visit(cafeReturn, 62, [])
 cafeReturn = visit(cafeReturn, 93, [])
 const cafeBack = visit(cafeReturn, 124, [{ bssid: 'de:ad:be:ef:00:21', ssid: 'Lobby Open', security: 'open', channel: 1 }])
-assert.equal(cafeBack.events.filter((event) => event.kind === 'open_network').length, 1)
+assert.equal(cafeBack.events.filter((event) => event.kind === 'open_network').length, 0)
 assert.equal(cafeBack.events.some((event) => event.detail === 'Heard again after leaving'), false)
 assert.equal(cafeBack.radios.find((radio) => radio.bssid === 'de:ad:be:ef:00:21')?.departedAt, null)
 const cafeStays = visit(cafeBack, 130, [{ bssid: 'de:ad:be:ef:00:21', ssid: 'Lobby Open', security: 'open', channel: 1 }])

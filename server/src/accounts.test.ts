@@ -184,8 +184,11 @@ try {
   const twin = scan('Office', 'aa:bb:cc:dd:ee:77')
   const heardTwin = await store.ingest(userA.id, twin)
   assert.equal(heardTwin.applied, true)
-  assert.equal(heardTwin.evilTwins[0]?.ssid, 'Office')
-  assert.equal(heardTwin.evilTwins[0]?.bssid, 'aa:bb:cc:dd:ee:77')
+  assert.equal(heardTwin.evilTwins.length, 0)
+  const confirmedTwin = await store.ingest(userA.id, scan('Office', 'aa:bb:cc:dd:ee:77'))
+  assert.equal(confirmedTwin.applied, true)
+  assert.equal(confirmedTwin.evilTwins[0]?.ssid, 'Office')
+  assert.equal(confirmedTwin.evilTwins[0]?.bssid, 'aa:bb:cc:dd:ee:77')
   const replay = await store.ingest(userA.id, twin)
   assert.equal(replay.applied, false)
   assert.deepEqual(replay.evilTwins, [])
@@ -207,6 +210,8 @@ try {
     boundary: { kind: 'radius', lat: 47.6205, lon: -122.3493, radiusM: 150 },
     claims: [{ ssid: 'Office', bssid: 'aa:bb:cc:dd:ee:01', baseline: 'wpa2' }],
   })
+  const plainFirst = await store.ingest(plain.id, scan('Office', 'aa:bb:cc:dd:ee:78'))
+  assert.equal(plainFirst.evilTwins.length, 0)
   const plainTwin = await store.ingest(plain.id, scan('Office', 'aa:bb:cc:dd:ee:78'))
   assert.equal(plainTwin.evilTwins.length, 1)
   assert.equal(await deliverCriticalAlerts(store, async () => {

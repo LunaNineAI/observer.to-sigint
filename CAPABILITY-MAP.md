@@ -175,7 +175,7 @@ Depends on GPS and the Wi-Fi survey. A building footprint from Overpass can shri
 
 Files: `shared/sites.ts` (`isEvilTwinRadio`, `arrivalNotice`, `evilTwinNotices`), `src/App.tsx` (arrival notices), `server/src/alerts.ts`.
 
-A beacon is an evil twin when its SSID is one you claimed and its BSSID is not a claimed radio and not a sibling of one. A claimed radio that changes channel, or that is heard open or as WEP against a stronger baseline, becomes a critical or review event. A new arrival of either kind can notify immediately. On Android, an evil twin also notifies the phone that uploaded the scan. Pro can email a critical finding at once. The weekly review includes the rest.
+A beacon is an evil twin when its SSID is one you claimed and its BSSID is not a claimed radio and not a sibling of one. A claimed radio that changes channel, or that is heard open or as WEP against a stronger baseline, becomes a critical or review event. A critical stranger, downgrade, unclaimed name, or unexpected open network waits for a second sweep in the same walk. A second channel change in that walk is an unstable finding. A claimed radio missing from a shared channel, while other channels were heard, is an interference finding and does not count as a departure. On Android, an evil twin notifies the phone that uploaded the scan once the second sweep records it. Pro can email a critical finding once it is recorded. The weekly review includes the rest, including interference.
 
 This works because the name is not the identity. The BSSID is. A second radio advertising your SSID is visible in the beacon list without associating to it, and without testing whether it would accept a password.
 

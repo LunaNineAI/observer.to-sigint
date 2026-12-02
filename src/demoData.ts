@@ -266,6 +266,26 @@ export function demoSite(): SiteRecord {
         detail: 'Harbor Annex heard as open, baseline wpa2',
         episode: twinAt,
       },
+      {
+        kind: 'unstable',
+        severity: 'critical',
+        at: at(160),
+        bssid: DEMO_BSSID.annex,
+        ssid: ANNEX,
+        channel: 40,
+        detail: 'Harbor Annex heard on a new channel again this walk',
+        episode: at(160),
+      },
+      {
+        kind: 'interference',
+        severity: 'review',
+        at: at(180),
+        bssid: DEMO_BSSID.annex,
+        ssid: ANNEX,
+        channel: 36,
+        detail: 'Harbor Annex was missing on channel 36 while other channels were heard',
+        episode: at(180),
+      },
     ],
   }
 }
