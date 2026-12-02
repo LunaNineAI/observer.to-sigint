@@ -129,6 +129,7 @@ export function App() {
   const [anchorOpen, setAnchorOpen] = useState(false)
   const [anchorRequired, setAnchorRequired] = useState(false)
   const [keepSensing, setKeepSensing] = useState(false)
+  const [archiveBusy, setArchiveBusy] = useState(false)
   useEffect(() => {
     page(`/app/${tab}`, tab)
   }, [tab])
@@ -498,6 +499,29 @@ export function App() {
     }
   }, [refresh])
 
+  async function downloadArchive() {
+    if (!paidAccount(account)) {
+      setError('The findings archive is on Pro and Team.')
+      return
+    }
+    setArchiveBusy(true)
+    setError('')
+    try {
+      const blob = await api.findingsArchive()
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = 'findings.zip'
+      link.click()
+      URL.revokeObjectURL(url)
+      track('findings_archive_downloaded')
+    } catch (reason: unknown) {
+      setError(reason instanceof Error ? reason.message : 'The archive could not be downloaded')
+    } finally {
+      setArchiveBusy(false)
+    }
+  }
+
   async function toggleDrive() {
     setError('')
     if (running) {
@@ -665,30 +689,34 @@ export function App() {
           <p className="note">This is a sample walk. Drives and deletion are off.</p>
         ) : (
           <div className="actions">
-            {onDevice() ? (
-              <>
-                <button type="button" onClick={() => void toggleDrive()}>{running ? 'Stop drive' : 'Start drive'}</button>
-                {macApp && (
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={keepSensing}
-                      onChange={(event) => {
-                        const keep = event.target.checked
-                        setKeepSensing(keep)
-                        const token = sessionToken()
-                        void Wardrive.apiOrigin().then((apiUrl) => Wardrive.setKeep({
-                          keep,
-                          apiUrl,
-                          token,
-                        })).catch(() => undefined)
-                      }}
-                    />
-                    Keep sensing when the app opens
-                  </label>
-                )}
-              </>
-            ) : (
+            {onDevice() && (
+              <button type="button" onClick={() => void toggleDrive()}>{running ? 'Stop drive' : 'Start drive'}</button>
+            )}
+            {sessionToken() && (
+              <button type="button" onClick={() => void downloadArchive()} disabled={archiveBusy}>
+                {archiveBusy ? 'Downloading…' : paidAccount(account) ? 'Download findings archive' : 'Findings archive is on Pro'}
+              </button>
+            )}
+            {onDevice() && macApp && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={keepSensing}
+                  onChange={(event) => {
+                    const keep = event.target.checked
+                    setKeepSensing(keep)
+                    const token = sessionToken()
+                    void Wardrive.apiOrigin().then((apiUrl) => Wardrive.setKeep({
+                      keep,
+                      apiUrl,
+                      token,
+                    })).catch(() => undefined)
+                  }}
+                />
+                Keep sensing when the app opens
+              </label>
+            )}
+            {!onDevice() && (
               <p className="note">Wi-Fi, Bluetooth, and GPS are captured by the Mac app. This site shows what that app has already uploaded.</p>
             )}
           </div>
@@ -892,18 +920,9 @@ export function App() {
       {tab === 'changes' && (
         <ChangesView
           focusId={focusId}
-          paid={paidAccount(account)}
+          revision={syncedCount}
           dispositions={dispositions}
           onDisposition={saveDisposition}
-          onOpen={(radio) => {
-            if (radio.lat != null && radio.lon != null) {
-              setFocus({ lat: radio.lat, lon: radio.lon, label: radio.label })
-              setTab('map')
-              return
-            }
-            setLogQuery(radio.id)
-            setTab('log')
-          }}
         />
       )}
       </div>

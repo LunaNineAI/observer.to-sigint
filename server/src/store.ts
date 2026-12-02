@@ -26,6 +26,7 @@ import { SCAN_BATCH_COUNT } from '../../shared/scanBatch.js'
 import { normalizeBssid } from './merge.js'
 import { inferScene, stripPing, trimHistory } from '../../shared/scene.js'
 import { applyScanBatch } from './ingestBatch.js'
+import { listFindingEvents } from './findingLog.js'
 import { DEFAULT_RADIUS_M, timingFor } from './dwell.js'
 import type { DeepSeekCallKind, EnrichmentLookupRecord } from './enrichment/cache.js'
 import { deepSeekCallHmac } from './enrichment/cache.js'
@@ -44,6 +45,8 @@ import {
   listQuestions,
   parseObservationWindow,
   pruneRetention,
+  collectCompactScans,
+  readingSummaries,
   replayScans,
   recentAnchorScans,
   retentionFor,
@@ -1556,6 +1559,18 @@ export class Store {
 
   async reviews(userId: string) {
     return listReviews(this.db, userId)
+  }
+
+  async findingEvents(userId: string, limit: number | null) {
+    return listFindingEvents(this.db, userId, limit)
+  }
+
+  async readingSummaries(userId: string, limit: number) {
+    return readingSummaries(this.db, userId, limit)
+  }
+
+  async compactScans(userId: string) {
+    return collectCompactScans(this.db, userId)
   }
 
   async tombstones(userId: string): Promise<Set<string>> {

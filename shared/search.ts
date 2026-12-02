@@ -171,6 +171,10 @@ export function changeOccupantSearchId(site: string, detail: string, at: string)
   return encodedSearchId('change-occupant', `${site}\n${detail}\n${at}`)
 }
 
+export function changeReadingSearchId(at: string, index: number): string {
+  return encodedSearchId('change-reading', `${index}\n${at}`)
+}
+
 export function hostSearchId(ip: string): string {
   return encodedSearchId('host', ip)
 }

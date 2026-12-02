@@ -1,105 +1,83 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import type { ChangeLog, LoggedFinding, ReadingSummary } from '../../shared/changes'
 import { dispositionLabel, type Disposition, type DispositionKind, type DispositionStatus } from '../../shared/disposition'
-import type { ReviewOpen, ReviewRadio, ReviewSiteEvent, WeeklyReview } from '../../shared/review'
+import type { ReviewOpen, ReviewWalk } from '../../shared/review'
 import {
   changeEventSearchId,
-  changeFindingSearchId,
   changeOccupantSearchId,
   changeOpenSearchId,
-  changeRadioSearchId,
+  changeOwnedSearchId,
+  changeReadingSearchId,
   changeRiskSearchId,
   changeWalkSearchId,
 } from '../../shared/search'
 import { api } from '../api'
 import { track } from '../analytics'
-import { ActivityRow, shortWhen } from '../ActivityRow'
+import { ActivityRow } from '../ActivityRow'
 import { useScrollToSearch } from '../searchFocus'
 import { isDemoMode } from '../demo'
-import { demoReview } from '../demoData'
+import { demoReview, demoScans, demoSite } from '../demoData'
 import { DispositionControl } from '../DispositionControl'
 import { sessionToken } from '../session'
 
 export function ChangesView({
   focusId = null,
-  paid = false,
+  revision = 0,
   dispositions,
   onDisposition,
-  onOpen,
 }: {
   focusId?: string | null
-  paid?: boolean
+  revision?: number
   dispositions: Disposition[]
   onDisposition: (kind: DispositionKind, id: string, status: DispositionStatus | null, note: string) => Promise<void>
-  onOpen: (radio: ReviewRadio) => void
 }) {
-  const [sample] = useState(() => (isDemoMode() ? demoReview() : null))
-  const [reviewId, setReviewId] = useState<string | null>(sample?.id ?? null)
-  const [history, setHistory] = useState<{ id: string; builtAt: string }[]>(sample ? [{ id: sample.id, builtAt: sample.builtAt }] : [])
-  const [builtAt, setBuiltAt] = useState<string | null>(sample?.builtAt ?? null)
-  const [digest, setDigest] = useState<WeeklyReview | null>(sample?.digest ?? null)
+  const [sample] = useState(() => (isDemoMode() ? demoChangeLog() : null))
+  const [log, setLog] = useState<ChangeLog | null>(sample)
   const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
   const signedIn = Boolean(sessionToken())
+  const tracked = useRef(false)
   useScrollToSearch(focusId)
-
-  async function load(id?: string) {
-    const [review, reviews] = await Promise.all([api.review(id), api.reviews()])
-    setHistory(reviews)
-    setReviewId(review.id ?? id ?? reviews[0]?.id ?? null)
-    setBuiltAt(review.builtAt)
-    setDigest(review.digest)
-    if (review.digest) track('review_opened')
-  }
 
   useEffect(() => {
     if (sample || !signedIn) return
-    void load().catch((reason: unknown) => {
-      setError(reason instanceof Error ? reason.message : 'The review could not be loaded')
+    let stop = false
+    void api.changes().then((next) => {
+      if (stop) return
+      setLog(next)
+      setError('')
+      if (!tracked.current) {
+        tracked.current = true
+        track('changes_opened')
+      }
+    }).catch((reason: unknown) => {
+      if (!stop) setError(reason instanceof Error ? reason.message : 'The log could not be loaded')
     })
-  }, [signedIn, sample])
-
-  async function build() {
-    setBusy(true)
-    setError('')
-    try {
-      const review = await api.buildReview()
-      setReviewId(review.id)
-      setBuiltAt(review.builtAt)
-      setDigest(review.digest)
-      track('review_built')
-      setHistory(await api.reviews())
-    } catch (reason: unknown) {
-      setError(reason instanceof Error ? reason.message : 'The review could not be built')
-    } finally {
-      setBusy(false)
+    return () => {
+      stop = true
     }
-  }
+  }, [signedIn, sample, revision])
 
   if (!signedIn && !sample) {
-    return <section className="card"><h2>Changes</h2><p>Sign in to see the weekly review.</p></section>
+    return <section className="card"><h2>Changes</h2><p>Sign in to see findings and readings.</p></section>
   }
 
-  const events = [...(digest?.siteEvents ?? [])].sort(byAttention)
+  const findings = log?.findings ?? []
+  const readings = log?.readings ?? []
+  const events = findings
   const criticalEvents = events.filter((row) => row.severity === 'critical')
-  const findings = digest?.siteFindings ?? []
-  const walks = digest?.overdueWalks ?? []
-  const openNetworks = digest?.openNetworks ?? []
-  const occupants = digest?.occupantAlerts ?? []
-  const highRisk = digest?.highRisk ?? []
-  const newRadios = digest?.newRadios ?? []
-  const newRemainder = digest?.newRadioRemainder ?? 0
-  const newTotal = digest
-    ? digest.newAccessPoints + digest.newAdvertisers + digest.newCells
-    : 0
-  const hasNew = newTotal > 0 || newRadios.length > 0 || newRemainder > 0
-  const hasAnything = digest != null && (
+  const openNetworks = log?.openNetworks ?? []
+  const occupants = log?.occupantAlerts ?? []
+  const walks = log?.overdueWalks ?? []
+  const highRisk = log?.highRisk ?? []
+  const owned = log?.ownedChanges ?? []
+  const hasAnything = log != null && (
     events.length > 0
+    || readings.length > 0
     || highRisk.length > 0
-    || findings.length > 0
     || walks.length > 0
     || openNetworks.length > 0
     || occupants.length > 0
-    || hasNew
+    || owned.length > 0
   )
 
   return (
@@ -108,71 +86,64 @@ export function ChangesView({
         <div>
           <h2>Changes</h2>
           <p>
-            {builtAt ? `Built ${new Date(builtAt).toLocaleString()}.` : 'No review has been stored yet.'}
-            {sample ? ' Sample review. Nothing is saved.' : ''}
+            {sample
+              ? 'Sample log. Nothing is saved.'
+              : 'Findings and readings update as scans arrive.'}
           </p>
         </div>
-        {!sample && (
-          <div className="actions">
-            <button type="button" onClick={() => void build()} disabled={busy}>{busy ? 'Building…' : digest ? 'Build again' : 'Build review'}</button>
-            <button type="button" onClick={() => void downloadArchive(paid, setError)}>
-              {paid ? 'Download findings archive' : 'Findings archive is on Pro'}
-            </button>
-            {reviewId && (
-              <>
-                <button type="button" onClick={() => void download(reviewId, 'md')}>Download review</button>
-                <button type="button" onClick={() => void download(reviewId, 'csv')}>Download radios</button>
-              </>
-            )}
-          </div>
-        )}
       </div>
-      {history.length > 1 && (
-        <label>
-          Stored reviews
-          <select aria-label="Stored reviews" value={reviewId ?? ''} onChange={(event) => void load(event.target.value)}>
-            {history.map((row) => <option key={row.id} value={row.id}>{new Date(row.builtAt).toLocaleString()}</option>)}
-          </select>
-        </label>
-      )}
       {error && <p className="warn">{error}</p>}
-      {digest && hasAnything && (
+      {!log && !error && <p className="empty">Loading the log.</p>}
+      {log && hasAnything && (
         <ul className="summary-counts">
-          {criticalEvents.length > 0 && <li>{countLabel(criticalEvents.length, 'critical event')}</li>}
+          {criticalEvents.length > 0 && <li>{countLabel(criticalEvents.length, 'critical finding')}</li>}
+          {events.length > 0 && <li>{countLabel(events.length, 'finding')}</li>}
+          {readings.length > 0 && <li>{countLabel(readings.length, 'reading')}</li>}
           {highRisk.length > 0 && <li>{countLabel(highRisk.length, 'high-risk radio')}</li>}
-          {findings.length > 0 && <li>{countLabel(findings.length, 'finding')}</li>}
           {walks.length > 0 && <li>{countLabel(walks.length, 'walk due', 'walks due')}</li>}
           {openNetworks.length > 0 && <li>{countLabel(openNetworks.length, 'open network')}</li>}
           {occupants.length > 0 && <li>{countLabel(occupants.length, 'occupant alert')}</li>}
-          {(newTotal || newRadios.length + newRemainder) > 0 && (
-            <li>{countLabel(newTotal || newRadios.length + newRemainder, 'new radio')}</li>
-          )}
+          {owned.length > 0 && <li>{countLabel(owned.length, 'owned-network change')}</li>}
         </ul>
       )}
-      {digest && !hasAnything && <p className="empty">Nothing new in this review.</p>}
-      {digest && events.length > 0 && (
+      {(log?.findingsTruncated || log?.readingsTruncated) && (
+        <p className="note">Older findings and readings are in the findings archive.</p>
+      )}
+      {log && !hasAnything && <p className="empty">No findings or readings yet.</p>}
+      {log && events.length > 0 && (
         <section className="review-section">
-          <h3>Site events</h3>
+          <h3>Findings</h3>
           <ul className="activity-list">
             {events.map((row) => {
-              const id = changeEventSearchId(row.site, row.label, row.at)
+              const id = changeEventSearchId(row.site, row.detail, row.at)
               return (
                 <ActivityRow
-                  key={id}
+                  key={row.id}
                   searchId={id}
-                  text={`${row.site}: ${row.label}`}
+                  text={`${row.site}: ${row.detail}`}
                   when={row.at}
                   chip={row.severity === 'critical' ? 'Critical' : 'Review'}
                   critical={row.severity === 'critical'}
                   forceOpen={focusId === id}
-                  details={<p>{row.bssid}. {new Date(row.at).toLocaleString()}.</p>}
+                  details={<p>{row.bssid}. {row.ssid ? `${row.ssid}. ` : ''}{new Date(row.at).toLocaleString()}.</p>}
                 />
               )
             })}
           </ul>
         </section>
       )}
-      {digest && highRisk.length > 0 && (
+      {log && readings.length > 0 && (
+        <section className="review-section">
+          <h3>Readings</h3>
+          <ul className="activity-list">
+            {readings.map((row, index) => {
+              const id = changeReadingSearchId(row.observedAt, index)
+              return <ReadingRow key={`${row.observedAt}-${index}`} row={row} searchId={id} />
+            })}
+          </ul>
+        </section>
+      )}
+      {log && highRisk.length > 0 && (
         <section className="review-section">
           <h3>High risk from public research</h3>
           <ul className="activity-list">
@@ -205,65 +176,83 @@ export function ChangesView({
           </ul>
         </section>
       )}
-      {digest && findings.length > 0 && (
-        <ReviewList title="Site findings" rows={findings.map((row) => ({
-          id: changeFindingSearchId(row.site, row.label),
-          text: `${row.site}: ${row.label}`,
-        }))} />
-      )}
-      {digest && walks.length > 0 && (
-        <ReviewList title="Walks due" rows={walks.map((row) => ({
-          id: changeWalkSearchId(row.site, row.dueAt),
-          text: `${row.site} due ${new Date(row.dueAt).toLocaleDateString()}`,
-        }))} />
-      )}
-      {digest && openNetworks.length > 0 && (
+      {log && openNetworks.length > 0 && (
         <ReviewList title="Open networks" rows={openNetworks.map((row) => ({
           id: changeOpenSearchId(row.name, row.security),
           text: openNetworkText(row),
         }))} />
       )}
-      {digest && occupants.length > 0 && (
+      {log && walks.length > 0 && (
+        <ReviewList title="Walks due" rows={walks.map((row) => ({
+          id: changeWalkSearchId(row.site, row.dueAt),
+          text: walkText(row),
+        }))} />
+      )}
+      {log && occupants.length > 0 && (
         <ReviewList title="Occupant alerts" rows={occupants.map((row) => ({
           id: changeOccupantSearchId(row.site, row.detail, row.at),
           text: `${row.site}: ${row.detail}`,
         }))} />
       )}
-      {digest && hasNew && (
-        <section className="review-section">
-          <h3>New since the previous review</h3>
-          <ul className="diff-list">
-            <li>Access points: {digest.newAccessPoints}</li>
-            <li>Bluetooth advertisers: {digest.newAdvertisers}</li>
-            <li>Towers: {digest.newCells}</li>
-          </ul>
-          {newRadios.length > 0 && (
-            <ul className="activity-list">
-              {newRadios.map((radio) => {
-                const id = changeRadioSearchId(radio.kind, radio.id)
-                const seen = shortWhen(radio.firstSeen)
-                return (
-                  <li key={id} className="activity-row" data-search-id={id}>
-                    <div className="activity-toggle static">
-                      <button type="button" onClick={() => onOpen(radio)}>{radio.label}</button>
-                      <span className="activity-text">{radio.kind} · first seen</span>
-                      <time dateTime={radio.firstSeen} title={seen.full}>{seen.short}</time>
-                    </div>
-                  </li>
-                )
-              })}
-            </ul>
-          )}
-          {newRemainder > 0 && <p className="note">{newRemainder} more new radios are in the download.</p>}
-        </section>
+      {log && owned.length > 0 && (
+        <ReviewList title="Owned-network changes" rows={owned.map((row, index) => ({
+          id: changeOwnedSearchId(row.text, index),
+          text: row.text,
+        }))} />
       )}
     </section>
   )
 }
 
-function byAttention(a: ReviewSiteEvent, b: ReviewSiteEvent): number {
-  if (a.severity !== b.severity) return a.severity === 'critical' ? -1 : 1
-  return Date.parse(b.at) - Date.parse(a.at)
+function demoChangeLog(): ChangeLog {
+  const review = demoReview()
+  const site = demoSite()
+  const findings: LoggedFinding[] = site.events.map((event) => ({
+    id: `${event.kind}:${event.bssid}:${event.episode}`,
+    siteId: site.id,
+    site: site.name,
+    kind: event.kind,
+    severity: event.severity,
+    at: event.at,
+    bssid: event.bssid,
+    ssid: event.ssid,
+    channel: event.channel,
+    detail: event.detail,
+    episode: event.episode,
+  }))
+  const readings = demoScans().map((scan) => ({
+    observedAt: scan.observedAt,
+    lat: scan.lat,
+    lon: scan.lon,
+    wifi: scan.networks.length,
+    bluetooth: scan.devices?.length ?? 0,
+    cells: scan.cells?.length ?? 0,
+  })).reverse()
+  return {
+    findings,
+    findingsTruncated: false,
+    readings,
+    readingsTruncated: false,
+    openNetworks: review.digest.openNetworks,
+    highRisk: review.digest.highRisk,
+    overdueWalks: review.digest.overdueWalks,
+    occupantAlerts: review.digest.occupantAlerts,
+    ownedChanges: review.digest.ownedChanges,
+  }
+}
+
+function ReadingRow({ row, searchId }: { row: ReadingSummary; searchId: string }) {
+  const when = new Date(row.observedAt)
+  const place = row.lat != null && row.lon != null ? `${row.lat.toFixed(5)}, ${row.lon.toFixed(5)}` : 'No fix'
+  return (
+    <li className="activity-row" data-search-id={searchId}>
+      <div className="activity-toggle static">
+        <span className="activity-text">{place}</span>
+        <span className="activity-text">{row.wifi} Wi-Fi · {row.bluetooth} Bluetooth · {row.cells} towers</span>
+        <time dateTime={row.observedAt}>{when.toLocaleString()}</time>
+      </div>
+    </li>
+  )
 }
 
 function openNetworkText(row: ReviewOpen): string {
@@ -271,39 +260,12 @@ function openNetworkText(row: ReviewOpen): string {
   return `${row.name} (${row.security})${place}`
 }
 
+function walkText(row: ReviewWalk): string {
+  return `${row.site} due ${new Date(row.dueAt).toLocaleDateString()}`
+}
+
 function countLabel(count: number, singular: string, plural = `${singular}s`): string {
   return `${count} ${count === 1 ? singular : plural}`
-}
-
-async function downloadArchive(paid: boolean, setError: (message: string) => void) {
-  if (!paid) {
-    setError('The findings archive is on Pro and Team.')
-    return
-  }
-  try {
-    const blob = await api.findingsArchive()
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = 'findings.zip'
-    link.click()
-    URL.revokeObjectURL(url)
-    track('findings_archive_downloaded')
-    setError('')
-  } catch (reason: unknown) {
-    setError(reason instanceof Error ? reason.message : 'The archive could not be downloaded')
-  }
-}
-
-async function download(id: string, kind: 'md' | 'csv') {
-  const blob = await api.reviewFile(id, kind)
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = kind === 'md' ? 'review.md' : 'review.csv'
-  link.click()
-  URL.revokeObjectURL(url)
-  track('review_downloaded', { kind })
 }
 
 function ReviewList({ title, rows }: { title: string; rows: { id: string; text: string }[] }) {

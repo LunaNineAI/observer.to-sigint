@@ -451,6 +451,24 @@ function eventIdentity(event: SiteEvent): string {
   return `${event.kind}:${event.bssid}:${event.episode}`
 }
 
+export function freshSiteEvents(before: SiteRecord, after: SiteRecord): SiteEvent[] {
+  const prior = new Set((before.events ?? []).map(eventIdentity))
+  return (after.events ?? []).filter((event) => !prior.has(eventIdentity(event)))
+}
+
+let pushedEvents: SiteEvent[] | null = null
+
+export function takePushedEvents<T>(run: () => T): { value: T; events: SiteEvent[] } {
+  const events: SiteEvent[] = []
+  const previous = pushedEvents
+  pushedEvents = events
+  try {
+    return { value: run(), events }
+  } finally {
+    pushedEvents = previous
+  }
+}
+
 function radioChannel(radio: SiteRadio): number | null {
   return asChannel(radio.channel) ?? asChannel(radio.baselineChannel)
 }
@@ -823,6 +841,7 @@ function capRadios(radios: SiteRadio[]): SiteRadio[] {
 }
 
 function pushEvent(events: SiteEvent[], event: SiteEvent): SiteEvent[] {
+  pushedEvents?.push(event)
   const next = [...events, event]
   return next.length > MAX_SITE_EVENTS ? next.slice(next.length - MAX_SITE_EVENTS) : next
 }

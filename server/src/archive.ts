@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import type pg from 'pg'
 import { bssidHmac, decryptJson, encryptJson } from './crypto.js'
+import type { ReadingSummary } from '../../shared/changes.js'
 import { compactScan, thinTrack, trackFixFrom, TRACK_FETCH_LIMIT, TRACK_POINT_LIMIT, withoutTombstones, type CompactScan, type TrackFix } from '../../shared/replay.js'
 import { observationWindow, type ObservationWindow } from '../../shared/retention.js'
-import type { ScanAp, ScanDevice } from './types.js'
+import type { ScanAp, ScanCell, ScanDevice } from './types.js'
 
 type Db = Pick<pg.Pool | pg.PoolClient, 'query'>
 
@@ -51,6 +52,7 @@ export async function saveCompactScan(db: Db, userId: string, scan: {
   speedMps?: number | null
   networks: ScanAp[]
   devices?: ScanDevice[]
+  cells?: ScanCell[]
 }, actorId: string | null = null): Promise<void> {
   const compact = compactScan({
     scanId: scan.scanId,
@@ -66,6 +68,7 @@ export async function saveCompactScan(db: Db, userId: string, scan: {
     speedMps: scan.speedMps,
     networks: scan.networks,
     devices: scan.devices,
+    cells: scan.cells,
   })
   const sealed = encryptJson(compact)
   await rememberScanner(db, userId, compact.scannerId, compact.scannerLabel)
@@ -190,6 +193,86 @@ export async function pruneRetention(db: Db): Promise<void> {
      WHERE occupant_alerts.user_id = users.id
        AND occupant_alerts.observed_at < now() - make_interval(days => users.observation_retention_days)`,
   )
+  await db.query(
+    `DELETE FROM finding_events USING users
+     WHERE finding_events.user_id = users.id
+       AND finding_events.observed_at < now() - make_interval(days => users.review_retention_days)`,
+  )
+}
+
+const SCAN_PAGE = 200
+
+export async function readingSummaries(db: Db, userId: string, limit: number): Promise<ReadingSummary[]> {
+  const hidden = await tombstoneSet(db, userId)
+  const result = await db.query<{ payload: Buffer; nonce: Buffer }>(
+    `SELECT payload, nonce FROM scans
+     WHERE user_id = $1
+     ORDER BY observed_at DESC
+     LIMIT $2`,
+    [userId, limit],
+  )
+  return result.rows.flatMap((row) => {
+    const summary = summaryFrom(row.payload, row.nonce, hidden)
+    return summary ? [summary] : []
+  })
+}
+
+export async function collectCompactScans(db: Db, userId: string): Promise<CompactScan[]> {
+  const hidden = await tombstoneSet(db, userId)
+  const scans: CompactScan[] = []
+  let afterTime: string | null = null
+  let afterId: string | null = null
+  for (;;) {
+    const result: { rows: { scan_id: string; observed_at: Date; payload: Buffer; nonce: Buffer }[] } = afterTime
+      ? await db.query(
+        `SELECT scan_id, observed_at, payload, nonce FROM scans
+         WHERE user_id = $1 AND (observed_at, scan_id) > ($2::timestamptz, $3::uuid)
+         ORDER BY observed_at ASC, scan_id ASC
+         LIMIT $4`,
+        [userId, afterTime, afterId, SCAN_PAGE],
+      )
+      : await db.query(
+        `SELECT scan_id, observed_at, payload, nonce FROM scans
+         WHERE user_id = $1
+         ORDER BY observed_at ASC, scan_id ASC
+         LIMIT $2`,
+        [userId, SCAN_PAGE],
+      )
+    if (result.rows.length === 0) break
+    for (const row of result.rows) {
+      const scan = scanFrom(row.payload, row.nonce, hidden)
+      if (scan) scans.push(scan)
+    }
+    const last = result.rows[result.rows.length - 1]
+    afterTime = last.observed_at.toISOString()
+    afterId = last.scan_id
+    if (result.rows.length < SCAN_PAGE) break
+  }
+  return scans
+}
+
+function scanFrom(payload: Buffer, nonce: Buffer, hidden: Set<string>): CompactScan | null {
+  try {
+    return withoutTombstones(
+      decryptJson<CompactScan>(payload, nonce),
+      (kind, id) => isHidden(hidden, kind, id),
+    )
+  } catch {
+    return null
+  }
+}
+
+function summaryFrom(payload: Buffer, nonce: Buffer, hidden: Set<string>): ReadingSummary | null {
+  const scan = scanFrom(payload, nonce, hidden)
+  if (!scan) return null
+  return {
+    observedAt: scan.observedAt,
+    lat: scan.lat,
+    lon: scan.lon,
+    wifi: scan.wifi.length,
+    bluetooth: scan.bluetooth.length,
+    cells: scan.cells?.length ?? 0,
+  }
 }
 
 export interface StoredLabel {

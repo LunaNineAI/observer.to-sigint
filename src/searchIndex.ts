@@ -3,6 +3,7 @@ import { enrichmentSearchText } from '../shared/enrichment'
 import { SECURITY_CHECKS, type SecurityReading } from '../shared/macSecurity'
 import { postalLabel } from '../shared/postal'
 import { findRotatingAddresses } from '../shared/rotation'
+import type { ChangeLog } from '../shared/changes'
 import type { WeeklyReview } from '../shared/review'
 import { boundaryLabel, type SiteRecord } from '../shared/sites'
 import {
@@ -10,7 +11,9 @@ import {
   changeFindingSearchId,
   changeOccupantSearchId,
   changeOpenSearchId,
+  changeOwnedSearchId,
   changeRadioSearchId,
+  changeReadingSearchId,
   changeRiskSearchId,
   changeWalkSearchId,
   claimSearchId,
@@ -79,13 +82,13 @@ export async function loadAccountHits(): Promise<SearchHit[]> {
       ]
     }
     if (!sessionToken()) return []
-    const [sites, review] = await Promise.all([
+    const [sites, log] = await Promise.all([
       api.sites().catch(() => [] as SiteRecord[]),
-      api.review().catch(() => null),
+      api.changes().catch(() => null),
     ])
     return [
       ...siteHits(sites),
-      ...(review?.digest ? reviewHits(review.digest) : []),
+      ...(log ? changeLogHits(log) : []),
     ]
   } catch {
     return []
@@ -247,6 +250,62 @@ function siteHits(sites: SiteRecord[]): SearchHit[] {
       })),
     ]
   })
+}
+
+function changeLogHits(log: ChangeLog): SearchHit[] {
+  return [
+    ...log.openNetworks.map((row) => makeHit({
+      tab: 'changes',
+      id: changeOpenSearchId(row.name, row.security),
+      title: row.name,
+      detail: [row.security, row.place].filter(Boolean).join(' · '),
+      text: textOf([row.name, row.security, row.place, 'open']),
+    })),
+    ...log.highRisk.map((row) => makeHit({
+      tab: 'changes',
+      id: changeRiskSearchId(row.kind, row.id, row.name),
+      title: row.name,
+      detail: row.reason,
+      text: textOf([row.name, row.reason, row.kind, row.id, row.status, 'high risk']),
+    })),
+    ...log.overdueWalks.map((row) => makeHit({
+      tab: 'changes',
+      id: changeWalkSearchId(row.site, row.dueAt),
+      title: row.site,
+      detail: `Walk due ${row.dueAt}`,
+      text: textOf([row.site, 'walk', 'due', row.dueAt, row.walkedAt]),
+    })),
+    ...log.findings.map((row) => makeHit({
+      tab: 'changes',
+      id: changeEventSearchId(row.site, row.detail, row.at),
+      title: row.detail,
+      detail: row.site,
+      text: textOf([row.site, row.detail, row.kind, row.bssid, row.ssid, row.severity, 'finding']),
+    })),
+    ...log.readings.map((row, index) => makeHit({
+      tab: 'changes',
+      id: changeReadingSearchId(row.observedAt, index),
+      title: 'Reading',
+      detail: `${row.wifi} Wi-Fi · ${row.bluetooth} Bluetooth · ${row.cells} towers`,
+      text: textOf(['reading', row.observedAt, row.wifi, row.bluetooth, row.cells]),
+      lat: row.lat,
+      lon: row.lon,
+    })),
+    ...log.occupantAlerts.map((row) => makeHit({
+      tab: 'changes',
+      id: changeOccupantSearchId(row.site, row.detail, row.at),
+      title: row.detail,
+      detail: row.room ? `${row.site} · ${row.room}` : row.site,
+      text: textOf([row.site, row.room, row.detail, 'occupant']),
+    })),
+    ...log.ownedChanges.map((row, index) => makeHit({
+      tab: 'changes',
+      id: changeOwnedSearchId(row.text, index),
+      title: row.text,
+      detail: 'Owned network',
+      text: textOf([row.text, 'owned', 'change']),
+    })),
+  ]
 }
 
 function reviewHits(digest: WeeklyReview): SearchHit[] {

@@ -8,6 +8,7 @@ import { scoreStep, walkAlreadyEarned, walkAward, type ScoreAward, type ScoreSta
 import {
   evilTwinNotices,
   observeSite,
+  takePushedEvents,
   bssidMayTakePlace,
   pointInSite,
   walksBeforeSighting,
@@ -16,6 +17,7 @@ import {
   type SiteSighting,
   type SiteWalk,
 } from '../../shared/sites.js'
+import { insertFindingEvents, type FindingInsert } from './findingLog.js'
 import { isHidden, optionalUuid, tombstoneSet } from './archive.js'
 import { bssidHmac, decryptJson, encryptJson } from './crypto.js'
 import { listSites } from './defender.js'
@@ -135,6 +137,7 @@ export async function applyScanBatch(
   let scoreState: ScoreState = score
   const changedSites = new Map<string, SiteRecord>()
   const walkSnapshots = new Map<string, { siteId: string; walk: SiteWalk; name: string }>()
+  const loggedFindings: FindingInsert[] = []
   let dwellHistory = history
 
   for (const scan of collapsed) {
@@ -238,7 +241,7 @@ export async function applyScanBatch(
         rssi: network.lastRssi,
       })),
       heardDevices: observedDevices.map((device) => ({ address: device.address, name: device.name })),
-    }, awards)
+    }, awards, loggedFindings)
     const siteAwards = awards.slice(awardCount)
     if (siteAwards.length > 0) {
       scoreState = {
@@ -293,6 +296,7 @@ export async function applyScanBatch(
   await writePlaces(client, 'bluetooth_places', 'address_hmac', userId, bluetoothTouched)
   await writeScans(client, userId, actorId, scans.map((item) => item.scan))
   await writeSites(client, userId, [...changedSites.values()], [...walkSnapshots.values()])
+  await insertFindingEvents(client, userId, loggedFindings)
   await commitScore(client, userId, scoreState, awards)
   return {
     applied,
@@ -416,6 +420,7 @@ function foldSites(
   snapshots: Map<string, { siteId: string; walk: SiteWalk; name: string }>,
   sighting: SiteSighting,
   awards: ScoreAward[],
+  logged: FindingInsert[],
 ): EvilTwinNotice[] {
   if (sighting.lat == null || sighting.lon == null) return []
   const notices: EvilTwinNotice[] = []
@@ -423,9 +428,11 @@ function foldSites(
     if (!pointInSite(sighting.lat, sighting.lon, site.boundary)) continue
     const stored = state.walks.get(siteId) ?? []
     const prior = walksBeforeSighting(site, sighting.at, stored)
-    const next = observeSite(site, sighting, prior)
+    const taken = takePushedEvents(() => observeSite(site, sighting, prior))
+    const next = taken.value
     if (next === site) continue
     notices.push(...evilTwinNotices(site, next))
+    for (const event of taken.events) logged.push({ siteId, site: next.name, event })
     state.sites.set(siteId, next)
     changed.set(siteId, next)
     if (next.lastWalk) {
@@ -546,6 +553,7 @@ async function writeScans(client: pg.PoolClient, userId: string, actorId: string
       speedMps: scan.speedMps,
       networks: scan.networks,
       devices: scan.devices,
+      cells: scan.cells,
     })
     if (compact.scannerId) {
       scanners.set(compact.scannerId, hexSeal({ label: compact.scannerLabel?.trim().slice(0, 80) || 'Scanner' }))

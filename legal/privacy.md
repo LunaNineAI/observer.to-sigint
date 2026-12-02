@@ -1,7 +1,7 @@
 # Privacy Policy
 
-Last updated: 30 November 2026
-Version: 2026-11-30.6
+Last updated: 2 December 2026
+Version: 2026-12-02.1
 
 This policy explains what Observer.to stores, who can see it, and how to delete it. It covers the Mac app, the Android app, the website, and the account API. Read it with the Terms of Service. You must accept the current version of both before an app opens your data or the website shows stored data.
 
@@ -93,7 +93,7 @@ If the DeepSeek key is not configured, questions are unavailable. That does not 
 
 ## 8. How long information is kept
 
-Raw scans, site walks, owned-network inventory snapshots, and occupant alerts stay for 90 days unless you set that window to 7 or 30 days. Stored reviews stay for 365 days. Room rosters and the drone name list stay until you delete them or delete the account's data. Raw channel samples stay on the Mac and are not stored on the account. You can delete one drive, one Wi-Fi radio, or one Bluetooth advertiser sooner. Everything else stays until you delete it, you delete the account's data, or the account is removed. Acceptance of these documents is kept so the service can require a new acceptance when the text changes.
+Raw scans, site walks, owned-network inventory snapshots, and occupant alerts stay for 90 days unless you set that window to 7 or 30 days. The finding log and stored reviews stay for 365 days. Room rosters and the drone name list stay until you delete them or delete the account's data. Raw channel samples stay on the Mac and are not stored on the account. You can delete one drive, one Wi-Fi radio, or one Bluetooth advertiser sooner. Everything else stays until you delete it, you delete the account's data, or the account is removed. Acceptance of these documents is kept so the service can require a new acceptance when the text changes.
 
 Weekly review mail is sent only for an active plan, and not more than about once a week. Immediate critical mail is sent only for an active plan. The same finding is not emailed again. An account receives at most 20 of those messages a day.
 
@@ -101,7 +101,7 @@ Server logs may keep operational errors for as long as the host keeps process lo
 
 ## 9. Deletion and access
 
-Delete all data in the app removes your scans, the pinned network, the pinned device location, and the records described in the Terms from the device and, when the server is reachable, from the server. You can also delete one drive, one Wi-Fi radio, or one Bluetooth advertiser, and you can revoke a session. You can export a CSV of your beacon catalog while you are signed in. On Pro or Team you can also download a markdown report of the catalog, the PCI DSS 11.2.1 PDF and markdown report of one site, a markdown or CSV file of one stored review, and a zip archive of every current finding. A read API token is stored as a hash, shown once, and can be revoked. The review file and the findings archive include the time they were built and your email. Each file is a download, not a link someone else can open. Observer.to does not send the archive to an agency.
+Delete all data in the app removes your scans, the pinned network, the pinned device location, and the records described in the Terms from the device and, when the server is reachable, from the server. You can also delete one drive, one Wi-Fi radio, or one Bluetooth advertiser, and you can revoke a session. You can export a CSV of your beacon catalog while you are signed in. On Pro or Team you can also download a markdown report of the catalog, the PCI DSS 11.2.1 PDF and markdown report of one site, a markdown or CSV file of one stored review, and a zip archive of the finding log, every retained sweep hearing, and the current findings. A read API token is stored as a hash, shown once, and can be revoked. The review file and the findings archive include the time they were built and your email. Each file is a download, not a link someone else can open. Observer.to does not send the archive to an agency.
 
 You may ask for a copy of the email and acceptance record associated with your account by using the contact below.
 

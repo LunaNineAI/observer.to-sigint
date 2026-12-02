@@ -163,7 +163,7 @@ A drive is a sequence of sweeps from one scanner. The scanner keeps a local jour
 
 **Inputs.** Sweeps from M3, M4, M5, and M6, each stamped by M1 and M2. An existing catalog.
 
-**How it works.** Append the sweep to a local journal before upload so a delay does not drop it. Upload in batches. Folding a sweep into a radio keeps the latest values, and replaces the best received power and the best fix only when the new reading is stronger. The fix on that sweep becomes the location of the reading. Recompute rooms and motion from the recent history after the fold. The same fold on the device and on the account must agree. A sweep that was already stored is a no-op.
+**How it works.** Append the sweep to a local journal before upload so a delay does not drop it. Upload in batches. Folding a sweep into a radio keeps the latest values, and replaces the best received power and the best fix only when the new reading is stronger. The fix on that sweep becomes the location of the reading. The account also stores the sweep itself for the observation window: every Wi-Fi hearing, every Bluetooth hearing, and each cell identity on that sweep, with the time and the fix. Recompute rooms and motion from the recent history after the fold. The same fold on the device and on the account must agree. A sweep that was already stored is a no-op.
 
 **Output.** An updated catalog: radios, recent history, rooms, and motion.
 
@@ -415,9 +415,9 @@ A drive is a sequence of sweeps from one scanner. The scanner keeps a local jour
 
 **Inputs.** The catalog, site events from M16, enrichment risk from M24, owned-network changes from M17, overdue walks from M15, occupant alerts from M23, and dispositions from M27.
 
-**How it works.** Fold those inputs into one digest: open networks, high-risk radios, counts of new radios, the new radios themselves, site findings and events, owned-network changes, overdue walks, and occupant alerts. Store the digest for every account. When the account is entitled, also deliver it on a weekly schedule, and deliver a critical site finding as soon as it opens. Entitled delivery may be mail or a signed outbound webhook the account configured. Render the same digest as a table, as prose, as a forensic write-up, as a fenced machine-readable block, as a control-assessment document for rogue-access-point review, and as an archive of the current findings.
+**How it works.** Append each new site event to a finding log that outlives the 200-event cap on the site record. The Changes tab reads that log, the retained sweeps, and the current open items (open networks, high-risk radios, overdue walks, occupant alerts, and owned-network changes) without a separate build step. Fold the same inputs into one digest for mail: open networks, high-risk radios, counts of new radios, the new radios themselves, site findings and events, owned-network changes, overdue walks, and occupant alerts. Store that digest for every account on the weekly schedule. When the account is entitled, deliver it on that schedule, and deliver a critical site finding as soon as it opens. Entitled delivery may be mail or a signed outbound webhook the account configured. Render the digest as a table, as prose, as a forensic write-up, as a fenced machine-readable block, and as a control-assessment document for rogue-access-point review. The archive is a zip of the finding log, every retained sweep hearing, the current findings, and the stored digests.
 
-**Output.** A stored digest, optional deliveries, and the exported documents.
+**Output.** A live log, a stored digest, optional deliveries, and the exported documents.
 
 **Boundaries.** The account holder chooses who receives an export. The product does not send the file to an agency on its own. The digest adds no observation. It only folds observations other modules already made. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#weekly-review-alerts-and-exports).
 

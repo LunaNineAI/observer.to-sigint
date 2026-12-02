@@ -1,6 +1,7 @@
 import { clearSession, sessionToken } from './session'
 import { track } from './analytics'
 import type { Disposition, DispositionKind, DispositionStatus } from '../shared/disposition'
+import type { ChangeLog } from '../shared/changes'
 import type { WeeklyReview } from '../shared/review'
 import type { OccupantAlert, OccupantRoom, OccupantSettings } from '../shared/occupancy'
 import type { SiteDraft, SiteRecord } from '../shared/sites'
@@ -279,6 +280,7 @@ export const api = {
   },
   buildReview: async (): Promise<{ id: string; builtAt: string; digest: WeeklyReview }> =>
     request('/api/review', { method: 'POST' }).then((response) => response.json()),
+  changes: (): Promise<ChangeLog> => request('/api/changes').then((response) => response.json()),
   reviewFile: (id: string, kind: 'md' | 'csv'): Promise<Blob> =>
     request(`/api/review.${kind}?id=${encodeURIComponent(id)}`).then((response) => response.blob()),
   findingsArchive: (): Promise<Blob> => request('/api/findings.zip').then((response) => response.blob()),

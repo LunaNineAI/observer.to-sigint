@@ -344,6 +344,18 @@ CREATE TABLE IF NOT EXISTS site_walks (
 
 CREATE INDEX IF NOT EXISTS site_walks_recent ON site_walks (user_id, site_id, walked_at DESC);
 
+CREATE TABLE IF NOT EXISTS finding_events (
+  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  event_id uuid NOT NULL,
+  site_id uuid NOT NULL,
+  observed_at timestamptz NOT NULL,
+  payload bytea NOT NULL,
+  nonce bytea NOT NULL,
+  PRIMARY KEY (user_id, event_id)
+);
+
+CREATE INDEX IF NOT EXISTS finding_events_user_time ON finding_events (user_id, observed_at DESC);
+
 CREATE TABLE IF NOT EXISTS lan_inventories (
   inventory_id uuid PRIMARY KEY,
   user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,

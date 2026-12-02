@@ -3,7 +3,7 @@ import { isHidden } from './archive.js'
 import type { Store } from './store.js'
 
 export async function findingsArchiveFor(store: Store, userId: string, email: string): Promise<Uint8Array> {
-  const [networks, devices, cells, range, sites, dispositions, openNetworks, ownedChanges, occupantAlerts, listed, hidden] = await Promise.all([
+  const [networks, devices, cells, range, sites, dispositions, openNetworks, ownedChanges, occupantAlerts, listed, hidden, findingLog, readings] = await Promise.all([
     store.catalog(userId),
     store.devices(userId),
     store.cells(userId),
@@ -15,6 +15,8 @@ export async function findingsArchiveFor(store: Store, userId: string, email: st
     store.occupantAlerts(userId, null, null),
     store.reviews(userId),
     store.tombstones(userId),
+    store.findingEvents(userId, null),
+    store.compactScans(userId),
   ])
   const reviews = []
   for (const row of listed) {
@@ -35,6 +37,8 @@ export async function findingsArchiveFor(store: Store, userId: string, email: st
     ownedChanges,
     occupantAlerts,
     reviews,
+    findingLog,
+    readings,
     hidden: (id) => isHidden(hidden, 'ap', id) || isHidden(hidden, 'adv', id),
   })
 }

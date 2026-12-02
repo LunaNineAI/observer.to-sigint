@@ -26,6 +26,7 @@ import { anchorDraft, emptyAnchorOverlay, placedAnchor, rotatingBluetoothAddress
 import { mergeStationaryFixes } from '../../shared/stationary.js'
 import { requireOperatingAccount } from './access.js'
 import { createApiToken, handleReadApi } from './readApi.js'
+import { changesFor } from './changes.js'
 import { findingsArchiveFor } from './findingsArchiveData.js'
 import { siteReportFor, siteReportPdfFor } from './siteReportData.js'
 import { SessionSweeper } from './sessionSweep.js'
@@ -799,6 +800,10 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     if (!isDispositionKind(body.kind) || typeof body.id !== 'string') throw new ApiError(400, 'disposition is invalid')
     await store.deleteDisposition(dataUser, body.kind, body.id)
     send(res, 200, { ok: true })
+    return
+  }
+  if (req.method === 'GET' && url.pathname === '/api/changes') {
+    send(res, 200, await changesFor(store, dataUser))
     return
   }
   if (req.method === 'GET' && url.pathname === '/api/review') {

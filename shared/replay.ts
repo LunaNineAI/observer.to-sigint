@@ -1,5 +1,6 @@
+import { cellKeyOf } from './radios.js'
 import { classifySecurity } from './security.js'
-import type { ScanAp, ScanDevice, SecurityLabel } from './types.js'
+import type { ScanAp, ScanCell, ScanDevice, SecurityLabel } from './types.js'
 
 export const REPLAY_LIMIT = 500
 
@@ -17,6 +18,12 @@ export interface CompactWifi {
 export interface CompactBle {
   address: string
   name: string | null
+  rssi: number
+}
+
+export interface CompactCell {
+  key: string
+  radio: string
   rssi: number
 }
 
@@ -48,6 +55,7 @@ export interface CompactScan {
   speedMps?: number | null
   wifi: CompactWifi[]
   bluetooth: CompactBle[]
+  cells?: CompactCell[]
 }
 
 export function compactScan(input: {
@@ -64,6 +72,7 @@ export function compactScan(input: {
   speedMps?: number | null
   networks?: ScanAp[]
   devices?: ScanDevice[]
+  cells?: ScanCell[]
 }): CompactScan {
   return {
     scanId: input.scanId,
@@ -77,22 +86,38 @@ export function compactScan(input: {
     verticalAccuracyM: finite(input.verticalAccuracyM),
     relativeM: finite(input.relativeM),
     speedMps: finite(input.speedMps),
-    wifi: (input.networks ?? []).slice(0, 200).map((network) => ({
-      bssid: network.bssid.trim().toLowerCase(),
-      ssid: network.ssid,
-      rssi: network.rssi,
-      channel: network.channel,
-      security: classifySecurity(network.capabilities ?? '', network.securityTypes ?? []),
-      stationCount: finite(network.stationCount),
-      channelUtilization: finite(network.channelUtilization),
-      admissionCapacity: finite(network.admissionCapacity),
-    })),
-    bluetooth: (input.devices ?? []).slice(0, 200).flatMap((device) => {
+    wifi: (input.networks ?? []).flatMap((network) => {
+      const bssid = network.bssid?.trim().toLowerCase()
+      if (!bssid || !Number.isFinite(network.rssi)) return []
+      return [{
+        bssid,
+        ssid: network.ssid,
+        rssi: network.rssi,
+        channel: network.channel,
+        security: classifySecurity(network.capabilities ?? '', network.securityTypes ?? []),
+        stationCount: finite(network.stationCount),
+        channelUtilization: finite(network.channelUtilization),
+        admissionCapacity: finite(network.admissionCapacity),
+      }]
+    }),
+    bluetooth: (input.devices ?? []).flatMap((device) => {
       if (!device.address?.trim() || !Number.isFinite(device.rssi)) return []
       return [{
         address: device.address.trim().toLowerCase(),
         name: device.name?.trim().slice(0, 120) || null,
         rssi: device.rssi,
+      }]
+    }),
+    cells: (input.cells ?? []).flatMap((cell) => {
+      const mcc = cell.mcc?.trim()
+      const mnc = cell.mnc?.trim()
+      const area = cell.area?.trim()
+      const cellId = cell.cellId == null ? '' : String(cell.cellId).trim()
+      if (!cell.radio || !mcc || !mnc || !area || !cellId || !Number.isFinite(cell.rssi)) return []
+      return [{
+        key: cellKeyOf({ radio: cell.radio, mcc, mnc, area, cellId }),
+        radio: cell.radio,
+        rssi: cell.rssi,
       }]
     }),
   }
@@ -106,6 +131,7 @@ export function withoutTombstones(
     ...scan,
     wifi: scan.wifi.filter((network) => !hidden('ap', network.bssid)),
     bluetooth: scan.bluetooth.filter((device) => !hidden('adv', device.address)),
+    cells: scan.cells ?? [],
   }
 }
 

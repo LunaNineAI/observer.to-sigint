@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { findingsArchive, zipStore } from '../../shared/findingsArchive.js'
+import { compactScan } from '../../shared/replay.js'
+import type { ScanAp } from '../../shared/types.js'
 import { emptyReview } from '../../shared/review.js'
 import type { DeviceEnrichment, NetworkRecord } from '../../shared/types.js'
 import type { SiteRecord } from '../../shared/sites.js'
@@ -91,11 +93,40 @@ const site: SiteRecord = {
   ],
 }
 
+const wide = compactScan({
+  scanId: 'wide',
+  observedAt: '2026-11-25T12:00:00.000Z',
+  lat: 47.6,
+  lon: -122.3,
+  networks: [
+    ...Array.from({ length: 201 }, (_, index) => hearing(index)),
+    hearing(900, hiddenMac),
+  ],
+  cells: [{ radio: 'lte', registered: true, mcc: '310', mnc: '260', area: '1234', cellId: '99', pci: 1, rssi: -80, timingAdvanceM: null }],
+})
+assert.equal(wide.wifi.length, 202)
+assert.equal(wide.cells?.[0]?.key, 'lte:310:260:1234:99')
+const keptRadio = wide.wifi[200]?.bssid ?? ''
+
 const zip = await findingsArchive({
   email: 'ada@example.com',
   generatedAt: '2026-11-25T00:00:00.000Z',
   networks: [radio(catalogMac, 'Cafe', enrichment)],
   sites: [site],
+  findingLog: [{
+    id: 'logged-old',
+    siteId: site.id,
+    site: 'Office',
+    kind: 'arrived',
+    severity: 'review',
+    at: '2026-11-01T00:00:00.000Z',
+    bssid: 'aa:bb:cc:dd:ee:21',
+    ssid: 'Kept',
+    channel: 1,
+    detail: 'First heard at this site',
+    episode: '2026-11-01T00:00:00.000Z',
+  }],
+  readings: [wide],
   reviews: [{
     id: '22222222-2222-4222-8222-222222222222',
     builtAt: '2026-11-25T00:00:00.000Z',
@@ -117,6 +148,13 @@ const joined = files.map((file) => file.text).join('\n')
 assert.match(readme, /Observer\.to findings archive/)
 assert.match(readme, /ada@example.com/)
 assert.match(readme, /does not send it to the FBI, CISA/)
+assert.doesNotMatch(readme, /Replay tracks are not included/)
+assert.match(byName.get('finding-log.md') ?? '', /aa:bb:cc:dd:ee:21/)
+const readings = byName.get('readings/2026-11-25.csv') ?? ''
+assert.match(readings, new RegExp(keptRadio))
+assert.match(readings, /lte:310:260:1234:99/)
+assert.equal(readings.includes(hiddenMac), false)
+assert.ok(readings.split('\n').filter((line) => line.startsWith('2026-11-25') && line.includes(',wifi,')).length >= 201)
 assert.equal(index.schema, 'observer.to/sigint/1')
 assert.equal(index.files?.some((file) => file.path === 'findings.md'), true)
 assert.match(findings, /observer\.to\/sigint\/1/)
@@ -134,6 +172,41 @@ assert.equal(view.getUint32(14, true), 0xcbf43926)
 assert.equal(readStoredZip(sample)[0]?.text, '123456789')
 
 console.log('findings archive checks passed')
+
+function hearing(index: number, bssid = ''): ScanAp {
+  const hex = index.toString(16).padStart(4, '0')
+  return {
+    ssid: 'Sweep',
+    bssid: bssid || `02:22:${hex.slice(0, 2)}:${hex.slice(2, 4)}:00:01`,
+    rssi: -40,
+    frequencyMhz: 2412,
+    channel: 1,
+    band: '2.4',
+    channelWidthMhz: 20,
+    centerFreq0: 2412,
+    centerFreq1: 0,
+    wifiStandard: 'n',
+    capabilities: '[ESS]',
+    securityTypes: [],
+    passpoint: false,
+    responder80211mc: false,
+    responder80211az: false,
+    twtResponder: false,
+    secureHeLtf: false,
+    rangingFrameProtection: false,
+    apMldMac: null,
+    apMloLinkId: null,
+    affiliatedLinks: [],
+    operatorName: null,
+    venueName: null,
+    countryCode: null,
+    maxRateMbps: null,
+    stationCount: null,
+    channelUtilization: null,
+    admissionCapacity: null,
+    vendorOuis: [],
+  }
+}
 
 function radio(bssid: string, ssid: string, research: DeviceEnrichment): NetworkRecord {
   return {

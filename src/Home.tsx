@@ -18,7 +18,7 @@ export function Home() {
           <li>A floor inventory misses what a phone can actually hear. Neighboring open Wi-Fi, guest radios, and Bluetooth advertisers show up only while you walk the site.</li>
           <li>Listing those networks by joining them or capturing traffic is the wrong tool, and often unlawful. Observer.to records public beacons only.</li>
           <li>A device name does not say whether the product is still supported or listed in public advisories and CISA KEV. Enrichment ties that public research to names you observed. It does not download exploit code.</li>
-          <li>Purple-team evidence goes stale. The Changes tab keeps the weekly review. The paid plan emails that same review, and emails immediately when a site finding is critical.</li>
+          <li>Purple-team evidence goes stale. The Changes tab keeps a live log of findings and readings. The paid plan emails a weekly review of that record, and emails immediately when a site finding is critical.</li>
         </ul>
       </section>
       <section>

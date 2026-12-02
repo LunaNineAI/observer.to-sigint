@@ -5,9 +5,10 @@ import assert from 'node:assert/strict'
 import pg from 'pg'
 import { askAccount } from './ask.js'
 import { readSession, signSession } from './auth.js'
-import { bssidHmac, encryptJson } from './crypto.js'
+import { bssidHmac, decryptJson, encryptJson } from './crypto.js'
 import { ApiError } from './http.js'
-import { Store } from './store.js'
+import { findingsArchiveFor } from './findingsArchiveData.js'
+import { Store, type ScanInput } from './store.js'
 import { emptyReview } from '../../shared/review.js'
 import { PRIVACY_VERSION, TOS_VERSION } from '../../shared/legal.js'
 
@@ -228,8 +229,64 @@ try {
   assert.equal(await store.revokeSession(userA.id, sid), true)
   assert.equal(await store.sessionAllowed(userA.id, sid, liveClaims?.iat ?? null), false)
 
+  const logSite = await store.createSite(userA.id, {
+    name: 'Log annex',
+    boundary: { kind: 'radius', lat: 47.6205, lon: -122.3493, radiusM: 200 },
+    claims: [],
+  })
+  assert.ok(logSite)
+  const origin = Date.now() - 3_600_000
+  const scans: ScanInput[] = []
+  for (let index = 1; index <= 201; index += 1) {
+    scans.push(logScan(loggedMac(index), new Date(origin + index * 1000).toISOString(), `Guest ${index}`))
+  }
+  for (let offset = 0; offset < scans.length; offset += 100) {
+    const applied = await store.ingestMany(userA.id, scans.slice(offset, offset + 100))
+    assert.equal(applied.applied, Math.min(100, scans.length - offset))
+  }
+  const storedSite = (await store.sites(userA.id)).find((site) => site.id === logSite.id)
+  assert.ok(storedSite)
+  assert.equal(storedSite.events.length, 200)
+  assert.equal(storedSite.events.some((event) => event.bssid === loggedMac(1)), false)
+  const findingRows = await pool.query<{ payload: Buffer; nonce: Buffer }>(
+    'SELECT payload, nonce FROM finding_events WHERE user_id = $1',
+    [userA.id],
+  )
+  const findingBssids = findingRows.rows.flatMap((row) => {
+    try {
+      const body = decryptJson<{ bssid?: string }>(row.payload, row.nonce)
+      return body.bssid ? [body.bssid] : []
+    } catch {
+      return []
+    }
+  })
+  assert.equal(findingBssids.includes(loggedMac(1)), true)
+  const wideMac = loggedMac(500)
+  const wide = await store.ingest(userA.id, {
+    ...logScan(wideMac, new Date(origin + 250_000).toISOString(), 'Wide'),
+    networks: Array.from({ length: 201 }, (_, index) => logScan(index === 0 ? wideMac : loggedMac(1000 + index), new Date().toISOString(), 'Wide').networks[0]),
+    cells: [{ radio: 'lte', registered: true, mcc: '310', mnc: '260', area: '4321', cellId: '77', pci: 3, rssi: -70, timingAdvanceM: null }],
+  })
+  assert.equal(wide.applied, true)
+  const replay = await store.replay(userA.id, new Date(origin - 60_000).toISOString(), new Date(Date.now() + 60_000).toISOString())
+  const wideScan = replay.find((scan) => scan.wifi.some((network) => network.bssid === wideMac))
+  assert.equal(wideScan?.wifi.length, 201)
+  assert.equal(wideScan?.cells?.[0]?.key, 'lte:310:260:4321:77')
+  await store.ingest(userB.id, logScan('aa:bb:cc:dd:ee:5b', new Date().toISOString(), 'Only B Reading'))
+  const archive = Buffer.from(await findingsArchiveFor(store, userA.id, userA.email))
+  const files = readStoredZip(archive)
+  const findingLog = files.find((file) => file.name === 'finding-log.md')?.text ?? ''
+  const readingFile = files.find((file) => file.name.startsWith('readings/'))?.text ?? ''
+  assert.match(findingLog, new RegExp(loggedMac(1)))
+  assert.match(readingFile, new RegExp(wideMac))
+  assert.match(readingFile, /lte:310:260:4321:77/)
+  assert.equal(archive.includes('Only B Reading'), false)
+  assert.equal(files.some((file) => file.text.includes('Only B Reading')), false)
+
   await store.wipe(userA.id)
   assert.equal((await store.searchWifi(userA.id, { zip: '98109', state: null, city: null })).length, 0)
+  const wipedFindings = await pool.query<{ count: number }>('SELECT count(*)::int AS count FROM finding_events WHERE user_id = $1', [userA.id])
+  assert.equal(Number(wipedFindings.rows[0]?.count), 0)
   assert.equal((await store.sites(userA.id)).length, 0)
   assert.equal((await store.dispositions(userA.id)).length, 0)
   assert.equal((await store.lanChanges(userA.id)).length, 0)
@@ -245,6 +302,77 @@ try {
   await pool.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [createdIds])
   await pool.end()
   await store.close()
+}
+
+function loggedMac(index: number): string {
+  const hex = index.toString(16).padStart(4, '0')
+  return `02:44:${hex.slice(0, 2)}:${hex.slice(2, 4)}:00:01`
+}
+
+function logScan(bssid: string, observedAt: string, ssid: string): ScanInput {
+  return {
+    scanId: crypto.randomUUID(),
+    observedAt,
+    lat: 47.6205,
+    lon: -122.3493,
+    accuracy: 8,
+    altitudeM: 12,
+    verticalAccuracyM: 3,
+    relativeM: 1,
+    speedMps: 1,
+    networks: [{
+      ssid,
+      bssid,
+      rssi: -42,
+      capabilities: '[ESS]',
+      frequencyMhz: 2437,
+      channel: 6,
+      band: '2.4',
+      channelWidthMhz: 20,
+      centerFreq0: 0,
+      centerFreq1: 0,
+      wifiStandard: 'legacy',
+      securityTypes: [],
+      passpoint: false,
+      responder80211mc: false,
+      responder80211az: false,
+      twtResponder: false,
+      secureHeLtf: false,
+      rangingFrameProtection: false,
+      apMldMac: null,
+      apMloLinkId: null,
+      affiliatedLinks: [],
+      operatorName: null,
+      venueName: null,
+      countryCode: 'US',
+      maxRateMbps: 54,
+      stationCount: null,
+      channelUtilization: null,
+      admissionCapacity: null,
+      vendorOuis: [],
+    }],
+  }
+}
+
+function readStoredZip(bytes: Uint8Array): { name: string; text: string }[] {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const decoder = new TextDecoder()
+  const found: { name: string; text: string }[] = []
+  let offset = 0
+  while (offset + 30 <= bytes.length) {
+    if (view.getUint32(offset, true) !== 0x04034b50) break
+    const size = view.getUint32(offset + 18, true)
+    const nameLen = view.getUint16(offset + 26, true)
+    const extraLen = view.getUint16(offset + 28, true)
+    const nameStart = offset + 30
+    const dataStart = nameStart + nameLen + extraLen
+    found.push({
+      name: decoder.decode(bytes.subarray(nameStart, nameStart + nameLen)),
+      text: decoder.decode(bytes.subarray(dataStart, dataStart + size)),
+    })
+    offset = dataStart + size
+  }
+  return found
 }
 
 async function insertPlace(

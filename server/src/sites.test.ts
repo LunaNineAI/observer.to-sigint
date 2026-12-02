@@ -8,7 +8,9 @@ import {
   bssidMayTakePlace,
   asStoredSite,
   familiarSsid,
+  freshSiteEvents,
   observeSite,
+  takePushedEvents,
   parseSiteFloor,
   reviewSiteEvents,
   siteDiff,
@@ -635,5 +637,52 @@ assert.equal(bssidMayTakePlace('AA:BB:CC:DD:EE:01', office.claims, null), true)
 assert.equal(bssidMayTakePlace('aa:bb:cc:dd:ee:99', office.claims, 'aa:bb:cc:dd:ee:99'), true)
 assert.equal(bssidMayTakePlace('aa:bb:cc:dd:ee:99', office.claims, null), false)
 assert.equal(bssidMayTakePlace('not-a-radio', office.claims, 'not-a-radio'), false)
+
+let loggedSite: SiteRecord = {
+  ...office,
+  claims: [],
+  events: [],
+  radios: [],
+  lastWalk: null,
+}
+const logged: string[] = []
+for (let index = 1; index <= 201; index += 1) {
+  const next = observeSite(loggedSite, {
+    at: new Date(Date.parse('2026-11-24T18:00:00.000Z') + index * 1000).toISOString(),
+    lat: 47.62,
+    lon: -122.35,
+    heard: [{ bssid: loggedBssid(index), ssid: `Guest ${index}`, security: 'wpa2' }],
+    heardDevices: [],
+  })
+  for (const event of freshSiteEvents(loggedSite, next)) logged.push(event.bssid)
+  loggedSite = next
+}
+assert.equal(loggedSite.events.length, 200)
+assert.equal(loggedSite.events.some((event) => event.bssid === loggedBssid(1)), false)
+assert.equal(logged.includes(loggedBssid(1)), true)
+assert.equal(logged.length, 201)
+
+const burst = takePushedEvents(() => observeSite({
+  ...office,
+  claims: [],
+  events: [],
+  radios: [],
+  lastWalk: null,
+}, {
+  at: '2026-11-24T18:00:00.000Z',
+  lat: 47.62,
+  lon: -122.35,
+  heard: Array.from({ length: 201 }, (_, index) => ({ bssid: loggedBssid(index + 1), ssid: `Guest ${index}`, security: 'wpa2' as const })),
+  heardDevices: [],
+}))
+assert.equal(burst.value.events.length, 200)
+assert.equal(burst.events.length, 201)
+assert.equal(burst.value.events.some((event) => event.bssid === loggedBssid(1)), false)
+assert.equal(burst.events.some((event) => event.bssid === loggedBssid(1)), true)
+
+function loggedBssid(index: number): string {
+  const hex = index.toString(16).padStart(4, '0')
+  return `02:11:${hex.slice(0, 2)}:${hex.slice(2, 4)}:00:01`
+}
 
 console.log('site checks passed')

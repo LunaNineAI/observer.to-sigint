@@ -387,6 +387,7 @@ export async function wipePersonal(db: Db, userId: string): Promise<void> {
     'bluetooth_places',
     'bookmarks',
     'sites',
+    'finding_events',
     'dispositions',
     'reviews',
     'lan_previous',

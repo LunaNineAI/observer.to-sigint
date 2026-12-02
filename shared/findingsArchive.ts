@@ -1,8 +1,10 @@
 import { groupAccessPoints, groupAdvertisers } from './accessPoints.js'
+import type { LoggedFinding } from './changes.js'
 import { dispositionLabel, dispositionOpen, type Disposition } from './disposition.js'
 import { catalogForensicsMarkdown, catalogSigintRecords } from './forensics.js'
 import { ownedChangeText, type OwnedChange } from './ownedDiff.js'
 import type { OccupantAlert } from './occupancy.js'
+import type { CompactScan } from './replay.js'
 import { reviewMarkdown, reviewSigintRecords } from './reviewExport.js'
 import type { WeeklyReview } from './review.js'
 import { macId, SIGINT_SCHEMA, sigintFence, sigintRecord, type SigintRecord } from './sigintMap.js'
@@ -23,6 +25,8 @@ export interface FindingsArchiveInput {
   ownedChanges?: OwnedChange[]
   occupantAlerts?: OccupantAlert[]
   reviews?: { id: string; builtAt: string; digest: WeeklyReview }[]
+  findingLog?: LoggedFinding[]
+  readings?: CompactScan[]
   hidden?: (id: string) => boolean
 }
 
@@ -45,6 +49,7 @@ export async function findingsArchive(input: FindingsArchiveInput): Promise<Uint
   const open = (input.openNetworks ?? []).filter((row) => row.bssids.length === 0 || row.bssids.some((bssid) => keep(bssid, hidden)))
   const findings = sites.flatMap((site) => siteFindings(site).filter((finding) => keep(finding.detail, hidden)))
   const events = sites.flatMap((site) => reviewSiteEvents(site, null).map((event) => ({ site: site.name, event })))
+  const logged = (input.findingLog ?? []).filter((finding) => keep(finding.bssid, hidden))
   const risk = highRisk(networks, devices)
   const opened = openRecords(open)
   const owned = ownedRecords(ownedChanges)
@@ -59,6 +64,17 @@ export async function findingsArchive(input: FindingsArchiveInput): Promise<Uint
       bssid: macId(finding.detail),
       site: finding.site,
     })), findings.map((finding) => `${finding.site}: ${finding.label}`), used),
+    mapped('finding-log.md', 'Finding log', 'finding_log', input.generatedAt, logged.map((finding) => sigintRecord({
+      kind: finding.kind,
+      id: finding.bssid,
+      label: finding.detail,
+      ssid: finding.ssid,
+      bssid: macId(finding.bssid),
+      channel: finding.channel ?? undefined,
+      site: finding.site,
+      severity: finding.severity,
+      firstSeen: finding.at,
+    })), logged.map((finding) => `${finding.at} ${finding.site}: ${finding.detail} (${finding.bssid})`), used),
     mapped('events.md', 'Events', 'site_events', input.generatedAt, events.map(({ site, event }) => sigintRecord({
       kind: event.kind,
       id: event.bssid,
@@ -81,6 +97,7 @@ export async function findingsArchive(input: FindingsArchiveInput): Promise<Uint
     mapped('owned-network.md', 'Owned-network changes', 'owned_network', input.generatedAt, owned.records, owned.lines, used),
     mapped('occupants.md', 'Occupant alerts', 'occupants', input.generatedAt, occupants.records, occupants.lines, used),
     mapped('dispositions.md', 'Dispositions', 'dispositions', input.generatedAt, marked.records, marked.lines, used),
+    ...readingFiles(input.readings ?? [], hidden, used),
   ]
   for (const site of sites) {
     const report = reportFor(site, networks, devices, dispositions, ownedChanges, input.generatedAt)
@@ -161,6 +178,60 @@ function mapped(
   }
 }
 
+function readingFiles(
+  scans: CompactScan[],
+  hidden: (id: string) => boolean,
+  used: Set<string>,
+): ArchiveFile[] {
+  const days = new Map<string, string[]>()
+  for (const scan of scans) {
+    const lines = hearingLines(scan, hidden)
+    if (lines.length === 0) continue
+    const day = dayKey(scan.observedAt)
+    const bucket = days.get(day) ?? []
+    bucket.push(...lines)
+    days.set(day, bucket)
+  }
+  const header = 'observed_at,lat,lon,altitude_m,kind,id,name,rssi,channel,security'
+  return [...days.entries()].sort(([left], [right]) => left.localeCompare(right)).map(([day, lines]) => ({
+    path: claim(`readings/${day}.csv`, used),
+    kind: 'readings',
+    records: lines.length,
+    text: `${header}\n${lines.join('\n')}\n`,
+  }))
+}
+
+function hearingLines(scan: CompactScan, hidden: (id: string) => boolean): string[] {
+  const rows: string[] = []
+  const at = scan.observedAt
+  const place = [scan.lat, scan.lon, scan.altitudeM ?? null]
+  for (const network of scan.wifi) {
+    if (!keep(network.bssid, hidden)) continue
+    rows.push(csvRow([at, ...place, 'wifi', network.bssid, network.ssid, network.rssi, network.channel, network.security]))
+  }
+  for (const device of scan.bluetooth) {
+    if (!keep(device.address, hidden)) continue
+    rows.push(csvRow([at, ...place, 'bluetooth', device.address, device.name ?? '', device.rssi, '', '']))
+  }
+  for (const cell of scan.cells ?? []) {
+    rows.push(csvRow([at, ...place, 'cell', cell.key, cell.radio, cell.rssi, '', '']))
+  }
+  return rows
+}
+
+function dayKey(iso: string): string {
+  const parsed = Date.parse(iso)
+  if (!Number.isFinite(parsed)) return 'undated'
+  return new Date(parsed).toISOString().slice(0, 10)
+}
+
+function csvRow(values: (string | number | null)[]): string {
+  return values.map((value) => {
+    const text = value == null ? '' : String(value)
+    return /[",\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text
+  }).join(',')
+}
+
 function claim(path: string, used: Set<string>): string {
   if (!used.has(path)) {
     used.add(path)
@@ -192,7 +263,7 @@ function readme(email: string, generatedAt: string): string {
     '',
     'CISA KEV is a public-research flag already stored on a radio. It is not a submission to CISA.',
     '',
-    'The records are public Wi-Fi beacons, public Bluetooth advertisements, tower identifiers the phone reports in normal operation, site findings, dispositions, owned-network changes, and occupant alerts. There is no payload, no IMSI or TMSI, no raw channel sample, and no exploit or proof-of-concept content. Replay tracks are not included. The catalog keeps the strongest hearing.',
+    'The records are public Wi-Fi beacons, public Bluetooth advertisements, tower identifiers the phone reports in normal operation, the finding log, dispositions, owned-network changes, occupant alerts, and each retained sweep hearing. There is no payload, no IMSI or TMSI, no raw channel sample, and no exploit or proof-of-concept content. readings/ is one CSV per day for the retention window. The catalog also keeps the strongest hearing.',
     '',
     'Start with index.json. Each markdown file has one json block whose schema is observer.to/sigint/1.',
     '',
