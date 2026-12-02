@@ -123,13 +123,13 @@ Depends on the beacon capability bits. No association and no handshake.
 
 ### Best-fix map and place
 
-Files: `src/views/DriveMap.tsx`, `shared/catalog.ts`, `server/src/geocode.ts`, `shared/building.ts`, `shared/postal.ts`.
+Files: `src/views/DriveMap.tsx`, `src/RadioDetail.tsx`, `shared/catalog.ts`, `server/src/geocode.ts`, `shared/building.ts`, `shared/postal.ts`.
 
 A static access point or advertiser is drawn at its anchor, its stationary fix, or its strongest-RSSI fix. A moving radio is drawn at the last place it was heard, with an open marker. The map is Leaflet. The wheel scrolls the page. Ctrl or Cmd with the wheel zooms. W, A, S, and D pan while the Map tab is open, except while typing in a field. A later signal moves an access point's circle and redraws only its leader line. The name stays where it was first placed. The camera follows this device until you drag, zoom, or pan with the keys. That center and zoom, and the signal, motion, and quiet chips, stay on this browser when you leave the tab. Following resumes only when no saved view is stored. Access-point updates do not move the camera. The API reverse-geocodes a pin through Nominatim (address, postal code) and asks Overpass for a building footprint and nearby roads. A footprint can tighten a site radius so the site matches the building rather than a default circle (`ringContains` in `shared/building.ts`).
 
 When the joined access point has a placed pin, the latest signal to that pin corrects this device. A path-loss distance of 3 m or closer draws the device on the pin, so an indoor GPS fix in the street does not win. A weaker signal keeps that distance from the pin toward the GPS point, and never past the GPS point. Other access points and Bluetooth radios are drawn around that corrected spot, each on the stable address angle from `bearingDeg` and at a distance from its own latest signal. Those drawn positions are not written back to the stored fix. The in-range center uses the same corrected device. Radios there that already have a stored coordinate stay on that coordinate.
 
-Chips show or hide static radios, moving radios, and radios that are absent from the latest sweep. The catalog keeps the radios either way. The strongest fix is a good pin when you walk or drive past a fixed radio: the loudest beacon is the closest approach. Place text is only as good as the public geocoder, and it needs outbound HTTPS from the API.
+A click on a circle or its name selects that radio, draws the circle in crimson, and shows its signal list and place summary below the map. Range rings, site areas, and the building outline do not take the click. Chips show or hide static radios, moving radios, and radios that are absent from the latest sweep. The catalog keeps the radios either way. The strongest fix is a good pin when you walk or drive past a fixed radio: the loudest beacon is the closest approach. Place text is only as good as the public geocoder, and it needs outbound HTTPS from the API.
 
 Depends on GPS plus the surveys. Software: Leaflet, Nominatim, Overpass.
 
@@ -155,9 +155,9 @@ Depends on one known access point you can stand next to, plus RSSI. No extra har
 
 ### Floor and the 3D field
 
-Files: `shared/height.ts`, `shared/signalFloor.ts`, `shared/volume.ts`, `src/views/FieldView.tsx`, `server/src/volume.test.ts`, `server/src/signalFloor.test.ts`.
+Files: `shared/height.ts`, `shared/signalFloor.ts`, `shared/volume.ts`, `src/views/FieldView.tsx`, `src/RadioDetail.tsx`, `server/src/volume.test.ts`, `server/src/signalFloor.test.ts`.
 
-A story is 10 feet. If both the phone and the radio have a confident altitude, the floor is the site floor plus the rounded story difference. If altitude is uncertain, extra path beyond the horizontal separation is treated as vertical: enough excess to cover half a story drops the radio one floor. `layoutVolume` places the phone, radios, rooms, and the track in a Three.js scene, in meters east, up, and north. The pointer orbits that volume, and W, A, S, D and the arrow keys slide the camera through it.
+A story is 10 feet. If both the phone and the radio have a confident altitude, the floor is the site floor plus the rounded story difference. If altitude is uncertain, extra path beyond the horizontal separation is treated as vertical: enough excess to cover half a story drops the radio one floor. `layoutVolume` places the phone, radios, rooms, and the track in a Three.js scene, in meters east, up, and north. The pointer orbits that volume, and W, A, S, D and the arrow keys slide the camera through it. The selected radio is drawn in crimson, and its marker is larger than the others. Scrolling below the volume shows the same signal list and place summary as the map. The short card on the volume stays.
 
 Altitude works when the barometer or GPS height is stable. The RSSI fallback works only as a hint, because the same excess range can be a wall instead of a floor. Uncertain height is drawn at the site floor rather than invented.
 

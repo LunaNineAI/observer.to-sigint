@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import L from 'leaflet'
 import { activeDevice, blendedDevice, joinedRssi } from '../../shared/rangeLayout'
 import { haversineMeters } from '../../shared/geo'
-import { bssidMayTakePlace, radioAreas, type RadioArea, type SiteRecord } from '../../shared/sites'
+import { radioAreas, type RadioArea, type SiteRecord } from '../../shared/sites'
 import type { BuildingFootprint } from '../../shared/building'
 import { sessionToken } from '../session'
 import { labelIds } from '../../shared/accessPoints'
@@ -10,29 +10,28 @@ import {
   accessPointMobility,
   advertiserMobility,
   isBroadcasting,
-  lastPlace,
   radioVisible,
   sceneLabels,
   type MotionFilter,
 } from '../../shared/mobility'
 import { estimateLabelSize, labelEdgeTowardAnchor, leaderIsClear, spreadLabels } from '../../shared/labelLayout'
 import { channelLoadText } from '../../shared/qbss'
-import { placeCovers, postalCellKey, postalLabel, samePostalCell, unionPostalCodes } from '../../shared/postal'
 import type { CompactScan } from '../../shared/replay'
-import { roomSignals, SIGNAL_COLORS, stackFor, stackSignals, type SignalKind, type SignalRow } from '../../shared/sources'
+import { SELECTED_COLOR, SIGNAL_COLORS, type SignalKind } from '../../shared/sources'
 import { api, type WifiPlace } from '../api'
 import { AskBox } from '../AskBox'
 import { isDemoMode } from '../demo'
 import { onMacApp } from '../native/drive'
-import { floorLabel, eastNorthMeters, gpsGround, plottedHeight } from '../height'
+import { eastNorthMeters } from '../height'
 import { signalPlace } from '../../shared/stationary'
 import { mapBearing, setMapBearing } from '../mapBearing'
+import { advertiserPlot, apPlot, type DeviceFix, RadioDetail } from '../RadioDetail'
 import { useScrollToSearch } from '../searchFocus'
-import { SignalLegend, SignalStack } from '../SignalStack'
+import { SignalLegend } from '../SignalStack'
 import { streetTiles } from '../tiles'
 import { readMapPref, writeMapCamera, writeMapFilters } from '../viewPrefs'
 import type { RadioFix } from '../../shared/anchor'
-import type { MapState, Mobility, NetworkRecord, PlaceInfo, Room, ScenePing } from '../types'
+import type { MapState, Mobility, ScenePing } from '../types'
 
 const SITE_OVERLAY_COLOR = '#e6b15c'
 const SITE_OVERLAY_KEY = 'observer.siteOverlay'
@@ -53,25 +52,6 @@ function writeSiteOverlay(shown: boolean): void {
   }
 }
 
-function levelLabel(map: MapState, network: NetworkRecord | null): string | null {
-  const ground = gpsGround([
-    { altitudeM: map.phone.altitudeM ?? null },
-    ...map.networks.map((item) => ({ altitudeM: item.bestAltitudeM ?? null })),
-  ])
-  const point = network
-    ? {
-        altitudeM: network.bestAltitudeM ?? null,
-        verticalAccuracyM: network.bestVerticalAccuracyM ?? null,
-        relativeM: network.bestRelativeM ?? null,
-      }
-    : {
-        altitudeM: map.phone.altitudeM ?? null,
-        verticalAccuracyM: map.phone.verticalAccuracyM ?? null,
-        relativeM: map.phone.relativeM ?? null,
-      }
-  return floorLabel(plottedHeight(point, ground))
-}
-
 type MapPin = {
   key: string
   text: string
@@ -81,6 +61,39 @@ type MapPin = {
   labelAt: L.LatLng | null
   width: number
   height: number
+  style: L.CircleMarkerOptions
+}
+
+type LabelElement = HTMLElement & { pinSelect?: (event: Event) => void }
+
+function bindPinClick(marker: L.CircleMarker, onClick: () => void) {
+  marker.off('click')
+  marker.on('click', onClick)
+  const element = marker.getTooltip()?.getElement() as LabelElement | undefined
+  if (!element) return
+  if (element.pinSelect) {
+    element.removeEventListener('mousedown', element.pinSelect)
+    element.removeEventListener('click', element.pinSelect)
+  }
+  const pinSelect = (event: Event) => {
+    L.DomEvent.stopPropagation(event)
+    if (event.type === 'click') onClick()
+  }
+  element.pinSelect = pinSelect
+  element.addEventListener('mousedown', pinSelect)
+  element.addEventListener('click', pinSelect)
+}
+
+function paintPin(pin: MapPin, picked: boolean) {
+  const style = pin.style
+  pin.marker.setStyle({
+    ...style,
+    color: picked ? SELECTED_COLOR : style.color,
+    fillColor: picked ? SELECTED_COLOR : style.fillColor,
+  })
+  if (typeof style.radius === 'number') pin.marker.setRadius(style.radius)
+  const fill = picked ? SELECTED_COLOR : (typeof style.fillColor === 'string' ? style.fillColor : '#8b909a')
+  pin.leader.setStyle({ color: fill })
 }
 
 type WantedPin = {
@@ -95,157 +108,6 @@ type WantedPin = {
 
 const DEVICE_PATH_M = 8
 
-type PlaceCard = {
-  title: string
-  place: PlaceInfo | null
-  postalCodes: string[]
-  error: string
-  floor: string | null
-  ssids: string[]
-  bestRssi: number | null
-  lastSeen: string | null
-  pinKey: string
-  lat: number
-  lon: number
-  estimate: string | null
-}
-
-type PinTarget = {
-  pinKey: string
-  lat: number
-  lon: number
-  bssid?: string
-  place: PlaceInfo | null
-  level: string | null
-  codes: string[]
-  ssids: string[]
-  bestRssi: number | null
-  lastSeen: string | null
-  estimate: string | null
-}
-
-type Located<T> = T & { bestLat: number; bestLon: number }
-
-function located<T extends { bestLat: number | null; bestLon: number | null }>(items: T[]): Located<T> | undefined {
-  return items.find((item): item is Located<T> => item.bestLat != null && item.bestLon != null)
-}
-
-function formatMeters(value: number): string {
-  return (Math.round(value * 10) / 10).toString()
-}
-
-function plotNote(plot: { fix: RadioFix | null; distanceM: number | null; anchored: boolean; moving?: boolean } | null): string | null {
-  if (!plot) return null
-  if (plot.anchored) return 'Pinned location of the joined network.'
-  if (plot.moving) return 'Last place this radio was heard.'
-  if (plot.fix) return `Estimate within ${formatMeters(plot.fix.radiusM)} m.`
-  if (plot.distanceM != null) return `About ${formatMeters(plot.distanceM)} m from this device.`
-  return null
-}
-
-function apPlot(map: MapState, ap: MapState['accessPoints'][number], mobility: Mobility) {
-  const anchor = map.anchor
-  const anchored = Boolean(anchor && ap.networks.some((network) => network.bssid.toLowerCase() === anchor.bssid.toLowerCase()))
-  if (anchored && anchor) return { lat: anchor.lat, lon: anchor.lon, fix: null as RadioFix | null, distanceM: null as number | null, anchored: true, moving: false }
-  const lead = ap.networks[0]
-  const distanceM = lead ? map.distances?.[`wifi:${lead.bssid.toLowerCase()}`] ?? null : null
-  if (mobility === 'moving') {
-    const place = lastPlace(ap.networks)
-    if (place) return { lat: place.lat, lon: place.lon, fix: null as RadioFix | null, distanceM, anchored: false, moving: true }
-  }
-  let fix: RadioFix | null = null
-  for (const network of ap.networks) {
-    const next = map.fixes?.[`wifi:${network.bssid.toLowerCase()}`]
-    if (next && (!fix || next.radiusM < fix.radiusM)) fix = next
-  }
-  if (fix) return { lat: fix.lat, lon: fix.lon, fix, distanceM, anchored: false, moving: false }
-  const spot = located(ap.networks)
-  if (!spot) return null
-  return { lat: spot.bestLat, lon: spot.bestLon, fix, distanceM, anchored: false, moving: false }
-}
-
-function advertiserPlot(map: MapState, advertiser: MapState['advertisers'][number], mobility: Mobility) {
-  const lead = advertiser.devices[0]
-  const distanceM = lead ? map.distances?.[`bluetooth:${lead.address.toLowerCase()}`] ?? null : null
-  if (mobility === 'moving') {
-    const place = lastPlace(advertiser.devices)
-    if (place) return { lat: place.lat, lon: place.lon, fix: null as RadioFix | null, distanceM, anchored: false, moving: true }
-  }
-  let fix: RadioFix | null = null
-  for (const device of advertiser.devices) {
-    const next = map.fixes?.[`bluetooth:${device.address.toLowerCase()}`]
-    if (next && (!fix || next.radiusM < fix.radiusM)) fix = next
-  }
-  if (fix) return { lat: fix.lat, lon: fix.lon, fix, distanceM, anchored: false, moving: false }
-  const spot = located(advertiser.devices)
-  if (!spot) return null
-  return { lat: spot.bestLat, lon: spot.bestLon, fix, distanceM, anchored: false, moving: false }
-}
-
-function pinForCard(map: MapState, pinKey: string, mobility: Mobility = 'static'): PinTarget | null {
-  if (pinKey === 'phone') {
-    if (map.phone.lat == null || map.phone.lon == null) return null
-    return {
-      pinKey,
-      lat: map.phone.lat,
-      lon: map.phone.lon,
-      place: null,
-      level: levelLabel(map, null),
-      codes: map.postalCodes ?? [],
-      ssids: [],
-      bestRssi: null,
-      lastSeen: null,
-      estimate: null,
-    }
-  }
-  if (pinKey === 'device' && map.anchor?.deviceLat != null && map.anchor.deviceLon != null) {
-    return {
-      pinKey,
-      lat: map.anchor.deviceLat,
-      lon: map.anchor.deviceLon,
-      place: null,
-      level: null,
-      codes: [],
-      ssids: [],
-      bestRssi: null,
-      lastSeen: null,
-      estimate: 'Pinned location of this device.',
-    }
-  }
-  if (pinKey === 'anchor' && map.anchor) {
-    return {
-      pinKey,
-      lat: map.anchor.lat,
-      lon: map.anchor.lon,
-      bssid: map.anchor.bssid,
-      place: null,
-      level: null,
-      codes: [],
-      ssids: [map.anchor.ssid || 'Hidden network'],
-      bestRssi: null,
-      lastSeen: null,
-      estimate: 'Pinned location of the joined network.',
-    }
-  }
-  const ap = map.accessPoints.find((item) => item.id === pinKey)
-  const plot = ap ? apPlot(map, ap, mobility) : null
-  const radio = ap ? located(ap.networks) ?? ap.networks[0] : undefined
-  if (!ap || !plot || !radio) return null
-  return {
-    pinKey,
-    lat: plot.lat,
-    lon: plot.lon,
-    bssid: radio.bssid,
-    place: radio.place,
-    level: levelLabel(map, radio),
-    codes: unionPostalCodes(ap.networks.map((network) => network.postalCodes)),
-    ssids: ap.ssids.length > 0 ? ap.ssids : ['Hidden'],
-    bestRssi: ap.best.bestRssi,
-    lastSeen: ap.networks.map((network) => network.lastSeen).sort().at(-1) ?? null,
-    estimate: plotNote(plot),
-  }
-}
-
 function pinKind(map: MapState, key: string): SignalKind | null {
   if (key === 'phone') return map.phone.lat != null && map.phone.lon != null ? 'gps' : null
   if (key === 'device') return map.anchor?.deviceLat != null && map.anchor.deviceLon != null ? 'gps' : null
@@ -254,16 +116,6 @@ function pinKind(map: MapState, key: string): SignalKind | null {
   if (map.advertisers.some((item) => item.id === key)) return 'bluetooth'
   if ((map.cells ?? []).some((item) => item.key === key)) return 'cell'
   return map.rooms.find((item) => item.id === key)?.originKind ?? null
-}
-
-function withRooms(signals: SignalRow[], rooms: Room[]): SignalRow[] {
-  const merged = [...signals]
-  for (const signal of rooms.flatMap(roomSignals)) {
-    if (signal.kind === 'gps' && merged.some((row) => row.kind === 'gps')) continue
-    if (merged.some((row) => row.kind === signal.kind && row.title === signal.title && row.detail === signal.detail)) continue
-    merged.push(signal)
-  }
-  return merged
 }
 
 const PAN_PX_PER_SEC = 480
@@ -408,7 +260,7 @@ function layoutPins(mapView: L.Map, pins: MapPin[], pickedKey: string | null) {
   })
 }
 
-function attachLabel(marker: L.CircleMarker, text: string, key: string, group: L.LayerGroup): MapPin {
+function attachLabel(marker: L.CircleMarker, text: string, key: string, style: L.CircleMarkerOptions, group: L.LayerGroup): MapPin {
   marker.bindTooltip(text, {
     permanent: true,
     direction: 'center',
@@ -427,7 +279,7 @@ function attachLabel(marker: L.CircleMarker, text: string, key: string, group: L
     lineCap: 'round',
   }).addTo(group)
   const size = estimateLabelSize(text)
-  return { key, text, marker, leader, halo: null, labelAt: null, width: size.width, height: size.height }
+  return { key, text, marker, leader, halo: null, labelAt: null, width: size.width, height: size.height, style }
 }
 
 function offsetPixels(offset: L.PointExpression | undefined): { x: number; y: number } {
@@ -517,8 +369,9 @@ function rangeHalo(lat: number, lon: number, radius: number, color: string, dash
     radius,
     color,
     weight: 1,
-    fillOpacity: dashed ? 0.08 : 0.08,
+    fillOpacity: 0.08,
     dashArray: dashed ? '4 6' : undefined,
+    interactive: false,
   })
 }
 
@@ -542,15 +395,14 @@ function syncRadioPins(
     if (!existing) {
       const halo = item.halo ? rangeHalo(item.lat, item.lon, item.halo.radius, item.halo.color, true).addTo(group) : null
       const marker = L.circleMarker([item.lat, item.lon], item.style).addTo(group)
-      const pin = attachLabel(marker, item.text, item.key, group)
+      const pin = attachLabel(marker, item.text, item.key, item.style, group)
       pin.halo = halo
-      marker.on('click', item.onClick)
+      bindPinClick(marker, item.onClick)
       stable.set(item.key, pin)
       continue
     }
     existing.marker.setLatLng([item.lat, item.lon])
-    existing.marker.setStyle(item.style)
-    if (item.style.radius != null) existing.marker.setRadius(item.style.radius)
+    existing.style = item.style
     if (existing.text !== item.text) {
       existing.marker.setTooltipContent(item.text)
       existing.text = item.text
@@ -558,8 +410,7 @@ function syncRadioPins(
       existing.width = size.width
       existing.height = size.height
     }
-    existing.marker.off('click')
-    existing.marker.on('click', item.onClick)
+    bindPinClick(existing.marker, item.onClick)
     if (item.halo) {
       if (!existing.halo) existing.halo = rangeHalo(item.lat, item.lon, item.halo.radius, item.halo.color, true).addTo(group)
       else {
@@ -573,6 +424,7 @@ function syncRadioPins(
     }
   }
   const list = [...stable.values()]
+  for (const pin of list) paintPin(pin, pin.key === pickedKey)
   placeFreshLabels(mapView, list, pickedKey)
   for (const pin of list) {
     if (pin.labelAt) retargetLeader(mapView, pin, list)
@@ -644,30 +496,33 @@ export function DriveMap({
   const sawDevice = useRef(false)
   const programmaticMove = useRef(false)
   const refreshPins = useRef<() => void>(() => {})
-  const [card, setCard] = useState<PlaceCard | null>(null)
-  const refreshKey = useRef<string | null>(null)
-  const lookupGeneration = useRef(0)
-  const [busy, setBusy] = useState(false)
   const [pickedKey, setPickedKey] = useState<string | null>(null)
   const pickedRef = useRef(pickedKey)
   pickedRef.current = pickedKey
-  const remembered = useRef(new Map<string, PlaceInfo>())
-  const stacks = useMemo(
-    () => (map
-      ? stackSignals({
-        networks: map.networks,
-        devices: map.devices,
-        cells: map.cells,
-        movers: map.movers,
-        phone: map.phone,
-        accessPoints: map.accessPoints,
-        advertisers: map.advertisers,
-      })
-      : []),
-    [map],
-  )
+  const deviceFix = useMemo((): DeviceFix | null => {
+    if (!map) return null
+    const anchor = map.anchor ?? null
+    const rssi = anchor ? joinedRssi(
+      [...map.accessPoints.flatMap((ap) => ap.networks), ...map.networks],
+      anchor.bssid,
+    ) : null
+    const gps = map.phone.lat != null && map.phone.lon != null ? { lat: map.phone.lat, lon: map.phone.lon } : null
+    const blendOrigin = anchor && rssi != null ? blendedDevice({ lat: anchor.lat, lon: anchor.lon }, gps, rssi) : null
+    const shown = blendOrigin ?? activeDevice(map.phone, anchor, history)
+    if (!shown) return null
+    const relative = anchor?.deviceLat != null && anchor.deviceLon != null
+    return {
+      lat: shown.lat,
+      lon: shown.lon,
+      estimate: blendOrigin
+        ? 'Placed from the joined access point.'
+        : relative
+          ? 'Placed relative to the access point.'
+          : null,
+    }
+  }, [map, history])
   const roomsByAp = useMemo(() => {
-    const byAp = new Map<string, Room[]>()
+    const byAp = new Map<string, MapState['rooms']>()
     if (!map) return byAp
     const apByBssid = new Map(map.accessPoints.flatMap((ap) => ap.networks.map((network) => [network.bssid, ap.id] as const)))
     for (const room of map.rooms) {
@@ -849,7 +704,6 @@ export function DriveMap({
     const gps = map.phone.lat != null && map.phone.lon != null ? { lat: map.phone.lat, lon: map.phone.lon } : null
     const blendOrigin = anchor && rssi != null ? blendedDevice({ lat: anchor.lat, lon: anchor.lon }, gps, rssi) : null
     const shown = blendOrigin ?? activeDevice(map.phone, anchor, history)
-    const relative = anchor?.deviceLat != null && anchor.deviceLon != null
     const wanted: WantedPin[] = []
     if (map.anchor?.deviceLat != null && map.anchor.deviceLon != null && (!shown || haversineMeters(shown.lat, shown.lon, map.anchor.deviceLat, map.anchor.deviceLon) > 3)) {
       const lat = map.anchor.deviceLat
@@ -861,11 +715,7 @@ export function DriveMap({
         text: 'Pinned device',
         style: { radius: 7, color: '#f1f1f2', fillColor: '#7dcea0', fillOpacity: 1, weight: 1 },
         halo: null,
-        onClick: () => {
-          setPickedKey('device')
-          const target = pinForCard(map, 'device')
-          if (target) void openCard('This device', target)
-        },
+        onClick: () => setPickedKey('device'),
       })
     }
     let anchorDrawn = false
@@ -897,11 +747,7 @@ export function DriveMap({
             weight: plot.moving ? 2 : 1,
           },
           halo: plot.fix ? { radius: plot.fix.radiusM, color: SIGNAL_COLORS.wifi } : null,
-          onClick: () => {
-            setPickedKey(ap.id)
-            const target = pinForCard(map, ap.id, mobility)
-            if (target) void openCard(title, target)
-          },
+          onClick: () => setPickedKey(ap.id),
         })
       }
     }
@@ -914,11 +760,7 @@ export function DriveMap({
         text: `${title} · joined`,
         style: { radius: 9, color: '#f5d76e', fillColor: '#f5d76e', fillOpacity: 1, weight: 1 },
         halo: null,
-        onClick: () => {
-          setPickedKey('anchor')
-          const target = pinForCard(map, 'anchor')
-          if (target) void openCard(title, target)
-        },
+        onClick: () => setPickedKey('anchor'),
       })
     }
     if (kinds.has('bluetooth')) for (const advertiser of map.advertisers) {
@@ -1038,32 +880,13 @@ export function DriveMap({
         deviceMark.current.setLatLng(here)
         deviceMark.current.setTooltipContent(title)
       }
-      deviceMark.current.off('click')
-      deviceMark.current.on('click', () => {
-        setPickedKey('phone')
-        const target = pinForCard(map, 'phone') ?? {
-          pinKey: 'phone',
-          lat: shown.lat,
-          lon: shown.lon,
-          place: null,
-          level: null,
-          codes: [],
-          ssids: [],
-          bestRssi: null,
-          lastSeen: null,
-          estimate: null,
-        }
-        void openCard(title, {
-          ...target,
-          lat: shown.lat,
-          lon: shown.lon,
-          estimate: blendOrigin
-            ? 'Placed from the joined access point.'
-            : relative
-              ? 'Placed relative to the access point.'
-              : target.estimate,
-        })
+      bindPinClick(deviceMark.current, () => setPickedKey('phone'))
+      const phonePicked = pickedRef.current === 'phone'
+      deviceMark.current.setStyle({
+        color: phonePicked ? SELECTED_COLOR : '#f1f1f2',
+        fillColor: phonePicked ? SELECTED_COLOR : SIGNAL_COLORS.gps,
       })
+      deviceMark.current.getTooltip()?.getElement()?.classList.toggle('is-picked', phonePicked)
       if (kinds.has('gps')) {
         if (!deviceHalo.current) {
           deviceHalo.current = L.circle(here, {
@@ -1071,6 +894,7 @@ export function DriveMap({
             color: '#7dcea0',
             weight: 1,
             fillOpacity: 0.08,
+            interactive: false,
           }).addTo(devices)
         } else {
           deviceHalo.current.setLatLng(here)
@@ -1123,6 +947,7 @@ export function DriveMap({
         color: SITE_OVERLAY_COLOR,
         weight: 1,
         fillOpacity: 0.06,
+        interactive: false,
       }).addTo(context)
       circle.bindTooltip(`${item.label}. Approximate area from the walks. Transmit power is unknown.`, { sticky: true })
     }
@@ -1131,6 +956,7 @@ export function DriveMap({
         color: '#c6c8cc',
         weight: 1,
         fillOpacity: 0.06,
+        interactive: false,
       }).addTo(context)
     }
     const bearing = building
@@ -1158,9 +984,21 @@ export function DriveMap({
 
   useEffect(() => {
     for (const pin of pins.current) {
+      const picked = pin.key === pickedKey
       const element = pin.marker.getTooltip()?.getElement()
-      element?.classList.toggle('is-picked', pin.key === pickedKey)
-      if (pin.key === pickedKey) pin.marker.getTooltip()?.bringToFront()
+      element?.classList.toggle('is-picked', picked)
+      if (picked) pin.marker.getTooltip()?.bringToFront()
+      paintPin(pin, picked)
+    }
+    const phone = deviceMark.current
+    if (phone) {
+      const picked = pickedKey === 'phone'
+      phone.setStyle({
+        color: picked ? SELECTED_COLOR : '#f1f1f2',
+        fillColor: picked ? SELECTED_COLOR : SIGNAL_COLORS.gps,
+      })
+      phone.getTooltip()?.getElement()?.classList.toggle('is-picked', picked)
+      if (picked) phone.getTooltip()?.bringToFront()
     }
   }, [pickedKey])
 
@@ -1192,19 +1030,13 @@ export function DriveMap({
       if (!broadcasting) setShowQuiet(true)
     }
     setPickedKey(focusId)
-    const ap = map.accessPoints.find((item) => item.id === focusId)
-    if (!ap) return
-    const title = nameForGroup(labelIds(ap), ap.label)
-    const target = pinForCard(map, focusId, mobilityById.wifi.get(focusId) ?? 'static')
-    if (target) void openCard(title, target)
-  }, [focusId, map, nameForGroup, mobilityById, liveWifi, liveBle])
+  }, [focusId, map, mobilityById, liveWifi, liveBle])
 
   useEffect(() => {
     if (!map || !pickedKey) return
     const kind = pinKind(map, pickedKey)
     if (kind && !kinds.has(kind)) {
       setPickedKey(null)
-      setCard(null)
       return
     }
     const mobility = mobilityById.wifi.get(pickedKey) ?? mobilityById.ble.get(pickedKey)
@@ -1222,105 +1054,10 @@ export function DriveMap({
       showQuiet,
     })) {
       setPickedKey(null)
-      setCard(null)
     }
   }, [map, pickedKey, kinds, mobilityById, liveWifi, liveBle, motion, showQuiet])
 
   useScrollToSearch(focusId)
-
-  async function openCard(title: string, target: PinTarget) {
-    const generation = ++lookupGeneration.current
-    const { pinKey, lat, lon, bssid, level, codes } = target
-    const known = [target.place, remembered.current.get(pinKey)].find((place) => place && placeCovers(place, lat, lon)) ?? null
-    const ready = known && 'elevationM' in known ? known : null
-    const facts = {
-      ssids: target.ssids,
-      bestRssi: target.bestRssi,
-      lastSeen: target.lastSeen,
-      postalCodes: codes,
-      pinKey,
-      lat,
-      lon,
-      estimate: target.estimate,
-    }
-    const claimedAp = !bssid || bssidMayTakePlace(bssid, sites.flatMap((site) => site.claims), map?.anchor?.bssid ?? null)
-    if (demo || !claimedAp) {
-      setCard({ title, place: null, floor: level, ...facts, error: '' })
-      return
-    }
-    if (ready) {
-      setCard({ title, place: ready, floor: level, ...facts, error: ready.crossStreets.length === 0 ? 'Cross streets were not available.' : '' })
-      return
-    }
-    if (!navigator.onLine) {
-      setCard({
-        title,
-        place: null,
-        floor: level,
-        ...facts,
-        error: 'The address will be looked up when the device is online.',
-      })
-      return
-    }
-    setBusy(true)
-    setCard({ title, place: null, floor: level, ...facts, error: '' })
-    try {
-      const result = await api.place({ bssid, lat, lon })
-      if (generation !== lookupGeneration.current) return
-      if (!result.place) {
-        setCard({ title, place: null, floor: level, ...facts, error: '' })
-        return
-      }
-      remembered.current.set(pinKey, result.place)
-      const postalCodes = unionPostalCodes([codes, result.postalCodes, result.network?.postalCodes])
-      setCard({ title, place: result.place, floor: level, ...facts, postalCodes, error: result.place.crossStreets.length === 0 ? 'Cross streets were not available.' : '' })
-      onPlaceSaved?.()
-    } catch (error) {
-      if (generation !== lookupGeneration.current) return
-      const offline = !navigator.onLine || error instanceof TypeError
-      setCard({
-        title,
-        place: null,
-        floor: level,
-        ...facts,
-        error: offline ? 'The address will be looked up when the device is online.' : error instanceof Error ? error.message : 'Lookup failed',
-      })
-    } finally {
-      if (generation === lookupGeneration.current) setBusy(false)
-    }
-  }
-
-  useEffect(() => {
-    if (!map || !card) return
-    const pin = pinForCard(map, card.pinKey, mobilityById.wifi.get(card.pinKey) ?? mobilityById.ble.get(card.pinKey) ?? 'static')
-    if (!pin) return
-    if (!samePostalCell(card.lat, card.lon, pin.lat, pin.lon)) {
-      const key = `${card.pinKey}:${postalCellKey(pin.lat, pin.lon)}`
-      if (refreshKey.current === key) return
-      refreshKey.current = key
-      void openCard(card.title, pin)
-      return
-    }
-    refreshKey.current = null
-    const postalCodes = unionPostalCodes([card.postalCodes, pin.codes])
-    if (postalCodes.join('\n') === card.postalCodes.join('\n')) return
-    setCard({ ...card, postalCodes })
-  }, [map, card, mobilityById])
-
-  const pickedRoom = map?.rooms.find((room) => room.id === pickedKey) ?? null
-  const pickedStack = pickedKey ? stackFor(stacks, pickedKey) : null
-  const pickedSignals: SignalRow[] = pickedRoom
-    ? roomSignals(pickedRoom)
-    : withRooms(pickedStack?.signals ?? [], pickedStack?.keys.flatMap((key) => roomsByAp.get(key) ?? []) ?? [])
-  const pickedId = pickedRoom?.id ?? pickedStack?.id ?? pickedKey ?? ''
-  const pickedFallback = pickedRoom?.originLabel
-    ?? (pickedStack ? nameForGroup(pickedStack.labelIds, pickedStack.label) : null)
-    ?? card?.title
-    ?? 'Selection'
-  const pickedAdvertiser = map?.advertisers.find((item) => item.id === pickedKey) ?? null
-  const advertiserNote = map && pickedAdvertiser
-    ? plotNote(advertiserPlot(map, pickedAdvertiser, mobilityById.ble.get(pickedAdvertiser.id) ?? 'unknown'))
-    : null
 
   useEffect(() => {
     const group = searchLayer.current
@@ -1411,8 +1148,9 @@ export function DriveMap({
   }
 
   const replayScan = replay[replayFrame] ?? null
-  const pickedLoad = channelLoadText(map?.networks.find((network) => pickedStack?.keys.includes(network.bssid)))
-  const placeLine = [card?.place?.country, card?.place?.region, card?.place?.locality, card?.place?.postal].filter(Boolean).join(' · ')
+  const pickedMobility = pickedKey
+    ? mobilityById.wifi.get(pickedKey) ?? mobilityById.ble.get(pickedKey) ?? 'static'
+    : 'static'
 
   return (
     <div className="panel fill-view">
@@ -1529,34 +1267,18 @@ export function DriveMap({
       <div className="map-frame">
         <div ref={host} className="map" />
       </div>
-      {pickedSignals.length > 0 && (
-        <article className="card" data-search-id={pickedKey ?? undefined}>
-          <SignalStack id={pickedId} fallback={pickedFallback} signals={pickedSignals} draftFor={draftFor} rename={rename} />
-          {pickedSignals.some((signal) => signal.kind === 'wifi') && <p>{pickedLoad ?? 'Not reported by this radio.'}</p>}
-          {advertiserNote && <p>{advertiserNote}</p>}
-        </article>
-      )}
-      {card && (
-        <article className="card">
-          <h2>{nameFor(pickedId || 'place', card.title)}</h2>
-          {card.ssids.length > 0 && <p>{card.ssids.length === 1 ? 'SSID' : 'SSIDs'} {card.ssids.join(', ')}</p>}
-          {card.bestRssi != null && <p>Best signal {card.bestRssi} dBm</p>}
-          {card.estimate && <p>{card.estimate}</p>}
-          {card.lastSeen && <p>Last seen {new Date(card.lastSeen).toLocaleString()}</p>}
-          {busy && <p>Looking up the address.</p>}
-          {card.floor && <p>{card.floor}</p>}
-          {card.place && (
-            <>
-              {placeLine && <p>{placeLine}</p>}
-              <p>{card.place.address}</p>
-              <p>Cross streets: {card.place.crossStreets.length > 0 ? card.place.crossStreets.join(' and ') : 'None found'}</p>
-              {card.place.elevationM != null && <p>Ground elevation {card.place.elevationM.toFixed(1)} m (Open-Meteo)</p>}
-            </>
-          )}
-          {postalLabel(card.postalCodes) && <p>{postalLabel(card.postalCodes)}</p>}
-          {card.error && <p className="warn">{card.error}</p>}
-        </article>
-      )}
+      <RadioDetail
+        map={map}
+        pinKey={pickedKey}
+        mobility={pickedMobility}
+        sites={sites}
+        onPlaceSaved={onPlaceSaved}
+        nameFor={nameFor}
+        nameForGroup={nameForGroup}
+        draftFor={draftFor}
+        rename={rename}
+        deviceFix={deviceFix}
+      />
     </div>
   )
 }

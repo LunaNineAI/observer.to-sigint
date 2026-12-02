@@ -18,11 +18,12 @@ import { AWARD_LABEL, titleProgress, type AccountScore } from '../../shared/scor
 import type { TrackFix } from '../../shared/replay'
 import { activeDevice, blendedDevice, joinedRssi, PHONE_ID } from '../../shared/rangeLayout'
 import { asSiteDraft, parseSiteFloor, pointInSite, SECURITY_LABELS, siteClaimingBssid, type SiteRecord } from '../../shared/sites'
-import { SIGNAL_COLORS } from '../../shared/sources'
+import { SELECTED_COLOR, SIGNAL_COLORS } from '../../shared/sources'
 import { layoutVolume, radioPoint, type VolumeLayout, type VolumeMarkInput, type VolumeRadio, type VolumeRoom, type VolumeRoomInput, type VolumeSphere } from '../../shared/volume'
 import type { TravelKind, TravelSample } from '../../shared/travel'
 import type { DeviceRecord, Mobility, MotionKind, NetworkRecord, ScenePing, SecurityLabel } from '../../shared/types'
 import { api } from '../api'
+import { RadioDetail } from '../RadioDetail'
 import { isDemoMode } from '../demo'
 import { sessionToken } from '../session'
 import { useScrollToSearch } from '../searchFocus'
@@ -477,6 +478,7 @@ function mountGraph(host: HTMLElement | null, layout: VolumeLayout, titles: Map<
       {
         selector: 'node.selected',
         style: {
+          'background-color': SELECTED_COLOR,
           'border-width': 3,
           'border-color': '#f1f1f2',
         },
@@ -719,8 +721,12 @@ export function FieldView({
   sites = [],
   preferredSiteId = null,
   building = null,
+  nameFor,
   nameForGroup,
+  draftFor,
+  rename,
   onSiteSaved,
+  onPlaceSaved,
 }: {
   focusId?: string | null
   map: MapState | null
@@ -730,8 +736,12 @@ export function FieldView({
   sites?: SiteRecord[]
   preferredSiteId?: string | null
   building?: BuildingFootprint | null
+  nameFor: (id: string, fallback: string) => string
   nameForGroup: (ids: string[], fallback: string) => string
+  draftFor: (id: string, fallback: string) => string
+  rename: (id: string, value: string) => void
   onSiteSaved?: (site: SiteRecord) => void
+  onPlaceSaved?: () => void
 }) {
   const samples = history ?? NO_HISTORY
   const demo = isDemoMode()
@@ -961,14 +971,17 @@ export function FieldView({
         dummy.scale.setScalar(visible ? Math.max(sphere.radiusM, 0.3) : 0)
         dummy.updateMatrix()
         content.reach.setMatrixAt(index, dummy.matrix)
-        dummy.scale.setScalar(visible ? content.marker : 0)
+        dummy.scale.setScalar(visible ? (sphere.id === toggles.selected ? content.marker * 1.5 : content.marker) : 0)
         dummy.updateMatrix()
         content.core.setMatrixAt(index, dummy.matrix)
-        content.core.setColorAt(index, new THREE.Color(sphere.color))
+        const color = new THREE.Color(sphere.id === toggles.selected ? SELECTED_COLOR : sphere.color)
+        content.core.setColorAt(index, color)
+        content.reach.setColorAt(index, color)
       })
       if (content.reach && content.core) {
         content.reach.instanceMatrix.needsUpdate = true
         content.core.instanceMatrix.needsUpdate = true
+        if (content.reach.instanceColor) content.reach.instanceColor.needsUpdate = true
         if (content.core.instanceColor) content.core.instanceColor.needsUpdate = true
       }
     }
@@ -1256,6 +1269,17 @@ export function FieldView({
               </aside>
             )}
           </div>
+          <RadioDetail
+            map={map}
+            pinKey={picked?.id ?? null}
+            mobility={pickedMobility === 'moving' || pickedMobility === 'static' ? pickedMobility : 'static'}
+            sites={sites}
+            onPlaceSaved={onPlaceSaved}
+            nameFor={nameFor}
+            nameForGroup={nameForGroup}
+            draftFor={draftFor}
+            rename={rename}
+          />
         </>
       )}
       <ul className="legend">

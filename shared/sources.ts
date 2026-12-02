@@ -20,6 +20,8 @@ export const SIGNAL_COLORS: Record<SignalKind, string> = {
   cell: '#e6a23c',
 }
 
+export const SELECTED_COLOR = '#C23B3B'
+
 export const SIGNAL_NAMES: Record<SignalKind, string> = {
   wifi: 'Wi-Fi',
   bluetooth: 'Bluetooth',

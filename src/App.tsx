@@ -806,7 +806,11 @@ export function App() {
           sites={demo ? [demoSite()] : sites}
           preferredSiteId={preferredSiteId}
           building={building}
+          nameFor={nameFor}
           nameForGroup={nameForGroup}
+          draftFor={draftFor}
+          rename={rename}
+          onPlaceSaved={() => void refresh(running ? 'pull' : 'sync')}
           onSiteSaved={(site) => setSites((list) => list.map((item) => item.id === site.id ? site : item))}
         />
       )}
