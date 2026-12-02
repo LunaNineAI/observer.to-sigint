@@ -108,6 +108,7 @@ if (!existsSync(join(root, 'macos/addon/node_modules/node-addon-api'))) {
   run('npm', ['install', '--prefix', 'macos/addon'])
 }
 rmSync(join(root, 'macos/addon/build'), { recursive: true, force: true })
+run('node', ['scripts/patch-node-gyp-tar.mjs'])
 run('npx', ['@electron/rebuild', '--module-dir', 'macos/addon', '-w', 'scanner'])
 
 const releaseDir = join(root, 'release')
