@@ -67,6 +67,21 @@ export function bearingDeg(bssid: string): number {
   return (hash >>> 0) % 360
 }
 
+// Place a radio around a corrected observer. The angle comes from the hardware
+// address. The distance comes from the latest signal. The stored fix is not touched.
+export function signalPlace(
+  origin: { lat: number; lon: number },
+  id: string,
+  rssi: number,
+): { lat: number; lon: number; radiusM: number } | null {
+  const address = id.trim().toLowerCase()
+  if (!address || !Number.isFinite(rssi)) return null
+  const radiusM = distanceFromRssi(rssi, null)
+  const radians = (bearingDeg(address) * Math.PI) / 180
+  const place = latLonFromEastNorth(origin.lat, origin.lon, Math.sin(radians) * radiusM, Math.cos(radians) * radiusM)
+  return { lat: place.lat, lon: place.lon, radiusM }
+}
+
 interface Hearing {
   lat: number | null
   lon: number | null

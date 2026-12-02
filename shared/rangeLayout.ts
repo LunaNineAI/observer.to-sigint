@@ -1,5 +1,6 @@
 import { joinedChoice, joinedSsid } from './anchor.js'
 import { eastNorthMeters, latLonFromEastNorth } from './height.js'
+import { distanceFromRssi } from './pathloss.js'
 import { DEFAULT_SITE_RADIUS_M } from './sites.js'
 
 const RING_STEP_PX = 130
@@ -11,6 +12,9 @@ const REDACTED_BSSID = new Set(['00:00:00:00:00:00', '02:00:00:00:00:00'])
 export const RANGE_OUTER_PX = (5 - 1) * RING_STEP_PX + RING_BASE_PX
 
 export const PHONE_ID = 'phone'
+
+// A joined signal this close draws the device on the placed pin.
+export const DEVICE_SNAP_M = 3
 
 export interface RangeAnchor {
   bssid: string
@@ -66,6 +70,40 @@ export function activeDevice(
   if (!sample) return pin
   const shift = eastNorthMeters(sample.lat, sample.lon, live.lat, live.lon)
   return latLonFromEastNorth(pin.lat, pin.lon, shift.east, shift.north)
+}
+
+// The placed access point is the indoor reference. A strong latest signal sits on
+// that pin. A weaker signal keeps the path-loss gap toward the GPS point, and
+// never goes past it. Returns null when the signal is missing or too weak to
+// correct without a GPS point, so the caller keeps activeDevice.
+export function blendedDevice(
+  pin: { lat: number; lon: number },
+  gps: { lat: number; lon: number } | null,
+  rssi: number,
+): { lat: number; lon: number } | null {
+  if (!Number.isFinite(rssi)) return null
+  const range = distanceFromRssi(rssi, null)
+  if (range <= DEVICE_SNAP_M) return { lat: pin.lat, lon: pin.lon }
+  if (!gps) return null
+  const offset = eastNorthMeters(pin.lat, pin.lon, gps.lat, gps.lon)
+  const gpsDistance = Math.hypot(offset.east, offset.north)
+  if (gpsDistance < 1e-6) return { lat: gps.lat, lon: gps.lon }
+  const travel = Math.min(range, gpsDistance)
+  const scale = travel / gpsDistance
+  return latLonFromEastNorth(pin.lat, pin.lon, offset.east * scale, offset.north * scale)
+}
+
+export function joinedRssi(
+  networks: { bssid: string; lastRssi: number }[],
+  bssid: string | null | undefined,
+): number | null {
+  const id = bssid?.trim().toLowerCase() ?? ''
+  if (!id) return null
+  for (const network of networks) {
+    if (network.bssid.trim().toLowerCase() !== id) continue
+    if (Number.isFinite(network.lastRssi)) return network.lastRssi
+  }
+  return null
 }
 
 export function connectedBssid(

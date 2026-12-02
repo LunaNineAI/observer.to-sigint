@@ -205,7 +205,7 @@ A drive is a sequence of sweeps from one scanner. The scanner keeps a local jour
 
 **Inputs.** The best fix on a radio from M8. A public geocoder and a public map database.
 
-**How it works.** Place a static radio at the fix where it was heard loudest. Place a moving radio at the last place it was heard. Ask the geocoder for the address, locality, region, postal code, and ground elevation of that point. Ask the map database for the building outline that contains the point, and for nearby road names. A building outline may later shrink a site circle to the building.
+**How it works.** Place a static radio at the fix where it was heard loudest. Place a moving radio at the last place it was heard. Ask the geocoder for the address, locality, region, postal code, and ground elevation of that point. Ask the map database for the building outline that contains the point, and for nearby road names. A building outline may later shrink a site circle to the building. On the map, the wheel scrolls the page, Ctrl or Cmd with the wheel zooms, and W, A, S, and D pan. When the operator has placed the joined access point, a latest signal of 3 m or closer draws this device on that pin. A weaker signal keeps a path-loss gap from the pin toward the GPS point, and never past the GPS point. Other access points and Bluetooth radios are drawn around that corrected device on a stable angle from the hardware address, at their own latest range. Those positions are drawn only. Stored fixes stay unchanged.
 
 **Output.** A pin, a place description, and an optional outline.
 
@@ -237,7 +237,7 @@ A drive is a sequence of sweeps from one scanner. The scanner keeps a local jour
 
 **Output.** An exponent for the sitting, and for each accepted radio a position and a radius.
 
-**Boundaries.** One sitting cannot observe bearing. A fallback that must still draw a pin may park the radio on a stable angle derived from its address. That angle is not a measurement. Beyond room scale the distance saturates on purpose. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#anchor-calibration) and the stationary-placement note in the ranking of [CAPABILITY-MAP.md](CAPABILITY-MAP.md#ranked-from-most-polished-to-least).
+**Boundaries.** One sitting cannot observe bearing. A fallback that must still draw a pin may park the radio on a stable angle derived from its address. That angle is not a measurement. When the placed pin is the joined access point, a latest signal of 3 m or closer draws this device on the pin even if GPS sits in the street. A weaker signal keeps the path-loss distance from the pin toward the GPS point, never past it. Other radios drawn from that sitting use the address-angle fallback at their own latest range, and the stored fix is not replaced. Beyond room scale the distance saturates on purpose. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#anchor-calibration) and the stationary-placement note in the ranking of [CAPABILITY-MAP.md](CAPABILITY-MAP.md#ranked-from-most-polished-to-least).
 
 ## M14. Floor and volume
 

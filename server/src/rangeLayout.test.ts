@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
-import { PHONE_ID, RANGE_OUTER_PX, activeDevice, connectedBssid, rangeLayout, rotatePoints, type RangeAnchor, type RangeSpot } from '../../shared/rangeLayout.js'
+import { eastNorthMeters } from '../../shared/height.js'
+import { DEFAULT_TX_DBM, PATH_EXPONENT, distanceFromRssi } from '../../shared/pathloss.js'
+import { PHONE_ID, RANGE_OUTER_PX, activeDevice, blendedDevice, connectedBssid, rangeLayout, rotatePoints, type RangeAnchor, type RangeSpot } from '../../shared/rangeLayout.js'
+import { bearingDeg, signalPlace } from '../../shared/stationary.js'
 
 const ORIGIN = { lat: 47.62, lon: -122.35 }
 const JOINED = 'aa:bb:cc:dd:ee:01'
@@ -259,3 +262,46 @@ assert.equal(quarter[0].y, -2)
 assert.ok(Math.abs(quarter[1].x - 5) < 1e-9)
 assert.ok(Math.abs(quarter[1].y - 8) < 1e-9)
 assert.equal(spinning[1].x, 15)
+
+function rssiAt(meters: number): number {
+  return DEFAULT_TX_DBM - 10 * PATH_EXPONENT * Math.log10(meters)
+}
+
+const indoor = { lat: ORIGIN.lat, lon: ORIGIN.lon }
+const street = place(25, 0)
+const strong = blendedDevice(indoor, street, rssiAt(1))
+assert.equal(strong?.lat, indoor.lat)
+assert.equal(strong?.lon, indoor.lon)
+assert.equal(indoor.lat, ORIGIN.lat)
+assert.equal(indoor.lon, ORIGIN.lon)
+
+const gap = blendedDevice(indoor, street, rssiAt(15))
+const gapOffset = eastNorthMeters(indoor.lat, indoor.lon, gap!.lat, gap!.lon)
+assert.ok(Math.abs(gapOffset.east - 15) < 0.05)
+assert.ok(Math.abs(gapOffset.north) < 0.05)
+assert.equal(indoor.lat, ORIGIN.lat)
+assert.equal(indoor.lon, ORIGIN.lon)
+
+const nearGps = place(8, 0)
+const held = blendedDevice(indoor, nearGps, rssiAt(15))
+const heldOffset = eastNorthMeters(indoor.lat, indoor.lon, held!.lat, held!.lon)
+assert.ok(Math.abs(heldOffset.east - 8) < 0.05)
+assert.ok(Math.abs(heldOffset.north) < 0.05)
+
+assert.equal(blendedDevice(indoor, street, Number.NaN), null)
+
+const heard = signalPlace(indoor, OTHER, rssiAt(10))
+const range = distanceFromRssi(rssiAt(10), null)
+const radians = (bearingDeg(OTHER) * Math.PI) / 180
+const aimed = {
+  east: Math.sin(radians) * range,
+  north: Math.cos(radians) * range,
+}
+const heardOffset = eastNorthMeters(indoor.lat, indoor.lon, heard!.lat, heard!.lon)
+assert.ok(Math.abs(heardOffset.east - aimed.east) < 0.05)
+assert.ok(Math.abs(heardOffset.north - aimed.north) < 0.05)
+assert.ok(Math.abs(heard!.radiusM - range) < 1e-9)
+assert.equal(indoor.lat, ORIGIN.lat)
+assert.equal(indoor.lon, ORIGIN.lon)
+assert.equal(street.lat, place(25, 0).lat)
+assert.equal(street.lon, place(25, 0).lon)

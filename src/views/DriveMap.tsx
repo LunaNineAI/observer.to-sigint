@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import L from 'leaflet'
-import { activeDevice } from '../../shared/rangeLayout'
+import { activeDevice, blendedDevice, joinedRssi } from '../../shared/rangeLayout'
 import { haversineMeters } from '../../shared/geo'
 import { bssidMayTakePlace, radioAreas, type RadioArea, type SiteRecord } from '../../shared/sites'
 import type { BuildingFootprint } from '../../shared/building'
@@ -25,6 +25,7 @@ import { AskBox } from '../AskBox'
 import { isDemoMode } from '../demo'
 import { onMacApp } from '../native/drive'
 import { floorLabel, eastNorthMeters, gpsGround, plottedHeight } from '../height'
+import { signalPlace } from '../../shared/stationary'
 import { mapBearing, setMapBearing } from '../mapBearing'
 import { useScrollToSearch } from '../searchFocus'
 import { SignalLegend, SignalStack } from '../SignalStack'
@@ -246,6 +247,55 @@ function withRooms(signals: SignalRow[], rooms: Room[]): SignalRow[] {
     merged.push(signal)
   }
   return merged
+}
+
+const PAN_PX_PER_SEC = 480
+
+function typingTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  if (target.isContentEditable) return true
+  const tag = target.tagName
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
+}
+
+function leadId(ids: string[]): string {
+  return ids.map((id) => id.trim().toLowerCase()).filter(Boolean).sort()[0] ?? ''
+}
+
+function leadReading(records: { id: string; rssi: number }[]): { id: string; rssi: number } | null {
+  const id = leadId(records.map((record) => record.id))
+  if (!id) return null
+  const match = records.find((record) => record.id.trim().toLowerCase() === id)
+  if (!match || !Number.isFinite(match.rssi)) return null
+  return { id, rssi: match.rssi }
+}
+
+function screenPan(bearingDeg: number, x: number, y: number): { x: number; y: number } {
+  const radians = (bearingDeg * Math.PI) / 180
+  const cos = Math.cos(radians)
+  const sin = Math.sin(radians)
+  return { x: x * cos - y * sin, y: x * sin + y * cos }
+}
+
+type DrawnPlot = {
+  lat: number
+  lon: number
+  fix: RadioFix | null
+  distanceM: number | null
+  anchored: boolean
+  moving: boolean
+}
+
+function placeAround<T extends DrawnPlot>(
+  plot: T | null,
+  origin: { lat: number; lon: number } | null,
+  id: string,
+  rssi: number | null,
+): T | null {
+  if (!plot || plot.anchored || !origin || rssi == null) return plot
+  const place = signalPlace(origin, id, rssi)
+  if (!place) return plot
+  return { ...plot, lat: place.lat, lon: place.lon, fix: null, distanceM: place.radiusM }
 }
 
 function deviceBearing(from: { lat: number; lon: number }, to: { lat: number; lon: number }): number {
@@ -474,7 +524,8 @@ export function DriveMap({
 
   useLayoutEffect(() => {
     if (!host.current || leaflet.current) return
-    const next = L.map(host.current, { zoomControl: true })
+    const container = host.current
+    const next = L.map(container, { zoomControl: true })
     const leaders = next.createPane('label-leaders')
     leaders.style.zIndex = '640'
     leaders.style.pointerEvents = 'none'
@@ -484,9 +535,78 @@ export function DriveMap({
     searchLayer.current = L.layerGroup().addTo(next)
     replayLayer.current = L.layerGroup().addTo(next)
     leaflet.current = next
+    const focus = container.focus.bind(container)
+    container.focus = (options?: FocusOptions) => {
+      focus({ ...options, preventScroll: true })
+    }
+    const onWheel = (event: WheelEvent) => {
+      if (event.ctrlKey || event.metaKey) return
+      event.stopImmediatePropagation()
+    }
+    container.addEventListener('wheel', onWheel, { capture: true, passive: true })
+    const keys = { up: false, down: false, left: false, right: false, fast: false }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Shift') {
+        keys.fast = true
+        return
+      }
+      if (event.altKey || event.ctrlKey || event.metaKey) return
+      if (typingTarget(event.target)) return
+      if (event.code === 'KeyW') keys.up = true
+      else if (event.code === 'KeyS') keys.down = true
+      else if (event.code === 'KeyA') keys.left = true
+      else if (event.code === 'KeyD') keys.right = true
+      else return
+      keys.fast = event.shiftKey
+      event.preventDefault()
+    }
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.key === 'Shift') {
+        keys.fast = false
+        return
+      }
+      if (event.code === 'KeyW') keys.up = false
+      else if (event.code === 'KeyS') keys.down = false
+      else if (event.code === 'KeyA') keys.left = false
+      else if (event.code === 'KeyD') keys.right = false
+    }
+    const onBlur = () => {
+      keys.up = false
+      keys.down = false
+      keys.left = false
+      keys.right = false
+      keys.fast = false
+    }
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('keyup', onKeyUp)
+    window.addEventListener('blur', onBlur)
     const observer = new ResizeObserver(() => next.invalidateSize())
-    observer.observe(host.current)
+    observer.observe(container)
+    let frame = 0
+    let stopped = false
+    let last = performance.now()
+    const tick = () => {
+      if (stopped) return
+      const now = performance.now()
+      const dt = Math.min(0.05, (now - last) / 1000)
+      last = now
+      const forward = (keys.up ? 1 : 0) - (keys.down ? 1 : 0)
+      const strafe = (keys.right ? 1 : 0) - (keys.left ? 1 : 0)
+      if (forward !== 0 || strafe !== 0) {
+        const step = PAN_PX_PER_SEC * (keys.fast ? 3 : 1) * dt
+        const pan = screenPan(mapBearing(next), strafe * step, -forward * step)
+        next.panBy([pan.x, pan.y], { animate: false })
+      }
+      frame = window.requestAnimationFrame(tick)
+    }
+    frame = window.requestAnimationFrame(tick)
     return () => {
+      stopped = true
+      window.cancelAnimationFrame(frame)
+      container.removeEventListener('wheel', onWheel, { capture: true })
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('blur', onBlur)
       observer.disconnect()
       next.remove()
       leaflet.current = null
@@ -505,8 +625,15 @@ export function DriveMap({
       return pin
     }
     const circleBssids = new Set(map.circle.map((network) => network.bssid))
-    const shown = activeDevice(map.phone, map.anchor ?? null, history)
-    const relative = map.anchor?.deviceLat != null && map.anchor.deviceLon != null
+    const anchor = map.anchor ?? null
+    const rssi = anchor ? joinedRssi(
+      [...map.accessPoints.flatMap((ap) => ap.networks), ...map.networks],
+      anchor.bssid,
+    ) : null
+    const gps = map.phone.lat != null && map.phone.lon != null ? { lat: map.phone.lat, lon: map.phone.lon } : null
+    const blendOrigin = anchor && rssi != null ? blendedDevice({ lat: anchor.lat, lon: anchor.lon }, gps, rssi) : null
+    const shown = blendOrigin ?? activeDevice(map.phone, anchor, history)
+    const relative = anchor?.deviceLat != null && anchor.deviceLon != null
     if (shown && kinds.has('gps')) {
       L.circle([shown.lat, shown.lon], {
         radius: map.radiusM,
@@ -542,7 +669,11 @@ export function DriveMap({
           ...target,
           lat: shown.lat,
           lon: shown.lon,
-          estimate: relative ? 'Placed relative to the access point.' : target.estimate,
+          estimate: blendOrigin
+            ? 'Placed from the joined access point.'
+            : relative
+              ? 'Placed relative to the access point.'
+              : target.estimate,
         })
       })
     }
@@ -570,7 +701,8 @@ export function DriveMap({
           motion,
           showQuiet,
         })) continue
-        const plot = apPlot(map, ap, mobility)
+        const lead = leadReading(ap.networks.map((network) => ({ id: network.bssid, rssi: network.lastRssi })))
+        const plot = placeAround(apPlot(map, ap, mobility), blendOrigin, lead?.id ?? '', lead?.rssi ?? null)
         if (!plot) continue
         if (plot.anchored) anchorDrawn = true
         if (plot.fix) {
@@ -622,7 +754,8 @@ export function DriveMap({
         motion,
         showQuiet,
       })) continue
-      const plot = advertiserPlot(map, advertiser, mobility)
+      const lead = leadReading(advertiser.devices.map((device) => ({ id: device.address, rssi: device.lastRssi })))
+      const plot = placeAround(advertiserPlot(map, advertiser, mobility), blendOrigin, lead?.id ?? '', lead?.rssi ?? null)
       if (!plot) continue
       if (plot.fix) {
         L.circle([plot.lat, plot.lon], {
@@ -736,7 +869,8 @@ export function DriveMap({
           motion,
           showQuiet,
         })) continue
-        const plot = apPlot(map, ap, mobility)
+        const lead = leadReading(ap.networks.map((network) => ({ id: network.bssid, rssi: network.lastRssi })))
+        const plot = placeAround(apPlot(map, ap, mobility), blendOrigin, lead?.id ?? '', lead?.rssi ?? null)
         if (plot) push(plot.lat, plot.lon)
       }
     }
@@ -749,7 +883,8 @@ export function DriveMap({
           motion,
           showQuiet,
         })) continue
-        const plot = advertiserPlot(map, advertiser, mobility)
+        const lead = leadReading(advertiser.devices.map((device) => ({ id: device.address, rssi: device.lastRssi })))
+        const plot = placeAround(advertiserPlot(map, advertiser, mobility), blendOrigin, lead?.id ?? '', lead?.rssi ?? null)
         if (plot) push(plot.lat, plot.lon)
       }
     }

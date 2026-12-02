@@ -16,7 +16,7 @@ import {
 } from '../../shared/mobility'
 import { AWARD_LABEL, titleProgress, type AccountScore } from '../../shared/score'
 import type { TrackFix } from '../../shared/replay'
-import { activeDevice, PHONE_ID } from '../../shared/rangeLayout'
+import { activeDevice, blendedDevice, joinedRssi, PHONE_ID } from '../../shared/rangeLayout'
 import { asSiteDraft, parseSiteFloor, pointInSite, SECURITY_LABELS, siteClaimingBssid, type SiteRecord } from '../../shared/sites'
 import { SIGNAL_COLORS } from '../../shared/sources'
 import { layoutVolume, radioPoint, type VolumeLayout, type VolumeMarkInput, type VolumeRadio, type VolumeRoom, type VolumeRoomInput, type VolumeSphere } from '../../shared/volume'
@@ -713,10 +713,18 @@ export function FieldView({
   const [floorText, setFloorText] = useState('')
   const [floorError, setFloorError] = useState('')
   const [floorBusy, setFloorBusy] = useState(false)
-  const here = useMemo(
-    () => activeDevice(map?.phone ?? null, map?.anchor ?? null, samples),
-    [map?.phone, map?.anchor, samples],
-  )
+  const here = useMemo(() => {
+    const anchor = map?.anchor ?? null
+    const fallback = activeDevice(map?.phone ?? null, anchor, samples)
+    if (!anchor) return fallback
+    const rssi = joinedRssi(
+      [...(map?.accessPoints ?? []).flatMap((ap) => ap.networks), ...(map?.networks ?? [])],
+      anchor.bssid,
+    )
+    if (rssi == null) return fallback
+    const gps = map?.phone?.lat != null && map.phone.lon != null ? { lat: map.phone.lat, lon: map.phone.lon } : null
+    return blendedDevice({ lat: anchor.lat, lon: anchor.lon }, gps, rssi) ?? fallback
+  }, [map?.phone, map?.anchor, map?.accessPoints, map?.networks, samples])
   const site = useMemo(
     () => siteForRange(sites, map?.anchor?.bssid ?? null, preferredSiteId, here?.lat ?? map?.phone?.lat ?? null, here?.lon ?? map?.phone?.lon ?? null),
     [sites, map?.anchor?.bssid, preferredSiteId, here, map?.phone?.lat, map?.phone?.lon],
