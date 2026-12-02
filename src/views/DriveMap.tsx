@@ -19,7 +19,7 @@ import { estimateLabelSize, labelEdgeTowardAnchor, leaderIsClear, spreadLabels }
 import { channelLoadText } from '../../shared/qbss'
 import { placeCovers, postalCellKey, postalLabel, samePostalCell, unionPostalCodes } from '../../shared/postal'
 import type { CompactScan } from '../../shared/replay'
-import { roomSignals, SIGNAL_COLORS, SIGNAL_KINDS, stackFor, stackSignals, type SignalKind, type SignalRow } from '../../shared/sources'
+import { roomSignals, SIGNAL_COLORS, stackFor, stackSignals, type SignalKind, type SignalRow } from '../../shared/sources'
 import { api, type WifiPlace } from '../api'
 import { AskBox } from '../AskBox'
 import { isDemoMode } from '../demo'
@@ -30,6 +30,7 @@ import { mapBearing, setMapBearing } from '../mapBearing'
 import { useScrollToSearch } from '../searchFocus'
 import { SignalLegend, SignalStack } from '../SignalStack'
 import { streetTiles } from '../tiles'
+import { readMapPref, writeMapCamera, writeMapFilters } from '../viewPrefs'
 import type { RadioFix } from '../../shared/anchor'
 import type { MapState, Mobility, NetworkRecord, PlaceInfo, Room, ScenePing } from '../types'
 
@@ -76,7 +77,23 @@ type MapPin = {
   text: string
   marker: L.CircleMarker
   leader: L.Polyline
+  halo: L.Circle | null
+  labelAt: L.LatLng | null
+  width: number
+  height: number
 }
+
+type WantedPin = {
+  key: string
+  lat: number
+  lon: number
+  text: string
+  style: L.CircleMarkerOptions
+  halo: { radius: number; color: string } | null
+  onClick: () => void
+}
+
+const DEVICE_PATH_M = 8
 
 type PlaceCard = {
   title: string
@@ -409,7 +426,157 @@ function attachLabel(marker: L.CircleMarker, text: string, key: string, group: L
     interactive: false,
     lineCap: 'round',
   }).addTo(group)
-  return { key, text, marker, leader }
+  const size = estimateLabelSize(text)
+  return { key, text, marker, leader, halo: null, labelAt: null, width: size.width, height: size.height }
+}
+
+function offsetPixels(offset: L.PointExpression | undefined): { x: number; y: number } {
+  if (!offset) return { x: 0, y: 0 }
+  if (Array.isArray(offset)) return { x: offset[0], y: offset[1] }
+  return { x: offset.x, y: offset.y }
+}
+
+function rememberLabel(mapView: L.Map, pin: MapPin) {
+  const tip = pin.marker.getTooltip()
+  const offset = offsetPixels(tip?.options.offset)
+  const markerPoint = mapView.latLngToContainerPoint(pin.marker.getLatLng())
+  pin.labelAt = mapView.containerPointToLatLng(L.point(markerPoint.x + offset.x, markerPoint.y + offset.y))
+  const element = tip?.getElement()
+  const estimated = estimateLabelSize(pin.text)
+  pin.width = element && element.offsetWidth > 0 ? element.offsetWidth : estimated.width
+  pin.height = element && element.offsetHeight > 0 ? element.offsetHeight : estimated.height
+}
+
+function labelBox(mapView: L.Map, pin: MapPin): { left: number; top: number; right: number; bottom: number } | null {
+  if (!pin.labelAt) return null
+  const center = mapView.latLngToContainerPoint(pin.labelAt)
+  return {
+    left: center.x - pin.width / 2,
+    top: center.y - pin.height / 2,
+    right: center.x + pin.width / 2,
+    bottom: center.y + pin.height / 2,
+  }
+}
+
+function retargetLeader(mapView: L.Map, pin: MapPin, pins: MapPin[]) {
+  if (!pin.labelAt) {
+    pin.leader.setStyle({ opacity: 0 })
+    return
+  }
+  const markerPoint = mapView.latLngToContainerPoint(pin.marker.getLatLng())
+  const labelPoint = mapView.latLngToContainerPoint(pin.labelAt)
+  const dx = labelPoint.x - markerPoint.x
+  const dy = labelPoint.y - markerPoint.y
+  const tip = pin.marker.getTooltip()
+  if (tip) {
+    tip.options.direction = 'center'
+    tip.options.offset = L.point(dx, dy)
+    const at = tip.getLatLng()
+    if (at) tip.setLatLng(at)
+    const element = tip.getElement()
+    if (element) {
+      const turn = mapBearing(mapView)
+      const base = element.style.transform.replace(/\s*rotate\([^)]*\)/g, '').trim()
+      element.style.transform = turn ? `${base} rotate(${turn}deg)`.trim() : base
+      element.style.transformOrigin = 'center center'
+    }
+    if (pin.key === pickedKeyOf(pins)) tip.bringToFront()
+  }
+  const edge = labelEdgeTowardAnchor(dx, dy, pin.width, pin.height)
+  const end = edge ? L.point(markerPoint.x + edge.x, markerPoint.y + edge.y) : null
+  const obstacles = pins.flatMap((other) => {
+    if (other.key === pin.key) return []
+    const box = labelBox(mapView, other)
+    if (!box) return []
+    return [{ left: box.left + 1, top: box.top + 1, right: box.right - 1, bottom: box.bottom - 1 }]
+  })
+  if (!end || !leaderIsClear(markerPoint.x, markerPoint.y, end.x, end.y, obstacles)) {
+    pin.leader.setStyle({ opacity: 0 })
+    return
+  }
+  pin.leader.setLatLngs([
+    pin.marker.getLatLng(),
+    mapView.containerPointToLatLng(end),
+  ])
+  pin.leader.setStyle({ opacity: 0.95, color: markerColor(pin.marker) })
+}
+
+function pickedKeyOf(pins: MapPin[]): string | null {
+  return pins.find((pin) => pin.marker.getTooltip()?.getElement()?.classList.contains('is-picked'))?.key ?? null
+}
+
+function placeFreshLabels(mapView: L.Map, pins: MapPin[], pickedKey: string | null) {
+  const fresh = pins.filter((pin) => pin.labelAt == null)
+  if (fresh.length === 0) return
+  layoutPins(mapView, fresh, pickedKey)
+  for (const pin of fresh) rememberLabel(mapView, pin)
+}
+
+function rangeHalo(lat: number, lon: number, radius: number, color: string, dashed: boolean): L.Circle {
+  return L.circle([lat, lon], {
+    radius,
+    color,
+    weight: 1,
+    fillOpacity: dashed ? 0.08 : 0.08,
+    dashArray: dashed ? '4 6' : undefined,
+  })
+}
+
+function syncRadioPins(
+  mapView: L.Map,
+  group: L.LayerGroup,
+  stable: Map<string, MapPin>,
+  wanted: WantedPin[],
+  pickedKey: string | null,
+) {
+  const keep = new Set(wanted.map((item) => item.key))
+  for (const [key, pin] of stable) {
+    if (keep.has(key)) continue
+    pin.marker.remove()
+    pin.leader.remove()
+    pin.halo?.remove()
+    stable.delete(key)
+  }
+  for (const item of wanted) {
+    const existing = stable.get(item.key)
+    if (!existing) {
+      const halo = item.halo ? rangeHalo(item.lat, item.lon, item.halo.radius, item.halo.color, true).addTo(group) : null
+      const marker = L.circleMarker([item.lat, item.lon], item.style).addTo(group)
+      const pin = attachLabel(marker, item.text, item.key, group)
+      pin.halo = halo
+      marker.on('click', item.onClick)
+      stable.set(item.key, pin)
+      continue
+    }
+    existing.marker.setLatLng([item.lat, item.lon])
+    existing.marker.setStyle(item.style)
+    if (item.style.radius != null) existing.marker.setRadius(item.style.radius)
+    if (existing.text !== item.text) {
+      existing.marker.setTooltipContent(item.text)
+      existing.text = item.text
+      const size = estimateLabelSize(item.text)
+      existing.width = size.width
+      existing.height = size.height
+    }
+    existing.marker.off('click')
+    existing.marker.on('click', item.onClick)
+    if (item.halo) {
+      if (!existing.halo) existing.halo = rangeHalo(item.lat, item.lon, item.halo.radius, item.halo.color, true).addTo(group)
+      else {
+        existing.halo.setLatLng([item.lat, item.lon])
+        existing.halo.setRadius(item.halo.radius)
+        existing.halo.setStyle({ color: item.halo.color })
+      }
+    } else if (existing.halo) {
+      existing.halo.remove()
+      existing.halo = null
+    }
+  }
+  const list = [...stable.values()]
+  placeFreshLabels(mapView, list, pickedKey)
+  for (const pin of list) {
+    if (pin.labelAt) retargetLeader(mapView, pin, list)
+  }
 }
 
 export function DriveMap({
@@ -444,9 +611,9 @@ export function DriveMap({
   const demo = isDemoMode()
   const [areas, setAreas] = useState<{ label: string; area: RadioArea }[]>([])
   const [showSites, setShowSites] = useState(readSiteOverlay)
-  const [kinds, setKinds] = useState<Set<SignalKind>>(() => new Set(SIGNAL_KINDS))
-  const [motion, setMotion] = useState<Set<MotionFilter>>(() => new Set(['static', 'moving']))
-  const [showQuiet, setShowQuiet] = useState(true)
+  const [kinds, setKinds] = useState<Set<SignalKind>>(() => new Set(readMapPref().kinds))
+  const [motion, setMotion] = useState<Set<MotionFilter>>(() => new Set(readMapPref().motion))
+  const [showQuiet, setShowQuiet] = useState(() => readMapPref().showQuiet)
   const host = useRef<HTMLDivElement>(null)
   const leaflet = useRef<L.Map | null>(null)
   const layer = useRef<L.LayerGroup | null>(null)
@@ -465,6 +632,18 @@ export function DriveMap({
   const [replayPlaying, setReplayPlaying] = useState(false)
   const [replayNote, setReplayNote] = useState('')
   const pins = useRef<MapPin[]>([])
+  const stablePins = useRef(new Map<string, MapPin>())
+  const deviceLayer = useRef<L.LayerGroup | null>(null)
+  const contextLayer = useRef<L.LayerGroup | null>(null)
+  const deviceMark = useRef<L.CircleMarker | null>(null)
+  const deviceHalo = useRef<L.Circle | null>(null)
+  const devicePath = useRef<L.Polyline | null>(null)
+  const deviceJoin = useRef<L.Polyline | null>(null)
+  const pathCursor = useRef<L.LatLng | null>(null)
+  const followDevice = useRef(readMapPref().camera == null)
+  const sawDevice = useRef(false)
+  const programmaticMove = useRef(false)
+  const refreshPins = useRef<() => void>(() => {})
   const [card, setCard] = useState<PlaceCard | null>(null)
   const refreshKey = useRef<string | null>(null)
   const lookupGeneration = useRef(0)
@@ -473,7 +652,6 @@ export function DriveMap({
   const pickedRef = useRef(pickedKey)
   pickedRef.current = pickedKey
   const remembered = useRef(new Map<string, PlaceInfo>())
-  const viewed = useRef<string | null>(null)
   const stacks = useMemo(
     () => (map
       ? stackSignals({
@@ -530,11 +708,43 @@ export function DriveMap({
     leaders.style.zIndex = '640'
     leaders.style.pointerEvents = 'none'
     streetTiles().addTo(next)
-    next.setView([47.62, -122.35], 15)
+    const savedView = readMapPref().camera
+    followDevice.current = savedView == null
+    programmaticMove.current = true
+    if (savedView) next.setView([savedView.lat, savedView.lon], savedView.zoom)
+    else next.setView([47.62, -122.35], 15)
+    programmaticMove.current = false
     layer.current = L.layerGroup().addTo(next)
+    deviceLayer.current = L.layerGroup().addTo(next)
+    contextLayer.current = L.layerGroup().addTo(next)
     searchLayer.current = L.layerGroup().addTo(next)
     replayLayer.current = L.layerGroup().addTo(next)
     leaflet.current = next
+    next.on('dragstart', () => { followDevice.current = false })
+    next.on('zoomstart', () => {
+      if (!programmaticMove.current) followDevice.current = false
+      for (const pin of stablePins.current.values()) pin.leader.setStyle({ opacity: 0 })
+    })
+    const retarget = () => refreshPins.current()
+    let saveTimer = 0
+    const snapshotView = () => {
+      if (followDevice.current) {
+        writeMapCamera(null)
+        return
+      }
+      const center = next.getCenter()
+      writeMapCamera({ lat: center.lat, lon: center.lng, zoom: next.getZoom() })
+    }
+    const rememberView = () => {
+      if (programmaticMove.current) return
+      window.clearTimeout(saveTimer)
+      saveTimer = window.setTimeout(snapshotView, 200)
+    }
+    next.on('zoomend', retarget)
+    next.on('moveend', retarget)
+    next.on('moveend', rememberView)
+    next.on('zoomend', rememberView)
+    next.on('resize', retarget)
     const focus = container.focus.bind(container)
     container.focus = (options?: FocusOptions) => {
       focus({ ...options, preventScroll: true })
@@ -593,6 +803,7 @@ export function DriveMap({
       const forward = (keys.up ? 1 : 0) - (keys.down ? 1 : 0)
       const strafe = (keys.right ? 1 : 0) - (keys.left ? 1 : 0)
       if (forward !== 0 || strafe !== 0) {
+        followDevice.current = false
         const step = PAN_PX_PER_SEC * (keys.fast ? 3 : 1) * dt
         const pan = screenPan(mapBearing(next), strafe * step, -forward * step)
         next.panBy([pan.x, pan.y], { animate: false })
@@ -603,6 +814,8 @@ export function DriveMap({
     return () => {
       stopped = true
       window.cancelAnimationFrame(frame)
+      window.clearTimeout(saveTimer)
+      snapshotView()
       container.removeEventListener('wheel', onWheel, { capture: true })
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('keyup', onKeyUp)
@@ -613,17 +826,20 @@ export function DriveMap({
     }
   }, [])
 
+  useEffect(() => {
+    writeMapFilters({
+      kinds: [...kinds],
+      motion: [...motion],
+      showQuiet,
+    })
+  }, [kinds, motion, showQuiet])
+
   useLayoutEffect(() => {
     const mapView = leaflet.current
     const group = layer.current
-    if (!mapView || !group || !map) return
-    group.clearLayers()
-    const placed: MapPin[] = []
-    const track = (marker: L.CircleMarker, text: string, key: string) => {
-      const pin = attachLabel(marker, text, key, group)
-      placed.push(pin)
-      return pin
-    }
+    const devices = deviceLayer.current
+    const context = contextLayer.current
+    if (!mapView || !group || !devices || !context || !map) return
     const circleBssids = new Set(map.circle.map((network) => network.bssid))
     const anchor = map.anchor ?? null
     const rssi = anchor ? joinedRssi(
@@ -634,24 +850,196 @@ export function DriveMap({
     const blendOrigin = anchor && rssi != null ? blendedDevice({ lat: anchor.lat, lon: anchor.lon }, gps, rssi) : null
     const shown = blendOrigin ?? activeDevice(map.phone, anchor, history)
     const relative = anchor?.deviceLat != null && anchor.deviceLon != null
-    if (shown && kinds.has('gps')) {
-      L.circle([shown.lat, shown.lon], {
-        radius: map.radiusM,
-        color: '#7dcea0',
-        weight: 1,
-        fillOpacity: 0.08,
-      }).addTo(group)
+    const wanted: WantedPin[] = []
+    if (map.anchor?.deviceLat != null && map.anchor.deviceLon != null && (!shown || haversineMeters(shown.lat, shown.lon, map.anchor.deviceLat, map.anchor.deviceLon) > 3)) {
+      const lat = map.anchor.deviceLat
+      const lon = map.anchor.deviceLon
+      wanted.push({
+        key: 'device',
+        lat,
+        lon,
+        text: 'Pinned device',
+        style: { radius: 7, color: '#f1f1f2', fillColor: '#7dcea0', fillOpacity: 1, weight: 1 },
+        halo: null,
+        onClick: () => {
+          setPickedKey('device')
+          const target = pinForCard(map, 'device')
+          if (target) void openCard('This device', target)
+        },
+      })
     }
+    let anchorDrawn = false
+    if (kinds.has('wifi')) {
+      for (const ap of map.accessPoints) {
+        const mobility = mobilityById.wifi.get(ap.id) ?? 'unknown'
+        if (!radioVisible({
+          mobility,
+          broadcasting: isBroadcasting(ap.networks.map((network) => network.bssid), liveWifi),
+          motion,
+          showQuiet,
+        })) continue
+        const lead = leadReading(ap.networks.map((network) => ({ id: network.bssid, rssi: network.lastRssi })))
+        const plot = placeAround(apPlot(map, ap, mobility), blendOrigin, lead?.id ?? '', lead?.rssi ?? null)
+        if (!plot) continue
+        if (plot.anchored) anchorDrawn = true
+        const title = nameForGroup(labelIds(ap), ap.label)
+        const caption = plot.anchored ? `${title} · joined` : plot.moving ? `${title} · moving` : title
+        wanted.push({
+          key: ap.id,
+          lat: plot.lat,
+          lon: plot.lon,
+          text: caption,
+          style: {
+            radius: plot.moving ? 6 : plot.anchored ? 9 : ap.networks.some((network) => circleBssids.has(network.bssid)) ? 7 : 5,
+            color: plot.moving ? SIGNAL_COLORS.wifi : plot.anchored ? '#f5d76e' : '#f1f1f2',
+            fillColor: plot.anchored ? '#f5d76e' : SIGNAL_COLORS.wifi,
+            fillOpacity: plot.moving ? 0 : 0.95,
+            weight: plot.moving ? 2 : 1,
+          },
+          halo: plot.fix ? { radius: plot.fix.radiusM, color: SIGNAL_COLORS.wifi } : null,
+          onClick: () => {
+            setPickedKey(ap.id)
+            const target = pinForCard(map, ap.id, mobility)
+            if (target) void openCard(title, target)
+          },
+        })
+      }
+    }
+    if (map.anchor && !anchorDrawn) {
+      const title = map.anchor.ssid || 'Joined network'
+      wanted.push({
+        key: 'anchor',
+        lat: map.anchor.lat,
+        lon: map.anchor.lon,
+        text: `${title} · joined`,
+        style: { radius: 9, color: '#f5d76e', fillColor: '#f5d76e', fillOpacity: 1, weight: 1 },
+        halo: null,
+        onClick: () => {
+          setPickedKey('anchor')
+          const target = pinForCard(map, 'anchor')
+          if (target) void openCard(title, target)
+        },
+      })
+    }
+    if (kinds.has('bluetooth')) for (const advertiser of map.advertisers) {
+      const mobility = mobilityById.ble.get(advertiser.id) ?? 'unknown'
+      if (!radioVisible({
+        mobility,
+        broadcasting: isBroadcasting(advertiser.devices.map((device) => device.address), liveBle),
+        motion,
+        showQuiet,
+      })) continue
+      const lead = leadReading(advertiser.devices.map((device) => ({ id: device.address, rssi: device.lastRssi })))
+      const plot = placeAround(advertiserPlot(map, advertiser, mobility), blendOrigin, lead?.id ?? '', lead?.rssi ?? null)
+      if (!plot) continue
+      const name = nameForGroup(labelIds(advertiser), advertiser.label)
+      const caption = plot.moving
+        ? `${name} · moving`
+        : advertiser.named ? name : `${name} · ${advertiser.devices.length}`
+      wanted.push({
+        key: advertiser.id,
+        lat: plot.lat,
+        lon: plot.lon,
+        text: caption,
+        style: {
+          radius: plot.moving ? 6 : 5,
+          color: SIGNAL_COLORS.bluetooth,
+          fillColor: SIGNAL_COLORS.bluetooth,
+          fillOpacity: plot.moving ? 0 : 0.95,
+          weight: plot.moving ? 2 : 1,
+        },
+        halo: plot.fix ? { radius: plot.fix.radiusM, color: SIGNAL_COLORS.bluetooth } : null,
+        onClick: () => setPickedKey(advertiser.id),
+      })
+    }
+    const folded = new Set([...roomsByAp.values()].flat())
+    for (const room of map.rooms) {
+      if (room.lat == null || room.lon == null || folded.has(room) || !kinds.has(room.originKind)) continue
+      const lat = room.lat
+      const lon = room.lon
+      wanted.push({
+        key: room.id,
+        lat,
+        lon,
+        text: nameFor(room.id, room.originLabel),
+        style: {
+          radius: 6,
+          color: SIGNAL_COLORS[room.originKind],
+          fillColor: SIGNAL_COLORS[room.originKind],
+          fillOpacity: 0.85,
+          weight: 1,
+        },
+        halo: null,
+        onClick: () => setPickedKey(room.id),
+      })
+    }
+    if (kinds.has('cell')) for (const cell of map.cells ?? []) {
+      const serving = cell.role === 'serving'
+      const color = SIGNAL_COLORS.cell
+      const label = serving ? 'Serving tower' : 'Remote tower'
+      if (cell.siteLat != null && cell.siteLon != null) {
+        const lat = cell.siteLat
+        const lon = cell.siteLon
+        wanted.push({
+          key: cell.key,
+          lat,
+          lon,
+          text: nameFor(cell.key, label),
+          style: { radius: 8, color, fillColor: color, fillOpacity: 0.95, weight: 1 },
+          halo: null,
+          onClick: () => setPickedKey(cell.key),
+        })
+        continue
+      }
+      if (cell.bestLat == null || cell.bestLon == null) continue
+      const heard = [...cell.observations].reverse().find((item) => item.distanceM != null)
+      const radius = Math.min(cell.timingAdvanceM ?? heard?.distanceM ?? 800, 2000)
+      const lat = cell.bestLat
+      const lon = cell.bestLon
+      wanted.push({
+        key: cell.key,
+        lat,
+        lon,
+        text: nameFor(cell.key, `${label}, heard here`),
+        style: { radius: 5, color, fillColor: color, fillOpacity: 0.75, weight: 1 },
+        halo: { radius, color },
+        onClick: () => setPickedKey(cell.key),
+      })
+    }
+    syncRadioPins(mapView, group, stablePins.current, wanted, pickedRef.current)
+    pins.current = [...stablePins.current.values()]
+    refreshPins.current = () => {
+      const view = leaflet.current
+      if (!view) return
+      const list = [...stablePins.current.values()]
+      for (const pin of list) {
+        if (pin.labelAt) retargetLeader(view, pin, list)
+      }
+    }
+    const title = nameFor('phone', 'This device')
     if (shown) {
-      const phone = L.circleMarker([shown.lat, shown.lon], {
-        radius: 8,
-        color: '#f1f1f2',
-        fillColor: SIGNAL_COLORS.gps,
-        fillOpacity: 1,
-      }).addTo(group)
-      const title = nameFor('phone', 'This device')
-      track(phone, title, 'phone')
-      phone.on('click', () => {
+      const here = L.latLng(shown.lat, shown.lon)
+      if (!deviceMark.current) {
+        deviceMark.current = L.circleMarker(here, {
+          radius: 8,
+          color: '#f1f1f2',
+          fillColor: SIGNAL_COLORS.gps,
+          fillOpacity: 1,
+        }).addTo(devices)
+        deviceMark.current.bindTooltip(title, {
+          permanent: true,
+          direction: 'center',
+          className: 'map-label',
+          offset: [0, -16],
+          interactive: true,
+          opacity: 1,
+        })
+      } else {
+        deviceMark.current.setLatLng(here)
+        deviceMark.current.setTooltipContent(title)
+      }
+      deviceMark.current.off('click')
+      deviceMark.current.on('click', () => {
         setPickedKey('phone')
         const target = pinForCard(map, 'phone') ?? {
           pinKey: 'phone',
@@ -676,236 +1064,74 @@ export function DriveMap({
               : target.estimate,
         })
       })
-    }
-    if (map.anchor?.deviceLat != null && map.anchor.deviceLon != null && (!shown || haversineMeters(shown.lat, shown.lon, map.anchor.deviceLat, map.anchor.deviceLon) > 3)) {
-      const marker = L.circleMarker([map.anchor.deviceLat, map.anchor.deviceLon], {
-        radius: 7,
-        color: '#f1f1f2',
-        fillColor: '#7dcea0',
-        fillOpacity: 1,
-      }).addTo(group)
-      track(marker, 'Pinned device', 'device')
-      marker.on('click', () => {
-        setPickedKey('device')
-        const target = pinForCard(map, 'device')
-        if (target) void openCard('This device', target)
-      })
-    }
-    let anchorDrawn = false
-    if (kinds.has('wifi')) {
-      for (const ap of map.accessPoints) {
-        const mobility = mobilityById.wifi.get(ap.id) ?? 'unknown'
-        if (!radioVisible({
-          mobility,
-          broadcasting: isBroadcasting(ap.networks.map((network) => network.bssid), liveWifi),
-          motion,
-          showQuiet,
-        })) continue
-        const lead = leadReading(ap.networks.map((network) => ({ id: network.bssid, rssi: network.lastRssi })))
-        const plot = placeAround(apPlot(map, ap, mobility), blendOrigin, lead?.id ?? '', lead?.rssi ?? null)
-        if (!plot) continue
-        if (plot.anchored) anchorDrawn = true
-        if (plot.fix) {
-          L.circle([plot.lat, plot.lon], {
-            radius: plot.fix.radiusM,
-            color: SIGNAL_COLORS.wifi,
+      if (kinds.has('gps')) {
+        if (!deviceHalo.current) {
+          deviceHalo.current = L.circle(here, {
+            radius: map.radiusM,
+            color: '#7dcea0',
             weight: 1,
             fillOpacity: 0.08,
-            dashArray: '4 6',
-          }).addTo(group)
+          }).addTo(devices)
+        } else {
+          deviceHalo.current.setLatLng(here)
+          deviceHalo.current.setRadius(map.radiusM)
         }
-        const marker = L.circleMarker([plot.lat, plot.lon], {
-          radius: plot.moving ? 6 : plot.anchored ? 9 : ap.networks.some((network) => circleBssids.has(network.bssid)) ? 7 : 5,
-          color: plot.moving ? SIGNAL_COLORS.wifi : plot.anchored ? '#f5d76e' : '#f1f1f2',
-          fillColor: plot.anchored ? '#f5d76e' : SIGNAL_COLORS.wifi,
-          fillOpacity: plot.moving ? 0 : 0.95,
-          weight: plot.moving ? 2 : 1,
-        }).addTo(group)
-        const title = nameForGroup(labelIds(ap), ap.label)
-        const caption = plot.anchored ? `${title} · joined` : plot.moving ? `${title} · moving` : title
-        track(marker, caption, ap.id)
-        marker.on('click', () => {
-          setPickedKey(ap.id)
-          const target = pinForCard(map, ap.id, mobility)
-          if (target) void openCard(title, target)
-        })
+      } else if (deviceHalo.current) {
+        deviceHalo.current.remove()
+        deviceHalo.current = null
       }
-    }
-    if (map.anchor && !anchorDrawn) {
-        const marker = L.circleMarker([map.anchor.lat, map.anchor.lon], {
-          radius: 9,
-          color: '#f5d76e',
-          fillColor: '#f5d76e',
-          fillOpacity: 1,
-        }).addTo(group)
-        const title = map.anchor.ssid || 'Joined network'
-        track(marker, `${title} · joined`, 'anchor')
-        marker.on('click', () => {
-          setPickedKey('anchor')
-          const target = pinForCard(map, 'anchor')
-          if (target) void openCard(title, target)
-        })
-    }
-    if (kinds.has('bluetooth')) for (const advertiser of map.advertisers) {
-      const mobility = mobilityById.ble.get(advertiser.id) ?? 'unknown'
-      if (!radioVisible({
-        mobility,
-        broadcasting: isBroadcasting(advertiser.devices.map((device) => device.address), liveBle),
-        motion,
-        showQuiet,
-      })) continue
-      const lead = leadReading(advertiser.devices.map((device) => ({ id: device.address, rssi: device.lastRssi })))
-      const plot = placeAround(advertiserPlot(map, advertiser, mobility), blendOrigin, lead?.id ?? '', lead?.rssi ?? null)
-      if (!plot) continue
-      if (plot.fix) {
-        L.circle([plot.lat, plot.lon], {
-          radius: plot.fix.radiusM,
-          color: SIGNAL_COLORS.bluetooth,
-          weight: 1,
-          fillOpacity: 0.08,
-          dashArray: '4 6',
-        }).addTo(group)
+      if (!devicePath.current) {
+        devicePath.current = L.polyline([here], { color: '#7dcea0', weight: 3, opacity: 0.85 }).addTo(devices)
+        pathCursor.current = here
       }
-      const marker = L.circleMarker([plot.lat, plot.lon], {
-        radius: plot.moving ? 6 : 5,
-        color: SIGNAL_COLORS.bluetooth,
-        fillColor: SIGNAL_COLORS.bluetooth,
-        fillOpacity: plot.moving ? 0 : 0.95,
-        weight: plot.moving ? 2 : 1,
-      }).addTo(group)
-      const name = nameForGroup(labelIds(advertiser), advertiser.label)
-      const caption = plot.moving
-        ? `${name} · moving`
-        : advertiser.named ? name : `${name} · ${advertiser.devices.length}`
-      track(marker, caption, advertiser.id)
-      marker.on('click', () => setPickedKey(advertiser.id))
-    }
-    const folded = new Set([...roomsByAp.values()].flat())
-    for (const room of map.rooms) {
-      if (room.lat == null || room.lon == null || folded.has(room) || !kinds.has(room.originKind)) continue
-      const marker = L.circleMarker([room.lat, room.lon], {
-        radius: 6,
-        color: SIGNAL_COLORS[room.originKind],
-        fillColor: SIGNAL_COLORS[room.originKind],
-        fillOpacity: 0.85,
-      }).addTo(group)
-      track(marker, nameFor(room.id, room.originLabel), room.id)
-      marker.on('click', () => setPickedKey(room.id))
-    }
-    if (kinds.has('cell')) for (const cell of map.cells ?? []) {
-      const serving = cell.role === 'serving'
-      const color = SIGNAL_COLORS.cell
-      const label = serving ? 'Serving tower' : 'Remote tower'
-      if (cell.siteLat != null && cell.siteLon != null) {
-        const marker = L.circleMarker([cell.siteLat, cell.siteLon], {
-          radius: 8,
-          color,
-          fillColor: color,
-          fillOpacity: 0.95,
-        }).addTo(group)
-        track(marker, nameFor(cell.key, label), cell.key)
-        marker.on('click', () => setPickedKey(cell.key))
-        continue
+      const first = !sawDevice.current
+      const stepped = pathCursor.current != null && pathCursor.current.distanceTo(here) >= DEVICE_PATH_M
+      if (stepped) {
+        devicePath.current.addLatLng(here)
+        pathCursor.current = here
       }
-      if (cell.bestLat == null || cell.bestLon == null) continue
-      const heard = [...cell.observations].reverse().find((item) => item.distanceM != null)
-      const radius = Math.min(cell.timingAdvanceM ?? heard?.distanceM ?? 800, 2000)
-      L.circle([cell.bestLat, cell.bestLon], {
-        radius,
-        color,
-        weight: 1,
-        fillOpacity: 0.05,
-      }).addTo(group)
-      const marker = L.circleMarker([cell.bestLat, cell.bestLon], {
-        radius: 5,
-        color,
-        fillColor: color,
-        fillOpacity: 0.75,
-      }).addTo(group)
-      track(marker, nameFor(cell.key, `${label}, heard here`), cell.key)
-      marker.on('click', () => setPickedKey(cell.key))
+      if (first) sawDevice.current = true
+      if ((first || stepped) && followDevice.current) {
+        programmaticMove.current = true
+        if (first) mapView.setView(here, 17)
+        else mapView.panTo(here)
+        programmaticMove.current = false
+      }
+      if (map.anchor) {
+        const join: L.LatLngExpression[] = [here, [map.anchor.lat, map.anchor.lon]]
+        if (!deviceJoin.current) {
+          deviceJoin.current = L.polyline(join, { color: '#f5d76e', weight: 2, opacity: 0.85 }).addTo(devices)
+        } else {
+          deviceJoin.current.setLatLngs(join)
+        }
+      } else if (deviceJoin.current) {
+        deviceJoin.current.remove()
+        deviceJoin.current = null
+      }
+    } else {
+      deviceMark.current?.remove()
+      deviceMark.current = null
+      deviceHalo.current?.remove()
+      deviceHalo.current = null
+      deviceJoin.current?.remove()
+      deviceJoin.current = null
     }
+    context.clearLayers()
     if (showSites) for (const item of areas) {
       const circle = L.circle([item.area.lat, item.area.lon], {
         radius: item.area.radiusM,
         color: SITE_OVERLAY_COLOR,
         weight: 1,
         fillOpacity: 0.06,
-      }).addTo(group)
+      }).addTo(context)
       circle.bindTooltip(`${item.label}. Approximate area from the walks. Transmit power is unknown.`, { sticky: true })
-    }
-    if (shown && map.anchor) {
-      L.polyline([[shown.lat, shown.lon], [map.anchor.lat, map.anchor.lon]], {
-        color: '#f5d76e',
-        weight: 2,
-        opacity: 0.85,
-      }).addTo(group)
     }
     if (building && building.ring.length > 2) {
       L.polygon(building.ring.map((point) => [point.lat, point.lon]), {
         color: '#c6c8cc',
         weight: 1,
         fillOpacity: 0.06,
-      }).addTo(group)
-    }
-    const others: L.LatLngTuple[] = []
-    const push = (lat: number | null | undefined, lon: number | null | undefined) => {
-      if (lat == null || lon == null || !Number.isFinite(lat) || !Number.isFinite(lon)) return
-      others.push([lat, lon])
-    }
-    if (map.anchor) {
-      push(map.anchor.lat, map.anchor.lon)
-      if (!shown) push(map.anchor.deviceLat, map.anchor.deviceLon)
-    }
-    if (building) {
-      for (const point of building.ring) push(point.lat, point.lon)
-    }
-    if (kinds.has('wifi')) {
-      for (const ap of map.accessPoints) {
-        const mobility = mobilityById.wifi.get(ap.id) ?? 'unknown'
-        if (!radioVisible({
-          mobility,
-          broadcasting: isBroadcasting(ap.networks.map((network) => network.bssid), liveWifi),
-          motion,
-          showQuiet,
-        })) continue
-        const lead = leadReading(ap.networks.map((network) => ({ id: network.bssid, rssi: network.lastRssi })))
-        const plot = placeAround(apPlot(map, ap, mobility), blendOrigin, lead?.id ?? '', lead?.rssi ?? null)
-        if (plot) push(plot.lat, plot.lon)
-      }
-    }
-    if (kinds.has('bluetooth')) {
-      for (const advertiser of map.advertisers) {
-        const mobility = mobilityById.ble.get(advertiser.id) ?? 'unknown'
-        if (!radioVisible({
-          mobility,
-          broadcasting: isBroadcasting(advertiser.devices.map((device) => device.address), liveBle),
-          motion,
-          showQuiet,
-        })) continue
-        const lead = leadReading(advertiser.devices.map((device) => ({ id: device.address, rssi: device.lastRssi })))
-        const plot = placeAround(advertiserPlot(map, advertiser, mobility), blendOrigin, lead?.id ?? '', lead?.rssi ?? null)
-        if (plot) push(plot.lat, plot.lon)
-      }
-    }
-    for (const room of map.rooms) {
-      if (room.lat == null || room.lon == null || !kinds.has(room.originKind)) continue
-      push(room.lat, room.lon)
-    }
-    if (kinds.has('cell')) {
-      for (const cell of map.cells ?? []) {
-        if (cell.siteLat != null && cell.siteLon != null) push(cell.siteLat, cell.siteLon)
-        else push(cell.bestLat, cell.bestLon)
-      }
-    }
-    const deviceSpot: L.LatLngTuple | null = shown ? [shown.lat, shown.lon] : null
-    const otherKey = others.map(([lat, lon]) => `${lat.toFixed(4)},${lon.toFixed(4)}`).sort().join(';')
-    const frameKey = otherKey || (deviceSpot ? `${deviceSpot[0].toFixed(3)},${deviceSpot[1].toFixed(3)}` : '')
-    if (frameKey && viewed.current !== frameKey) {
-      const spots: L.LatLngTuple[] = deviceSpot ? [...others, deviceSpot] : others
-      if (spots.length > 1) mapView.fitBounds(L.latLngBounds(spots), { padding: [48, 48], maxZoom: 18 })
-      else if (spots[0]) mapView.setView(spots[0], 17)
-      viewed.current = frameKey
+      }).addTo(context)
     }
     const bearing = building
       ? building.bearingDeg
@@ -913,27 +1139,8 @@ export function DriveMap({
         ? deviceBearing(shown, map.anchor)
         : 0
     setMapBearing(mapView, bearing)
-    pins.current = placed
     mapView.invalidateSize()
-    const layout = () => layoutPins(mapView, placed, pickedRef.current)
-    const hideLeaders = () => {
-      for (const pin of placed) pin.leader.setStyle({ opacity: 0 })
-    }
-    layout()
-    const frame = requestAnimationFrame(layout)
-    mapView.on('zoomstart', hideLeaders)
-    mapView.on('zoomend', layout)
-    mapView.on('moveend', layout)
-    mapView.on('resize', layout)
-    return () => {
-      cancelAnimationFrame(frame)
-      mapView.off('zoomstart', hideLeaders)
-      mapView.off('zoomend', layout)
-      mapView.off('moveend', layout)
-      mapView.off('resize', layout)
-      pins.current = []
-    }
-  }, [map, roomsByAp, nameFor, nameForGroup, demo, areas, showSites, kinds, history, building, mobilityById, liveWifi, liveBle, motion, showQuiet])
+  }, [map, roomsByAp, nameFor, nameForGroup, areas, showSites, kinds, history, building, mobilityById, liveWifi, liveBle, motion, showQuiet])
 
   useEffect(() => {
     if (demo || !sessionToken()) {
@@ -959,6 +1166,7 @@ export function DriveMap({
 
   useEffect(() => {
     if (!focus || !leaflet.current) return
+    followDevice.current = false
     leaflet.current.flyTo([focus.lat, focus.lon], 17)
   }, [focus])
 

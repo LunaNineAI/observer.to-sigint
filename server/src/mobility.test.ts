@@ -107,10 +107,22 @@ const home = mergeRecord(null, ap({ ssid: 'Hotspot', bssid: 'de:ad:be:ef:00:01',
 assert.equal(home.mobility, 'static')
 const quiet = mergeRecord(home, ap({ ssid: 'Hotspot', bssid: 'de:ad:be:ef:00:01', rssi: -80, capabilities: '[ESS]' }), farFix, at(30))
 assert.equal(quiet.mobility, 'static')
-const traveled = mergeRecord(home, ap({ ssid: 'Hotspot', bssid: 'de:ad:be:ef:00:01', rssi: -42, capabilities: '[ESS]' }), farFix, at(30))
+const block = latLonFromEastNorth(origin.lat, origin.lon, 120, 0)
+const nearby = mergeRecord(home, ap({ ssid: 'Hotspot', bssid: 'de:ad:be:ef:00:01', rssi: -42, capabilities: '[ESS]' }), { ...fix, lat: block.lat, lon: block.lon }, at(20))
+assert.equal(nearby.mobility, 'static')
+const trip = latLonFromEastNorth(origin.lat, origin.lon, 300, 0)
+const tripFix: Fix = { ...fix, lat: trip.lat, lon: trip.lon }
+const traveled = mergeRecord(home, ap({ ssid: 'Hotspot', bssid: 'de:ad:be:ef:00:01', rssi: -42, capabilities: '[ESS]' }), tripFix, at(30))
 assert.equal(traveled.mobility, 'moving')
+const back = mergeRecord(traveled, ap({ ssid: 'Hotspot', bssid: 'de:ad:be:ef:00:01', rssi: -41, capabilities: '[ESS]' }), fix, at(60))
+assert.equal(back.mobility, 'static')
+const weakHome = mergeRecord(null, ap({ ssid: 'Distant', bssid: 'de:ad:be:ef:00:02', rssi: -75, capabilities: '[ESS]' }), fix, at(0))
+const weakGone = mergeRecord(weakHome, ap({ ssid: 'Distant', bssid: 'de:ad:be:ef:00:02', rssi: -78, capabilities: '[ESS]' }), tripFix, at(40))
+assert.equal(weakGone.mobility, 'static')
 const unlabeled: NetworkRecord = { ...traveled, mobility: undefined }
 assert.equal(accessPointMobility([unlabeled], sceneLabels([])), 'moving')
+const shortHop: NetworkRecord = { ...nearby, mobility: undefined }
+assert.equal(accessPointMobility([shortHop], sceneLabels([])), 'static')
 
 const both = new Set<'static' | 'moving'>(['static', 'moving'])
 const onlyStatic = new Set<'static' | 'moving'>(['static'])

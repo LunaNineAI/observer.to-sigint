@@ -23,6 +23,7 @@ import type {
   Room,
   ScenePing,
 } from '../types'
+import { readLogPref, writeLogPref } from '../viewPrefs'
 
 function rotationNote(chains: RotationGroup[]): string {
   if (chains.length === 0) return ''
@@ -80,10 +81,10 @@ export function LogView({
   const readOnly = isDemoMode()
   const [query, setQuery] = useState(controlledQuery)
   useEffect(() => setQuery(controlledQuery), [controlledQuery])
-  const [kinds, setKinds] = useState<Set<SignalKind>>(() => new Set(SIGNAL_KINDS))
-  const [rotatingOnly, setRotatingOnly] = useState(false)
-  const [highRiskOnly, setHighRiskOnly] = useState(false)
-  const [knownExploitedOnly, setKnownExploitedOnly] = useState(false)
+  const [kinds, setKinds] = useState<Set<SignalKind>>(() => new Set(readLogPref().kinds))
+  const [rotatingOnly, setRotatingOnly] = useState(() => readLogPref().rotatingOnly)
+  const [highRiskOnly, setHighRiskOnly] = useState(() => readLogPref().highRiskOnly)
+  const [knownExploitedOnly, setKnownExploitedOnly] = useState(() => readLogPref().knownExploitedOnly)
   const [showAllRotations, setShowAllRotations] = useState(false)
   const [showAllDevices, setShowAllDevices] = useState(false)
   const rotations = useMemo(() => findRotatingAddresses(history), [history])
@@ -164,6 +165,14 @@ export function LogView({
     }
   }
   useScrollToSearch(focusId)
+  useEffect(() => {
+    writeLogPref({
+      kinds: [...kinds],
+      rotatingOnly,
+      highRiskOnly,
+      knownExploitedOnly,
+    })
+  }, [kinds, rotatingOnly, highRiskOnly, knownExploitedOnly])
 
   function toggleKind(kind: SignalKind) {
     setKinds((current) => {

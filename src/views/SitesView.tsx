@@ -33,6 +33,7 @@ import { sessionToken } from '../session'
 import { Wardrive } from '../native/drive'
 import { useScrollToSearch } from '../searchFocus'
 import type { AccessPoint, Fix } from '../types'
+import { readSitesPref, writeSitesFilter } from '../viewPrefs'
 
 export function SitesView({
   focusId = null,
@@ -581,10 +582,13 @@ function ActivityLog({
   dispositions: Disposition[]
   onDisposition: (kind: DispositionKind, id: string, status: DispositionStatus | null, note: string) => Promise<void>
 }) {
-  const [filter, setFilter] = useState<'critical' | 'review' | 'all'>('critical')
+  const [filter, setFilter] = useState<'critical' | 'review' | 'all'>(() => readSitesPref().filter)
   const [openRadio, setOpenRadio] = useState<string | null>(null)
   const [openEvent, setOpenEvent] = useState<string | null>(null)
   const events = site.events ?? []
+  useEffect(() => {
+    writeSitesFilter(filter)
+  }, [filter])
   useEffect(() => {
     if (!focusId) return
     const match = events.find((event) => eventSearchId(site.id, event.kind, event.bssid, event.episode) === focusId)

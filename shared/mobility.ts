@@ -4,8 +4,9 @@ import { inferScene } from './scene.js'
 import { stillAccessPoints } from './stationary.js'
 import type { DeviceRecord, Mobility, MotionTrack, NetworkRecord, ScenePing } from './types.js'
 
-export const MOBILITY_SEPARATION_M = 100
+export const MOBILITY_SEPARATION_M = 250
 export const MOBILITY_LOUD_DB = 8
+export const MOBILITY_PEAK_DBM = -60
 export const MOBILITY_TIGHT_M = 30
 
 export type MotionFilter = 'static' | 'moving'
@@ -84,6 +85,7 @@ export function similarPath(points: readonly PlacePoint[]): boolean {
   const loudest = located(points)
   if (loudest.length < 2) return false
   const peak = Math.max(...loudest.map((point) => point.rssi))
+  if (peak < MOBILITY_PEAK_DBM) return false
   const loud = loudest.filter((point) => point.rssi >= peak - MOBILITY_LOUD_DB)
   return loud.length >= 2 && spanMeters(loud) >= MOBILITY_SEPARATION_M
 }
@@ -100,7 +102,7 @@ export function notedMobility(
 ): Mobility {
   if (similarPath(points)) return 'moving'
   if (options.firmStatic) return 'static'
-  if (previous === 'moving' || previous === 'static') return previous
+  if (previous === 'static') return 'static'
   if (options.staticWhenLocated && points.some((point) => point.lat != null && point.lon != null)) return 'static'
   return 'unknown'
 }

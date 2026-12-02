@@ -27,6 +27,7 @@ import { isDemoMode } from '../demo'
 import { sessionToken } from '../session'
 import { useScrollToSearch } from '../searchFocus'
 import { SECURITY_COLORS, type MapState } from '../types'
+import { readRangePref, writeRangeCamera, writeRangeFilters, type RangeCameraPref } from '../viewPrefs'
 
 const NO_HISTORY: ScenePing[] = []
 const CORE_MIN_M = 1.2
@@ -373,6 +374,49 @@ function frameCamera(
   controls.update()
 }
 
+function framedCenter(layout: VolumeLayout, markerM: number): THREE.Vector3 | null {
+  const box = contentBox(layout, markerM)
+  if (box.isEmpty()) return null
+  return box.getCenter(new THREE.Vector3())
+}
+
+function captureRangeCamera(
+  camera: THREE.PerspectiveCamera,
+  controls: OrbitControls,
+  layout: VolumeLayout,
+  markerM: number,
+): RangeCameraPref | null {
+  const center = framedCenter(layout, markerM)
+  if (!center) return null
+  const offset = camera.position.clone().sub(controls.target)
+  if (offset.lengthSq() < 1e-8) return null
+  const spherical = new THREE.Spherical().setFromVector3(offset)
+  const pan = controls.target.clone().sub(center)
+  return {
+    radius: spherical.radius,
+    phi: spherical.phi,
+    theta: spherical.theta,
+    pan: [pan.x, pan.y, pan.z],
+  }
+}
+
+function applyRangeCamera(camera: THREE.PerspectiveCamera, controls: OrbitControls, pref: RangeCameraPref) {
+  const target = controls.target.clone()
+  target.x += pref.pan[0]
+  target.y += pref.pan[1]
+  target.z += pref.pan[2]
+  const offset = new THREE.Vector3().setFromSpherical(new THREE.Spherical(pref.radius, pref.phi, pref.theta))
+  controls.target.copy(target)
+  camera.position.copy(target).add(offset)
+  camera.lookAt(target)
+  controls.update()
+}
+
+function rememberRangeCamera(camera: THREE.PerspectiveCamera, controls: OrbitControls, layout: VolumeLayout) {
+  const pose = captureRangeCamera(camera, controls, layout, markerMeters(layout))
+  if (pose) writeRangeCamera(pose)
+}
+
 function paintSpheres(mesh: THREE.InstancedMesh, layout: VolumeLayout, radiusOf: (sphere: VolumeSphere) => number) {
   const dummy = new THREE.Object3D()
   layout.spheres.forEach((sphere, index) => {
@@ -703,10 +747,10 @@ export function FieldView({
   const viewState = useRef<ViewToggles>({ hidden: new Set(), showReach: false, hovered: null, selected: null })
   const [selected, setSelected] = useState<string | null>(null)
   const [hovered, setHovered] = useState<string | null>(null)
-  const [hidden, setHidden] = useState<Set<SecurityLabel>>(() => new Set())
-  const [motion, setMotion] = useState<Set<MotionFilter>>(() => new Set(['static', 'moving']))
-  const [showQuiet, setShowQuiet] = useState(true)
-  const [showReach, setShowReach] = useState(false)
+  const [hidden, setHidden] = useState<Set<SecurityLabel>>(() => new Set(readRangePref().hidden))
+  const [motion, setMotion] = useState<Set<MotionFilter>>(() => new Set(readRangePref().motion))
+  const [showQuiet, setShowQuiet] = useState(() => readRangePref().showQuiet)
+  const [showReach, setShowReach] = useState(() => readRangePref().showReach)
   const [track, setTrack] = useState<TrackFix[]>([])
   const [score, setScore] = useState<AccountScore | null>(null)
   const [scoreNote, setScoreNote] = useState('')
@@ -839,6 +883,14 @@ export function FieldView({
 
   const liveEmpty = liveLayout.spheres.length === 0 && !liveLayout.phone
   useEffect(() => {
+    writeRangeFilters({
+      hidden: [...hidden],
+      motion: [...motion],
+      showQuiet,
+      showReach,
+    })
+  }, [hidden, motion, showQuiet, showReach])
+  useEffect(() => {
     const canvasHost = host.current
     if (!canvasHost || liveEmpty) return
     const scene = new THREE.Scene()
@@ -853,6 +905,14 @@ export function FieldView({
     const controls = new OrbitControls(camera, renderer.domElement)
     controls.enableDamping = true
     controls.target.set(0, 0, 0)
+    let poseDirtyAt = 0
+    let poseReady = false
+    const rememberPose = () => rememberRangeCamera(camera, controls, shownRef.current)
+    const markPose = () => {
+      if (poseReady) poseDirtyAt = performance.now()
+    }
+    controls.addEventListener('change', markPose)
+    controls.addEventListener('end', rememberPose)
     // OrbitControls cancels wheel events to zoom. Stop that unless the user is
     // pinching or holding Ctrl/Cmd, so the page behind the volume can scroll.
     const onWheel = (event: WheelEvent) => {
@@ -984,9 +1044,21 @@ export function FieldView({
     }
     repaint()
     frameCamera(camera, controls, shownRef.current, content.marker, null)
+    const savedPose = readRangePref().camera
+    if (savedPose) applyRangeCamera(camera, controls, savedPose)
+    poseReady = true
+    const moveCode = (code: string) => code === 'KeyW' || code === 'ArrowUp' || code === 'KeyS' || code === 'ArrowDown' || code === 'KeyA' || code === 'ArrowLeft' || code === 'KeyD' || code === 'ArrowRight'
     const onKeyDown = (event: KeyboardEvent) => setMoveKey(keysRef.current, event, true)
-    const onKeyUp = (event: KeyboardEvent) => setMoveKey(keysRef.current, event, false)
-    const onBlur = () => clearMoveKeys(keysRef.current)
+    const onKeyUp = (event: KeyboardEvent) => {
+      const moving = moveCode(event.code)
+      setMoveKey(keysRef.current, event, false)
+      if (moving) rememberPose()
+    }
+    const onBlur = () => {
+      const moving = keysRef.current.forward || keysRef.current.back || keysRef.current.left || keysRef.current.right
+      clearMoveKeys(keysRef.current)
+      if (moving) rememberPose()
+    }
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('keyup', onKeyUp)
     window.addEventListener('blur', onBlur)
@@ -1002,6 +1074,10 @@ export function FieldView({
       last = now
       slideCamera(camera, controls, keysRef.current, dt)
       controls.update()
+      if (poseDirtyAt && now - poseDirtyAt > 300) {
+        poseDirtyAt = 0
+        rememberPose()
+      }
       const rect = renderer.domElement.getBoundingClientRect()
       if (graph && rect.width > 1 && rect.height > 1) paintGraph(graph, camera, shownRef.current, viewState.current, rect.width, rect.height)
       applyVisibility()
@@ -1012,6 +1088,9 @@ export function FieldView({
     return () => {
       stopped = true
       window.cancelAnimationFrame(frame)
+      rememberPose()
+      controls.removeEventListener('change', markPose)
+      controls.removeEventListener('end', rememberPose)
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('keyup', onKeyUp)
       window.removeEventListener('blur', onBlur)
@@ -1037,7 +1116,10 @@ export function FieldView({
   }, [shown, liveEmpty])
 
   function centerDevice() {
-    stageRef.current?.center()
+    const stage = stageRef.current
+    if (!stage) return
+    stage.center()
+    rememberRangeCamera(stage.camera, stage.orbit, shownRef.current)
   }
 
   function toggleMotion(kind: MotionFilter) {
