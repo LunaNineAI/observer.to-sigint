@@ -71,6 +71,10 @@ function syncedText(count: number): string {
   return `Synced ${count} scan${count === 1 ? '' : 's'}.`
 }
 
+function syncingNote(text: string): boolean {
+  return text.startsWith('Syncing.')
+}
+
 function serverUnreachable(message: string): boolean {
   return /ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|ETIMEDOUT|ECONNRESET|Failed to fetch|NetworkError|socket hang up|fetch failed|Internal Server Error/i.test(message)
 }
@@ -651,7 +655,12 @@ export function App() {
           <BrandMark eyebrow="Omnidirectional range" />
           <ThemeSelect />
         </div>
-        {account && <AccountBar account={account} />}
+        {account && (
+          <AccountBar
+            account={account}
+            onErase={demo || eraseStep > 0 ? undefined : () => setEraseStep(1)}
+          />
+        )}
         {demo ? (
           <p className="note">This is a sample walk. Drives and deletion are off.</p>
         ) : (
@@ -681,9 +690,6 @@ export function App() {
               </>
             ) : (
               <p className="note">Wi-Fi, Bluetooth, and GPS are captured by the Mac app. This site shows what that app has already uploaded.</p>
-            )}
-            {eraseStep === 0 && (
-              <button type="button" className="danger" onClick={() => setEraseStep(1)}>Delete all data</button>
             )}
           </div>
         )}
@@ -718,6 +724,7 @@ export function App() {
         <span>{map?.accessPoints.length ?? 0} access points</span>
         {waiting > 0 && <span>{waitingText(waiting)}</span>}
         {waiting === 0 && syncedCount > 0 && <span>{syncedText(syncedCount)}</span>}
+        {syncingNote(note) && <span>{note}</span>}
       </section>}
       {billing === 'success' && account && account.alerts.status !== 'active' && (
         <p className="note">Stripe has not confirmed the subscription yet. Alerts turn on after that confirmation, not from this page.</p>
@@ -733,7 +740,7 @@ export function App() {
             <button type="button" onClick={() => promptLocation()}>Allow Location</button>
           </div>
         </div>
-      ) : note && <p className="note">{note}</p>}
+      ) : note && (embed || !syncingNote(note)) && <p className="note">{note}</p>}
       {!demo && !embed && anchorOpen && (
         <AnchorPrompt
           history={range?.history ?? []}
