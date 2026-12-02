@@ -21,6 +21,7 @@ import { bssidHmac, decryptJson, encryptJson } from './crypto.js'
 import { listSites } from './defender.js'
 import type { PlaceParts } from './geocode.js'
 import { anchorFor, nextBluetoothPlace, nextWifiPlace, worldPlace, type StoredBluetoothPlace, type StoredWifiPlace } from './personal.js'
+import { stampMobility } from '../../shared/mobility.js'
 import { dwellRssi } from '../../shared/stationary.js'
 import { STILL_MPS } from '../../shared/travel.js'
 import type { ScenePing } from '../../shared/types.js'
@@ -270,6 +271,20 @@ export async function applyScanBatch(
     })
     dwellHistory = trimHistory([...dwellHistory, applied[applied.length - 1].rawPing])
   }
+
+  const labeled = stampMobility(
+    [...heardNetworks].flatMap((hmac) => {
+      const row = networkRows.get(hmac)
+      return row ? [row] : []
+    }),
+    [...heardDevices].flatMap((hmac) => {
+      const row = deviceRows.get(hmac)
+      return row ? [row] : []
+    }),
+    dwellHistory,
+  )
+  for (const network of labeled.networks) networkRows.set(bssidHmac(network.bssid).toString('hex'), network)
+  for (const device of labeled.devices) deviceRows.set(bssidHmac(device.address).toString('hex'), device)
 
   await writeSealed(client, 'networks', 'bssid_hmac', userId, heardNetworks, networkRows)
   await writeSealed(client, 'devices', 'address_hmac', userId, heardDevices, deviceRows)

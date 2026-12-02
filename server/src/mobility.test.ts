@@ -1,0 +1,121 @@
+import assert from 'node:assert/strict'
+import { latLonFromEastNorth } from '../../shared/height.js'
+import { mergeRecord } from '../../shared/merge.js'
+import {
+  accessPointMobility,
+  advertiserMobility,
+  radioVisible,
+  sceneLabels,
+  stampMobility,
+} from '../../shared/mobility.js'
+import { mergeDevice } from '../../shared/radios.js'
+import type { DeviceRecord, Fix, NetworkRecord, ScanAp, ScanDevice, ScenePing } from '../../shared/types.js'
+
+const origin = { lat: 47.62, lon: -122.35 }
+const fix: Fix = { lat: origin.lat, lon: origin.lon, accuracy: 5, altitudeM: 30, verticalAccuracyM: 3, relativeM: 0 }
+
+function ap(partial: Partial<ScanAp> & Pick<ScanAp, 'ssid' | 'bssid' | 'rssi' | 'capabilities'>): ScanAp {
+  return {
+    frequencyMhz: 2412,
+    channel: 1,
+    band: '2.4',
+    channelWidthMhz: 20,
+    centerFreq0: 0,
+    centerFreq1: 0,
+    wifiStandard: 'legacy',
+    securityTypes: [],
+    passpoint: false,
+    responder80211mc: false,
+    responder80211az: false,
+    twtResponder: false,
+    secureHeLtf: false,
+    rangingFrameProtection: false,
+    apMldMac: null,
+    apMloLinkId: null,
+    affiliatedLinks: [],
+    operatorName: null,
+    venueName: null,
+    countryCode: 'US',
+    maxRateMbps: 54,
+    stationCount: null,
+    channelUtilization: null,
+    admissionCapacity: null,
+    vendorOuis: [],
+    ...partial,
+  }
+}
+
+function radio(address: string, rssi: number, addressType: 'public' | 'random' = 'random', name: string | null = null): ScanDevice {
+  return { address, addressType, name, rssi, txPower: -59, serviceUuids: [] }
+}
+
+function at(seconds: number): string {
+  return new Date(Date.parse('2026-06-01T00:00:00.000Z') + seconds * 1000).toISOString()
+}
+
+function stillPing(second: number, devices: ScanDevice[], networks: { bssid: string; ssid: string; rssi: number }[]): ScenePing {
+  return {
+    observedAt: at(second),
+    lat: origin.lat,
+    lon: origin.lon,
+    speedMps: 0,
+    altitudeM: 30,
+    verticalAccuracyM: 3,
+    relativeM: 0,
+    wifiOn: true,
+    bluetoothOn: devices.length > 0,
+    cellOn: false,
+    networks,
+    devices,
+    cells: [],
+  }
+}
+
+const desk = 'aa:bb:cc:dd:ee:10'
+const lamp = 'b0:00:00:00:00:0a'
+const walker = 'b0:00:00:00:00:0c'
+const fixturePings = [
+  stillPing(0, [radio(lamp, -50, 'public', 'Lamp'), radio(walker, -70, 'public', 'Walker')], [{ bssid: desk, ssid: 'Desk', rssi: -50 }]),
+  stillPing(5, [radio(lamp, -50, 'public', 'Lamp'), radio(walker, -60, 'public', 'Walker')], [{ bssid: desk, ssid: 'Desk', rssi: -50 }]),
+  stillPing(10, [radio(lamp, -51, 'public', 'Lamp'), radio(walker, -50, 'public', 'Walker')], [{ bssid: desk, ssid: 'Desk', rssi: -51 }]),
+]
+const labels = sceneLabels(fixturePings)
+const deskRecord = mergeRecord(null, ap({ ssid: 'Desk', bssid: desk, rssi: -50, capabilities: '[WPA2-PSK-CCMP][ESS]' }), fix, at(10))
+assert.equal(accessPointMobility([deskRecord], labels), 'static')
+
+let lampRecord: DeviceRecord | null = null
+let walkerRecord: DeviceRecord | null = null
+for (const ping of fixturePings) {
+  const lampPing = ping.devices.find((device) => device.address === lamp)
+  const walkerPing = ping.devices.find((device) => device.address === walker)
+  if (lampPing) lampRecord = mergeDevice(lampRecord, lampPing, fix, ping.observedAt)
+  if (walkerPing) walkerRecord = mergeDevice(walkerRecord, walkerPing, fix, ping.observedAt)
+}
+assert.ok(lampRecord)
+assert.ok(walkerRecord)
+assert.equal(advertiserMobility([lampRecord], labels), 'static')
+assert.equal(advertiserMobility([walkerRecord], labels), 'moving')
+
+const stamped = stampMobility([deskRecord], [lampRecord, walkerRecord], fixturePings)
+assert.equal(stamped.networks[0]?.mobility, 'static')
+assert.equal(stamped.devices.find((device) => device.address === lamp)?.mobility, 'static')
+assert.equal(stamped.devices.find((device) => device.address === walker)?.mobility, 'moving')
+
+const far = latLonFromEastNorth(origin.lat, origin.lon, 200, 0)
+const farFix: Fix = { ...fix, lat: far.lat, lon: far.lon }
+const home = mergeRecord(null, ap({ ssid: 'Hotspot', bssid: 'de:ad:be:ef:00:01', rssi: -40, capabilities: '[ESS]' }), fix, at(0))
+assert.equal(home.mobility, 'static')
+const quiet = mergeRecord(home, ap({ ssid: 'Hotspot', bssid: 'de:ad:be:ef:00:01', rssi: -80, capabilities: '[ESS]' }), farFix, at(30))
+assert.equal(quiet.mobility, 'static')
+const traveled = mergeRecord(home, ap({ ssid: 'Hotspot', bssid: 'de:ad:be:ef:00:01', rssi: -42, capabilities: '[ESS]' }), farFix, at(30))
+assert.equal(traveled.mobility, 'moving')
+const unlabeled: NetworkRecord = { ...traveled, mobility: undefined }
+assert.equal(accessPointMobility([unlabeled], sceneLabels([])), 'moving')
+
+const both = new Set<'static' | 'moving'>(['static', 'moving'])
+const onlyStatic = new Set<'static' | 'moving'>(['static'])
+assert.equal(radioVisible({ mobility: 'static', broadcasting: false, motion: both, showQuiet: false }), false)
+assert.equal(radioVisible({ mobility: 'static', broadcasting: false, motion: both, showQuiet: true }), true)
+assert.equal(radioVisible({ mobility: 'moving', broadcasting: true, motion: onlyStatic, showQuiet: true }), false)
+assert.equal(radioVisible({ mobility: 'unknown', broadcasting: true, motion: onlyStatic, showQuiet: true }), true)
+assert.equal(radioVisible({ mobility: 'unknown', broadcasting: true, motion: new Set(), showQuiet: true }), false)

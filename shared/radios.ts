@@ -1,4 +1,5 @@
 import { haversineMeters } from './geo.js'
+import { notedMobility, tightCluster } from './mobility.js'
 import { eastNorthMeters, latLonFromEastNorth } from './height.js'
 import { coarseCellRangeM, distanceFromRssi } from './pathloss.js'
 import type { CellRecord, DeviceRecord, Fix, ScanCell, ScanDevice, SignalObservation } from './types.js'
@@ -92,6 +93,8 @@ export function mergeDevice(existing: DeviceRecord | null, incoming: ScanDevice,
     rssi: incoming.rssi,
     distanceM: distanceFromRssi(incoming.rssi, incoming.txPower),
   }
+  const observations = rememberObservation(existing?.observations ?? [], observation)
+  const points = observations.map((item) => ({ lat: item.lat, lon: item.lon, rssi: item.rssi }))
   return {
     address,
     addressType: incoming.addressType === 'public' ? 'public' : 'random',
@@ -115,9 +118,13 @@ export function mergeDevice(existing: DeviceRecord | null, incoming: ScanDevice,
     bestVerticalAccuracyM: takeHeight ? fix.verticalAccuracyM : existing?.bestVerticalAccuracyM ?? null,
     bestRelativeM: takeHeight ? fix.relativeM : existing?.bestRelativeM ?? null,
     seenCount: (existing?.seenCount ?? 0) + 1,
-    observations: rememberObservation(existing?.observations ?? [], observation),
+    observations,
     postalCodes: existing?.postalCodes ?? [],
     enrichment: existing?.enrichment ?? null,
+    mobility: notedMobility(existing?.mobility, points, {
+      staticWhenLocated: incoming.addressType === 'public',
+      firmStatic: incoming.addressType === 'public' && tightCluster(points),
+    }),
   }
 }
 

@@ -205,25 +205,25 @@ A drive is a sequence of sweeps from one scanner. The scanner keeps a local jour
 
 **Inputs.** The best fix on a radio from M8. A public geocoder and a public map database.
 
-**How it works.** Place the radio at the fix where it was heard loudest. Ask the geocoder for the address, locality, region, postal code, and ground elevation of that point. Ask the map database for the building outline that contains the point, and for nearby road names. A building outline may later shrink a site circle to the building.
+**How it works.** Place a static radio at the fix where it was heard loudest. Place a moving radio at the last place it was heard. Ask the geocoder for the address, locality, region, postal code, and ground elevation of that point. Ask the map database for the building outline that contains the point, and for nearby road names. A building outline may later shrink a site circle to the building.
 
 **Output.** A pin, a place description, and an optional outline.
 
-**Boundaries.** The loudest fix is a good pin for a radio that stays still while the observer moves past it. It is a poor pin for a radio that travels with the observer. Place text is only as good as the public sources, and the lookup needs outbound network access from the account service. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#best-fix-map-and-place).
+**Boundaries.** The loudest fix is a good pin for a radio that stays still while the observer moves past it. A radio that travels with the observer is drawn at its latest hearing instead. Place text is only as good as the public sources, and the lookup needs outbound network access from the account service. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#best-fix-map-and-place).
 
 ## M12. Range picture
 
 **Category.** Network mapping.
 
-**Populates.** A relative arrangement of the radios currently heard, and a short history of those arrangements.
+**Populates.** A live arrangement of access points and Bluetooth radios around the observer.
 
-**Inputs.** Current readings, the position fix, an optional placed anchor from M13, and recent sweeps.
+**Inputs.** Current readings, saved fixes, the position fix, an optional placed anchor from M13, and recent sweeps.
 
-**How it works.** Put the observer at the center. Place a radio the account has pinned at that pin. Place other radios by received-power order around the center. After an anchor is saved, move the center by the change in the observer's fix since the pin was saved, so a wandering satellite fix does not drag the picture. Keep a short tape of distinct frames so the arrangement can be replayed. Frames that look the same are not stored twice.
+**How it works.** Put the observer at the center. Place a radio the account has pinned at that pin. Place a static access point or Bluetooth radio at its saved coordinate, and keep that coordinate when the radio leaves the latest sweep if it is still inside the current range. Place a moving radio at the last place it was heard. Place a radio with no saved coordinate by received-power order around the center. After an anchor is saved, move the center by the change in the observer's fix since the pin was saved, so a wandering satellite fix does not drag the picture. Let the operator show or hide static radios, moving radios, and radios that are not broadcasting. The map uses the same three filters. A moving radio on the map uses its last heard place.
 
-**Output.** A list of relative positions for one moment, and the tape.
+**Output.** One live arrangement, and the same filters on the map.
 
-**Boundaries.** This is an ordering picture, not a survey. Absolute meters come from M13 and are capped. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#in-range-layout-and-the-replay-tape).
+**Boundaries.** This is an ordering picture, not a survey. Absolute meters come from M13 and are capped. Radios that stop broadcasting stay in the catalog. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#in-range-layout).
 
 ## M13. Anchor calibration
 

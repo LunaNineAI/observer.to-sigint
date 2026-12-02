@@ -2,17 +2,26 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import cytoscape, { type Core } from 'cytoscape'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import { labelIds, onlyHeard } from '../../shared/accessPoints'
+import { labelIds } from '../../shared/accessPoints'
 import { shellStoryM, type BuildingFootprint } from '../../shared/building'
+import {
+  accessPointMobility,
+  advertiserMobility,
+  insideRadius,
+  isBroadcasting,
+  lastPlace,
+  radioVisible,
+  sceneLabels,
+  type MotionFilter,
+} from '../../shared/mobility'
 import { AWARD_LABEL, titleProgress, type AccountScore } from '../../shared/score'
 import type { TrackFix } from '../../shared/replay'
 import { activeDevice, PHONE_ID } from '../../shared/rangeLayout'
 import { asSiteDraft, parseSiteFloor, pointInSite, SECURITY_LABELS, siteClaimingBssid, type SiteRecord } from '../../shared/sites'
 import { SIGNAL_COLORS } from '../../shared/sources'
-import { inferScene } from '../../shared/scene'
 import { layoutVolume, radioPoint, type VolumeLayout, type VolumeMarkInput, type VolumeRadio, type VolumeRoom, type VolumeRoomInput, type VolumeSphere } from '../../shared/volume'
 import type { TravelKind, TravelSample } from '../../shared/travel'
-import type { DeviceRecord, MotionKind, NetworkRecord, ScenePing, SecurityLabel } from '../../shared/types'
+import type { DeviceRecord, Mobility, MotionKind, NetworkRecord, ScenePing, SecurityLabel } from '../../shared/types'
 import { api } from '../api'
 import { isDemoMode } from '../demo'
 import { sessionToken } from '../session'
@@ -25,7 +34,6 @@ const CORE_MAX_M = 2.5
 const SLIDE_MPS = 3.2
 const SLIDE_DISTANCE = 0.75
 const PERSON_MOTION = new Set<MotionKind>(['approaching', 'receding', 'body shadow', 'person or vehicle'])
-const PLAY_MS = 600
 
 const TRAVEL_COLOR: Record<TravelKind, string> = {
   still: '#989ca3',
@@ -48,134 +56,115 @@ interface MoveKeys {
   right: boolean
 }
 
-function heardRadios(input: {
+interface GatheredRadio {
+  radio: VolumeRadio
+  mobility: Mobility
+  broadcasting: boolean
+}
+
+function gatheredRadios(input: {
   accessPoints: MapState['accessPoints']
   advertisers: MapState['advertisers']
   heard: NetworkRecord[]
   heardDevices: DeviceRecord[]
   anchor: MapState['anchor']
   fixes: NonNullable<MapState['fixes']>
-}): VolumeRadio[] {
-  const heardKeys = [
-    ...input.heard.map((network) => network.bssid),
-    ...Object.keys(input.fixes).flatMap((key) => (key.startsWith('wifi:') ? [key.slice(5)] : [])),
-  ]
-  const heardAps = onlyHeard(input.accessPoints, heardKeys)
-  const joined = input.anchor
-    ? input.accessPoints.find((ap) => ap.networks.some((network) => network.bssid.toLowerCase() === input.anchor?.bssid.toLowerCase()))
-    : undefined
-  const aps = joined && !heardAps.some((ap) => ap.id === joined.id) ? [...heardAps, joined] : heardAps
-  const groups = onlyHeard(input.advertisers, input.heardDevices.map((device) => device.address))
+  phone: { lat: number | null; lon: number | null } | null
+  radiusM: number
+  history: ScenePing[]
+}): GatheredRadio[] {
+  const labels = sceneLabels(input.history)
+  const wifiHeard = new Set(input.heard.map((network) => network.bssid.toLowerCase()))
+  const bleHeard = new Set(input.heardDevices.map((device) => device.address.toLowerCase()))
+  if (input.anchor) wifiHeard.add(input.anchor.bssid.toLowerCase())
   const anchor = input.anchor ? { bssid: input.anchor.bssid, lat: input.anchor.lat, lon: input.anchor.lon } : null
-  const radios: VolumeRadio[] = aps.map((ap) => {
+  const radios: GatheredRadio[] = []
+  for (const ap of input.accessPoints) {
     const addresses = ap.networks.map((network) => network.bssid)
-    const point = radioPoint({
-      kind: 'wifi',
-      addresses,
-      anchor,
-      fixes: input.fixes,
-      spots: ap.networks.map((network) => ({ lat: network.bestLat, lon: network.bestLon, rssi: network.bestRssi })),
-    })
-    const joinedHere = Boolean(anchor && addresses.some((address) => address.toLowerCase() === anchor.bssid.toLowerCase()))
+    const anchored = Boolean(anchor && addresses.some((address) => address.toLowerCase() === anchor.bssid.toLowerCase()))
+    const mobility = accessPointMobility(ap.networks, labels, anchored)
+    const broadcasting = isBroadcasting(addresses, wifiHeard)
+    const saved = mobility === 'moving'
+      ? lastPlace(ap.networks)
+      : radioPoint({
+        kind: 'wifi',
+        addresses,
+        anchor,
+        fixes: input.fixes,
+        spots: ap.networks.map((network) => ({ lat: network.bestLat, lon: network.bestLon, rssi: network.bestRssi })),
+      })
+    if (!broadcasting && !insideRadius(saved?.lat ?? null, saved?.lon ?? null, input.phone, input.radiusM)) continue
     const latest = ap.networks.reduce((current, network) => network.lastSeen > current.lastSeen ? network : current)
-    return {
-      id: ap.id,
-      label: ap.label,
-      rssi: latest.lastRssi,
-      bssids: addresses,
-      security: ap.best.security,
-      lat: point?.lat ?? null,
-      lon: point?.lon ?? null,
-      altitudeM: ap.best.bestAltitudeM,
-      verticalAccuracyM: ap.best.bestVerticalAccuracyM,
-      relativeM: ap.best.bestRelativeM,
-      color: joinedHere ? SIGNAL_COLORS.gps : SIGNAL_COLORS.wifi,
-      kind: 'wifi',
-    }
-  })
-  if (anchor && !radios.some((radio) => radio.kind === 'wifi' && radio.color === SIGNAL_COLORS.gps)) {
     radios.push({
-      id: `wifi:${anchor.bssid.toLowerCase()}`,
-      label: input.anchor?.ssid || 'Joined network',
-      rssi: -50,
-      security: 'wpa2',
-      lat: anchor.lat,
-      lon: anchor.lon,
-      altitudeM: null,
-      verticalAccuracyM: null,
-      relativeM: null,
-      color: SIGNAL_COLORS.gps,
-      kind: 'wifi',
-      bssids: [anchor.bssid],
+      mobility,
+      broadcasting,
+      radio: {
+        id: ap.id,
+        label: ap.label,
+        rssi: latest.lastRssi,
+        bssids: addresses,
+        security: ap.best.security,
+        lat: saved?.lat ?? null,
+        lon: saved?.lon ?? null,
+        altitudeM: ap.best.bestAltitudeM,
+        verticalAccuracyM: ap.best.bestVerticalAccuracyM,
+        relativeM: ap.best.bestRelativeM,
+        color: anchored ? SIGNAL_COLORS.gps : SIGNAL_COLORS.wifi,
+        kind: 'wifi',
+      },
     })
   }
-  for (const group of groups) {
+  if (anchor && !radios.some((item) => item.radio.kind === 'wifi' && item.radio.color === SIGNAL_COLORS.gps)) {
+    radios.push({
+      mobility: 'static',
+      broadcasting: true,
+      radio: {
+          id: `wifi:${anchor.bssid.toLowerCase()}`,
+          label: input.anchor?.ssid || 'Joined network',
+          rssi: -50,
+          security: 'wpa2',
+          lat: anchor.lat,
+          lon: anchor.lon,
+          altitudeM: null,
+          verticalAccuracyM: null,
+          relativeM: null,
+          color: SIGNAL_COLORS.gps,
+          kind: 'wifi',
+          bssids: [anchor.bssid],
+        },
+    })
+  }
+  for (const group of input.advertisers) {
     const addresses = group.devices.map((device) => device.address)
-    const point = radioPoint({
-      kind: 'bluetooth',
-      addresses,
-      anchor: null,
-      fixes: input.fixes,
-      spots: group.devices.map((device) => ({ lat: device.bestLat, lon: device.bestLon, rssi: device.bestRssi })),
-    })
+    const mobility = advertiserMobility(group.devices, labels)
+    const broadcasting = isBroadcasting(addresses, bleHeard)
+    const saved = mobility === 'moving'
+      ? lastPlace(group.devices)
+      : radioPoint({
+        kind: 'bluetooth',
+        addresses,
+        anchor: null,
+        fixes: input.fixes,
+        spots: group.devices.map((device) => ({ lat: device.bestLat, lon: device.bestLon, rssi: device.bestRssi })),
+      })
+    if (!broadcasting && !insideRadius(saved?.lat ?? null, saved?.lon ?? null, input.phone, input.radiusM)) continue
     radios.push({
-      id: `bluetooth:${group.id}`,
-      label: group.label,
-      rssi: group.best.bestRssi,
-      security: 'open',
-      lat: point?.lat ?? null,
-      lon: point?.lon ?? null,
-      altitudeM: group.best.bestAltitudeM,
-      verticalAccuracyM: group.best.bestVerticalAccuracyM,
-      relativeM: group.best.bestRelativeM,
-      color: SIGNAL_COLORS.bluetooth,
-      kind: 'bluetooth',
-      addresses,
-    })
-  }
-  return radios
-}
-
-function radiosFromHistory(prefix: ScenePing[], map: MapState | null): VolumeRadio[] {
-  const wifi = new Map<string, { rssi: number; ssid: string }>()
-  const bluetooth = new Map<string, { rssi: number; name: string | null }>()
-  for (const ping of prefix) {
-    for (const network of ping.networks) wifi.set(network.bssid.toLowerCase(), { rssi: network.rssi, ssid: network.ssid })
-    for (const device of ping.devices) bluetooth.set(device.address.toLowerCase(), { rssi: device.rssi, name: device.name })
-  }
-  const radios: VolumeRadio[] = []
-  for (const [bssid, heard] of wifi) {
-    const ap = map?.accessPoints.find((item) => item.networks.some((network) => network.bssid.toLowerCase() === bssid))
-    radios.push({
-      id: ap?.id ?? `wifi:${bssid}`,
-      label: ap?.label || heard.ssid || bssid,
-      rssi: heard.rssi,
-      security: ap?.best.security ?? 'wpa2',
-      lat: null,
-      lon: null,
-      altitudeM: ap?.best.bestAltitudeM ?? null,
-      verticalAccuracyM: ap?.best.bestVerticalAccuracyM ?? null,
-      relativeM: ap?.best.bestRelativeM ?? null,
-      color: SIGNAL_COLORS.wifi,
-      kind: 'wifi',
-      bssids: [bssid],
-      addresses: [bssid],
-    })
-  }
-  for (const [address, heard] of bluetooth) {
-    radios.push({
-      id: `bluetooth:${address}`,
-      label: heard.name?.trim() || address,
-      rssi: heard.rssi,
-      security: 'open',
-      lat: null,
-      lon: null,
-      altitudeM: null,
-      verticalAccuracyM: null,
-      relativeM: null,
-      color: SIGNAL_COLORS.bluetooth,
-      kind: 'bluetooth',
-      addresses: [address],
+      mobility,
+      broadcasting,
+      radio: {
+        id: `bluetooth:${group.id}`,
+        label: group.label,
+        rssi: group.best.bestRssi,
+        security: 'open',
+        lat: saved?.lat ?? null,
+        lon: saved?.lon ?? null,
+        altitudeM: group.best.bestAltitudeM,
+        verticalAccuracyM: group.best.bestVerticalAccuracyM,
+        relativeM: group.best.bestRelativeM,
+        color: SIGNAL_COLORS.bluetooth,
+        kind: 'bluetooth',
+        addresses,
+      },
     })
   }
   return radios
@@ -715,6 +704,8 @@ export function FieldView({
   const [selected, setSelected] = useState<string | null>(null)
   const [hovered, setHovered] = useState<string | null>(null)
   const [hidden, setHidden] = useState<Set<SecurityLabel>>(() => new Set())
+  const [motion, setMotion] = useState<Set<MotionFilter>>(() => new Set(['static', 'moving']))
+  const [showQuiet, setShowQuiet] = useState(true)
   const [showReach, setShowReach] = useState(false)
   const [track, setTrack] = useState<TrackFix[]>([])
   const [score, setScore] = useState<AccountScore | null>(null)
@@ -730,14 +721,35 @@ export function FieldView({
     () => siteForRange(sites, map?.anchor?.bssid ?? null, preferredSiteId, here?.lat ?? map?.phone?.lat ?? null, here?.lon ?? map?.phone?.lon ?? null),
     [sites, map?.anchor?.bssid, preferredSiteId, here, map?.phone?.lat, map?.phone?.lon],
   )
-  const radios = useMemo(() => heardRadios({
+  const gathered = useMemo(() => gatheredRadios({
     accessPoints: map?.accessPoints ?? [],
     advertisers: map?.advertisers ?? [],
     heard,
     heardDevices,
     anchor: map?.anchor,
     fixes: map?.fixes ?? {},
-  }), [map, heard, heardDevices])
+    phone: here,
+    radiusM: map?.radiusM ?? 0,
+    history: samples,
+  }), [map, heard, heardDevices, here, samples])
+  const visible = useMemo(
+    () => gathered.filter((item) => radioVisible({
+      mobility: item.mobility,
+      broadcasting: item.broadcasting,
+      motion,
+      showQuiet,
+    })),
+    [gathered, motion, showQuiet],
+  )
+  const radios = useMemo(() => visible.map((item) => item.radio), [visible])
+  const motionCounts = useMemo(() => {
+    const counts = { static: 0, moving: 0, quiet: 0 }
+    for (const item of gathered) {
+      if (item.mobility === 'static' || item.mobility === 'moving') counts[item.mobility] += 1
+      if (!item.broadcasting) counts.quiet += 1
+    }
+    return counts
+  }, [gathered])
   const shell = building ? {
     lat: building.lat,
     lon: building.lon,
@@ -755,67 +767,20 @@ export function FieldView({
     shell,
     samples,
   }), [map, radios, samples, track, here, site?.floor, building])
-  const frames = useMemo(() => {
-    if (samples.length === 0) return [liveLayout]
-    return samples.map((ping, index) => {
-      if (index === samples.length - 1) return liveLayout
-      const prefix = samples.slice(0, index + 1)
-      const scene = inferScene(prefix)
-      return layoutVolume({
-        phone: ping.lat != null && ping.lon != null ? {
-          lat: ping.lat,
-          lon: ping.lon,
-          altitudeM: ping.altitudeM ?? null,
-          verticalAccuracyM: ping.verticalAccuracyM ?? null,
-          relativeM: ping.relativeM ?? null,
-        } : null,
-        radios: radiosFromHistory(prefix, map),
-        rooms: roomInputs(map, scene.rooms, scene.movers),
-        track: trackFromHistory(prefix),
-        siteFloor: site?.floor ?? null,
-        storyM: building ? shellStoryM(building) : undefined,
-        shell,
-        samples: prefix,
-      })
-    })
-  }, [samples, liveLayout, map, site?.floor, building])
-  const [heldFrame, setHeldFrame] = useState<number | null>(null)
-  const [playing, setPlaying] = useState(false)
-  const lastFrame = Math.max(frames.length - 1, 0)
-  const frame = heldFrame == null ? lastFrame : Math.min(Math.max(heldFrame, 0), lastFrame)
-  const frozenFrame = useRef<{ index: number; layout: VolumeLayout } | null>(null)
-  let shown: VolumeLayout
-  if (heldFrame == null) {
-    shown = frames[frame] ?? liveLayout
-    frozenFrame.current = null
-  } else if (frozenFrame.current?.index === frame) {
-    shown = frozenFrame.current.layout
-  } else {
-    shown = frames[frame] ?? liveLayout
-    frozenFrame.current = { index: frame, layout: shown }
-  }
+  const shown = liveLayout
   const shownRef = useRef(shown)
   shownRef.current = shown
   useScrollToSearch(focusId)
   useEffect(() => {
-    if (!playing) return
-    const timer = window.setInterval(() => {
-      setHeldFrame((current) => {
-        const last = Math.max(frames.length - 1, 0)
-        const at = current == null ? last : Math.min(current, last)
-        if (at >= last) {
-          setPlaying(false)
-          return null
-        }
-        return at + 1
-      })
-    }, PLAY_MS)
-    return () => window.clearInterval(timer)
-  }, [playing, frames.length])
-  useEffect(() => {
     if (!focusId) return
+    const item = gathered.find((entry) => entry.radio.id === focusId)
+    if (item?.mobility === 'static' || item?.mobility === 'moving') {
+      const kind = item.mobility
+      setMotion((current) => current.has(kind) ? current : new Set<MotionFilter>([...current, kind]))
+    }
+    if (item && !item.broadcasting) setShowQuiet(true)
     if (shownRef.current.spheres.some((sphere) => sphere.id === focusId)) setSelected(focusId)
-  }, [focusId, shown])
+  }, [focusId, shown, gathered])
   viewState.current = { hidden, showReach, hovered, selected }
   const titles = useMemo(() => {
     const names = new Map<string, string>()
@@ -840,6 +805,7 @@ export function FieldView({
   const picked = shown.spheres.find((sphere) => sphere.id === selected && (sphere.kind === 'bluetooth' || !hidden.has(sphere.security))) ?? null
   const pickedAp = map?.accessPoints.find((ap) => ap.id === picked?.id) ?? null
   const title = pickedAp ? nameForGroup(labelIds(pickedAp), pickedAp.label) : picked?.label ?? ''
+  const pickedMobility = visible.find((item) => item.radio.id === picked?.id)?.mobility
 
   useEffect(() => {
     if (demo || !sessionToken()) {
@@ -1062,23 +1028,17 @@ export function FieldView({
     stageRef.current?.repaint()
   }, [shown, liveEmpty])
 
-  function chooseFrame(next: number) {
-    const last = Math.max(frames.length - 1, 0)
-    const clamped = Math.min(Math.max(next, 0), last)
-    setHeldFrame(clamped >= last ? null : clamped)
-  }
-
-  function togglePlay() {
-    if (playing) {
-      setPlaying(false)
-      return
-    }
-    if (frame >= lastFrame) setHeldFrame(frames.length > 1 ? 0 : null)
-    setPlaying(true)
-  }
-
   function centerDevice() {
     stageRef.current?.center()
+  }
+
+  function toggleMotion(kind: MotionFilter) {
+    setMotion((current) => {
+      const next = new Set(current)
+      if (next.has(kind)) next.delete(kind)
+      else next.add(kind)
+      return next
+    })
   }
 
   function toggleSecurity(label: SecurityLabel) {
@@ -1121,7 +1081,7 @@ export function FieldView({
     }
   }
 
-  const empty = liveEmpty
+  const empty = !liveLayout.phone && gathered.length === 0
   const floorLevel = parseSiteFloor(floorText)
 
   return (
@@ -1152,21 +1112,30 @@ export function FieldView({
         <>
           <div className="field-toolbar">
             <button type="button" onClick={centerDevice}>Center</button>
-            <button type="button" className={playing ? 'active' : ''} aria-pressed={playing} onClick={togglePlay}>{playing ? 'Pause' : 'Play'}</button>
-            <label className="field-dvr">
-              Frame {frame + 1} / {frames.length}
-              <input
-                aria-label="Signal history"
-                type="range"
-                min={0}
-                max={lastFrame}
-                value={frame}
-                onChange={(event) => {
-                  setPlaying(false)
-                  chooseFrame(Number(event.target.value))
-                }}
-              />
-            </label>
+            {(['static', 'moving'] as const).map((kind) => {
+              const on = motion.has(kind)
+              return (
+                <button
+                  key={kind}
+                  type="button"
+                  className={on ? 'filter-chip active' : 'filter-chip'}
+                  aria-pressed={on}
+                  onClick={() => toggleMotion(kind)}
+                >
+                  {kind === 'static' ? 'Static' : 'Moving'}
+                  <span>{motionCounts[kind]}</span>
+                </button>
+              )
+            })}
+            <button
+              type="button"
+              className={showQuiet ? 'filter-chip active' : 'filter-chip'}
+              aria-pressed={showQuiet}
+              onClick={() => setShowQuiet((current) => !current)}
+            >
+              Not broadcasting
+              <span>{motionCounts.quiet}</span>
+            </button>
             <button type="button" className={showReach ? 'active' : ''} aria-pressed={showReach} onClick={() => setShowReach((current) => !current)}>Reach</button>
             {presentSecurities.map((label) => {
               const on = !hidden.has(label)
@@ -1192,7 +1161,7 @@ export function FieldView({
             {picked && (
               <aside className="field-card" data-search-id={picked.id}>
                 <h3>{title}</h3>
-                <p>{picked.kind === 'bluetooth' ? 'Bluetooth' : picked.security} · {picked.rssi} dBm{picked.floor != null ? ` · Floor ${picked.floor}` : ''}</p>
+                <p>{picked.kind === 'bluetooth' ? 'Bluetooth' : picked.security} · {picked.rssi} dBm{picked.floor != null ? ` · Floor ${picked.floor}` : ''} · {pickedMobility === 'moving' ? 'Moving' : pickedMobility === 'static' ? 'Static' : 'Unclassified'}</p>
                 <p>{picked.radiusM.toFixed(1)} m reach</p>
               </aside>
             )}

@@ -125,19 +125,19 @@ Depends on the beacon capability bits. No association and no handshake.
 
 Files: `src/views/DriveMap.tsx`, `shared/catalog.ts`, `server/src/geocode.ts`, `shared/building.ts`, `shared/postal.ts`.
 
-Each network, device, and cell is drawn at its strongest-RSSI fix. The map is Leaflet. The API reverse-geocodes that fix through Nominatim (address, postal code) and asks Overpass for a building footprint and nearby roads. A footprint can tighten a site radius so the site matches the building rather than a default circle (`ringContains` in `shared/building.ts`).
+A static access point or advertiser is drawn at its anchor, its stationary fix, or its strongest-RSSI fix. A moving radio is drawn at the last place it was heard, with an open marker. The map is Leaflet. The API reverse-geocodes a pin through Nominatim (address, postal code) and asks Overpass for a building footprint and nearby roads. A footprint can tighten a site radius so the site matches the building rather than a default circle (`ringContains` in `shared/building.ts`).
 
-The strongest fix is a good pin when you walk or drive past a fixed radio: the loudest beacon is the closest approach. It is a poor pin for a radio that moves with you. Place text is only as good as the public geocoder, and it needs outbound HTTPS from the API.
+Chips show or hide static radios, moving radios, and radios that are absent from the latest sweep. The catalog keeps the radios either way. The strongest fix is a good pin when you walk or drive past a fixed radio: the loudest beacon is the closest approach. Place text is only as good as the public geocoder, and it needs outbound HTTPS from the API.
 
 Depends on GPS plus the surveys. Software: Leaflet, Nominatim, Overpass.
 
-### In-range layout and the replay tape
+### In-range layout
 
-Files: `shared/rangeLayout.ts`, `shared/rangeTape.ts`, `shared/anchor.ts`, `shared/replay.ts`, `src/views/FieldView.tsx`, `src/SignalStack.tsx`.
+Files: `shared/rangeLayout.ts`, `shared/mobility.ts`, `shared/anchor.ts`, `shared/replay.ts`, `src/views/FieldView.tsx`, `src/SignalStack.tsx`.
 
-In range is a plan view centered on this device. A placed anchor (the access point you say you are standing next to) pins that BSSID. Other radios sit on rings from RSSI. After the anchor is saved, later GPS movement is applied as an east/north shift from that pin, so the picture stays stable if the GPS fix wanders. The tape keeps the last 120 distinct frames and can play them back at 600 ms a step. `shared/replay.ts` keeps a compact form of recent sweeps (limit 500, track window of 6 hours) for that tape and for the track.
+In range is one live picture centered on this device. A placed anchor (the access point you say you are standing next to) pins that BSSID. A static access point or Bluetooth radio stays at its saved coordinate, including after it leaves the latest sweep, as long as that coordinate is inside the current range radius. A moving radio is placed at the last place it was heard. Radios with no saved coordinate sit on rings from RSSI. After the anchor is saved, later GPS movement is applied as an east/north shift from that pin, so the picture stays stable if the GPS fix wanders. Chips show or hide static radios, moving radios, and radios that are not in the latest sweep. `shared/replay.ts` still keeps a compact form of recent sweeps (limit 500, track window of 6 hours) for the map's time-range replay and for the track.
 
-This works as a relative picture, not a survey. RSSI order is meaningful at one spot even when absolute meters are not. The anchor removes the worst error, which is treating a GPS fix of the phone as the position of the router.
+This works as a relative picture, not a survey. RSSI order is meaningful at one spot even when absolute meters are not. The anchor removes the worst error, which is treating a GPS fix of the phone as the position of the router. A static label is kept on the radio record so it survives the 40-sweep room window.
 
 Depends on the Wi-Fi and BLE surveys and, for a stable center, a GPS fix or a placed anchor.
 
@@ -324,7 +324,7 @@ Demo mode is a fixed catalog so the UI can be shown with no radio. Replay keeps 
 | Network mapping | Access-point and advertiser identity |
 | Network mapping | Security label and the open list |
 | Network mapping | Best-fix map and place |
-| Network mapping | In-range layout and the replay tape |
+| Network mapping | In-range layout |
 | Network mapping | Anchor calibration |
 | Network mapping | Floor and the 3D field |
 | Network mapping | Site boundary, claims, and walks |
@@ -358,7 +358,7 @@ Polished here means: on the main path, covered by the server test suite, and doi
 | 6 | Security labels and the Open tab | Small, deterministic, and on a main tab. |
 | 7 | Access-point and advertiser grouping | Sibling-BSSID rules plus presence diffs. Tested, and used by arrivals. |
 | 8 | Map, geocode, building footprint | Shipped map. Quality depends on Nominatim and Overpass, which are outside the repo. |
-| 9 | In-range layout and replay tape | Shipped and tested. A relative picture, with the anchor as the stable center. |
+| 9 | In-range layout | Shipped and tested. A live picture, with static radios held at a saved coordinate. |
 | 10 | Search | Cross-tab, account-scoped, including the Mac-only checks. |
 | 11 | Enrichment and risk | Worker, cache, redaction of addresses and coordinates, and a conservative high-risk rule. Idle without a DeepSeek key. |
 | 12 | Weekly review, alerts, exports, PCI PDF | Cron, mail, destinations, and several export shapes. Free accounts still get the stored review. |

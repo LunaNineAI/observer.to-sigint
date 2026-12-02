@@ -1,3 +1,4 @@
+import { notedMobility } from './mobility.js'
 import { RSSI_HOLD_DB } from './stationary.js'
 import { classifySecurity } from './security.js'
 import type { Fix, NetworkRecord, ScanAp } from './types.js'
@@ -100,5 +101,9 @@ export function mergeRecord(
     place: existing?.place ?? null,
     postalCodes: existing?.postalCodes ?? [],
     enrichment: existing?.enrichment ?? null,
+    mobility: notedMobility(existing?.mobility, [
+      { lat: existing?.bestLat ?? null, lon: existing?.bestLon ?? null, rssi: existing?.bestRssi ?? incoming.rssi },
+      { lat: fix.lat, lon: fix.lon, rssi: incoming.rssi },
+    ], { staticWhenLocated: true }),
   }
 }

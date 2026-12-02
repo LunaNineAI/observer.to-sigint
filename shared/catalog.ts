@@ -1,4 +1,5 @@
 import { groupAccessPoints, groupAdvertisers, type AccessPoint, type AdvertiserGroup } from './accessPoints.js'
+import { stampMobility } from './mobility.js'
 import { collapseScan, mergeRecord, normalizeBssid } from './merge.js'
 import { addPostalCode, cleanPostalCode, samePostalCell } from './postal.js'
 import { circleFor, snapshotFrom } from './range.js'
@@ -156,9 +157,10 @@ export function foldScans(catalog: LocalCatalog, scans: JournalScan[]): LocalCat
     heardBssids = heard
     folded.add(scan.scanId)
   }
+  const stamped = stampMobility(networks, devices, history)
   return {
-    networks,
-    devices,
+    networks: stamped.networks,
+    devices: stamped.devices,
     cells,
     history,
     heardBssids,

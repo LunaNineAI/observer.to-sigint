@@ -13,6 +13,7 @@ export type {
   EnrichmentTag,
   EvidenceSource,
   Fix,
+  Mobility,
   MotionTrack,
   NetworkRecord,
   OpenRow,

@@ -6,6 +6,15 @@ import { bssidMayTakePlace, radioAreas, type RadioArea, type SiteRecord } from '
 import type { BuildingFootprint } from '../../shared/building'
 import { sessionToken } from '../session'
 import { labelIds } from '../../shared/accessPoints'
+import {
+  accessPointMobility,
+  advertiserMobility,
+  isBroadcasting,
+  lastPlace,
+  radioVisible,
+  sceneLabels,
+  type MotionFilter,
+} from '../../shared/mobility'
 import { estimateLabelSize, labelEdgeTowardAnchor, leaderIsClear, spreadLabels } from '../../shared/labelLayout'
 import { channelLoadText } from '../../shared/qbss'
 import { placeCovers, postalCellKey, postalLabel, samePostalCell, unionPostalCodes } from '../../shared/postal'
@@ -21,7 +30,7 @@ import { useScrollToSearch } from '../searchFocus'
 import { SignalLegend, SignalStack } from '../SignalStack'
 import { streetTiles } from '../tiles'
 import type { RadioFix } from '../../shared/anchor'
-import type { MapState, NetworkRecord, PlaceInfo, Room } from '../types'
+import type { MapState, Mobility, NetworkRecord, PlaceInfo, Room, ScenePing } from '../types'
 
 const SITE_OVERLAY_COLOR = '#e6b15c'
 const SITE_OVERLAY_KEY = 'observer.siteOverlay'
@@ -107,46 +116,55 @@ function formatMeters(value: number): string {
   return (Math.round(value * 10) / 10).toString()
 }
 
-function plotNote(plot: { fix: RadioFix | null; distanceM: number | null; anchored: boolean } | null): string | null {
+function plotNote(plot: { fix: RadioFix | null; distanceM: number | null; anchored: boolean; moving?: boolean } | null): string | null {
   if (!plot) return null
   if (plot.anchored) return 'Pinned location of the joined network.'
+  if (plot.moving) return 'Last place this radio was heard.'
   if (plot.fix) return `Estimate within ${formatMeters(plot.fix.radiusM)} m.`
   if (plot.distanceM != null) return `About ${formatMeters(plot.distanceM)} m from this device.`
   return null
 }
 
-function apPlot(map: MapState, ap: MapState['accessPoints'][number]) {
+function apPlot(map: MapState, ap: MapState['accessPoints'][number], mobility: Mobility) {
   const anchor = map.anchor
   const anchored = Boolean(anchor && ap.networks.some((network) => network.bssid.toLowerCase() === anchor.bssid.toLowerCase()))
-  if (anchored && anchor) return { lat: anchor.lat, lon: anchor.lon, fix: null as RadioFix | null, distanceM: null as number | null, anchored: true }
+  if (anchored && anchor) return { lat: anchor.lat, lon: anchor.lon, fix: null as RadioFix | null, distanceM: null as number | null, anchored: true, moving: false }
+  const lead = ap.networks[0]
+  const distanceM = lead ? map.distances?.[`wifi:${lead.bssid.toLowerCase()}`] ?? null : null
+  if (mobility === 'moving') {
+    const place = lastPlace(ap.networks)
+    if (place) return { lat: place.lat, lon: place.lon, fix: null as RadioFix | null, distanceM, anchored: false, moving: true }
+  }
   let fix: RadioFix | null = null
   for (const network of ap.networks) {
     const next = map.fixes?.[`wifi:${network.bssid.toLowerCase()}`]
     if (next && (!fix || next.radiusM < fix.radiusM)) fix = next
   }
-  const lead = ap.networks[0]
-  const distanceM = lead ? map.distances?.[`wifi:${lead.bssid.toLowerCase()}`] ?? null : null
-  if (fix) return { lat: fix.lat, lon: fix.lon, fix, distanceM, anchored: false }
+  if (fix) return { lat: fix.lat, lon: fix.lon, fix, distanceM, anchored: false, moving: false }
   const spot = located(ap.networks)
   if (!spot) return null
-  return { lat: spot.bestLat, lon: spot.bestLon, fix, distanceM, anchored: false }
+  return { lat: spot.bestLat, lon: spot.bestLon, fix, distanceM, anchored: false, moving: false }
 }
 
-function advertiserPlot(map: MapState, advertiser: MapState['advertisers'][number]) {
+function advertiserPlot(map: MapState, advertiser: MapState['advertisers'][number], mobility: Mobility) {
+  const lead = advertiser.devices[0]
+  const distanceM = lead ? map.distances?.[`bluetooth:${lead.address.toLowerCase()}`] ?? null : null
+  if (mobility === 'moving') {
+    const place = lastPlace(advertiser.devices)
+    if (place) return { lat: place.lat, lon: place.lon, fix: null as RadioFix | null, distanceM, anchored: false, moving: true }
+  }
   let fix: RadioFix | null = null
   for (const device of advertiser.devices) {
     const next = map.fixes?.[`bluetooth:${device.address.toLowerCase()}`]
     if (next && (!fix || next.radiusM < fix.radiusM)) fix = next
   }
-  const lead = advertiser.devices[0]
-  const distanceM = lead ? map.distances?.[`bluetooth:${lead.address.toLowerCase()}`] ?? null : null
-  if (fix) return { lat: fix.lat, lon: fix.lon, fix, distanceM, anchored: false }
+  if (fix) return { lat: fix.lat, lon: fix.lon, fix, distanceM, anchored: false, moving: false }
   const spot = located(advertiser.devices)
   if (!spot) return null
-  return { lat: spot.bestLat, lon: spot.bestLon, fix, distanceM, anchored: false }
+  return { lat: spot.bestLat, lon: spot.bestLon, fix, distanceM, anchored: false, moving: false }
 }
 
-function pinForCard(map: MapState, pinKey: string): PinTarget | null {
+function pinForCard(map: MapState, pinKey: string, mobility: Mobility = 'static'): PinTarget | null {
   if (pinKey === 'phone') {
     if (map.phone.lat == null || map.phone.lon == null) return null
     return {
@@ -192,7 +210,7 @@ function pinForCard(map: MapState, pinKey: string): PinTarget | null {
     }
   }
   const ap = map.accessPoints.find((item) => item.id === pinKey)
-  const plot = ap ? apPlot(map, ap) : null
+  const plot = ap ? apPlot(map, ap, mobility) : null
   const radio = ap ? located(ap.networks) ?? ap.networks[0] : undefined
   if (!ap || !plot || !radio) return null
   return {
@@ -362,7 +380,7 @@ export function DriveMap({
   map: MapState | null
   focus: { lat: number; lon: number; label: string } | null
   focusId?: string | null
-  history?: { observedAt: string; lat: number | null; lon: number | null }[]
+  history?: ScenePing[]
   onPlaceSaved?: () => void
   onEditAnchor?: () => void
   subscribed: boolean
@@ -377,6 +395,8 @@ export function DriveMap({
   const [areas, setAreas] = useState<{ label: string; area: RadioArea }[]>([])
   const [showSites, setShowSites] = useState(readSiteOverlay)
   const [kinds, setKinds] = useState<Set<SignalKind>>(() => new Set(SIGNAL_KINDS))
+  const [motion, setMotion] = useState<Set<MotionFilter>>(() => new Set(['static', 'moving']))
+  const [showQuiet, setShowQuiet] = useState(true)
   const host = useRef<HTMLDivElement>(null)
   const leaflet = useRef<L.Map | null>(null)
   const layer = useRef<L.LayerGroup | null>(null)
@@ -428,6 +448,29 @@ export function DriveMap({
     }
     return byAp
   }, [map])
+  const labels = useMemo(() => sceneLabels(history), [history])
+  const liveWifi = useMemo(() => {
+    const latest = history.at(-1)
+    if (!latest) return null
+    return new Set(latest.networks.map((network) => network.bssid.toLowerCase()))
+  }, [history])
+  const liveBle = useMemo(() => {
+    const latest = history.at(-1)
+    if (!latest) return null
+    return new Set(latest.devices.map((device) => device.address.toLowerCase()))
+  }, [history])
+  const mobilityById = useMemo(() => {
+    const wifi = new Map<string, Mobility>()
+    const ble = new Map<string, Mobility>()
+    if (!map) return { wifi, ble }
+    const anchor = map.anchor?.bssid.toLowerCase() ?? null
+    for (const ap of map.accessPoints) {
+      const anchored = Boolean(anchor && ap.networks.some((network) => network.bssid.toLowerCase() === anchor))
+      wifi.set(ap.id, accessPointMobility(ap.networks, labels, anchored))
+    }
+    for (const group of map.advertisers) ble.set(group.id, advertiserMobility(group.devices, labels))
+    return { wifi, ble }
+  }, [map, labels])
 
   useLayoutEffect(() => {
     if (!host.current || leaflet.current) return
@@ -520,7 +563,14 @@ export function DriveMap({
     let anchorDrawn = false
     if (kinds.has('wifi')) {
       for (const ap of map.accessPoints) {
-        const plot = apPlot(map, ap)
+        const mobility = mobilityById.wifi.get(ap.id) ?? 'unknown'
+        if (!radioVisible({
+          mobility,
+          broadcasting: isBroadcasting(ap.networks.map((network) => network.bssid), liveWifi),
+          motion,
+          showQuiet,
+        })) continue
+        const plot = apPlot(map, ap, mobility)
         if (!plot) continue
         if (plot.anchored) anchorDrawn = true
         if (plot.fix) {
@@ -533,16 +583,18 @@ export function DriveMap({
           }).addTo(group)
         }
         const marker = L.circleMarker([plot.lat, plot.lon], {
-          radius: plot.anchored ? 9 : ap.networks.some((network) => circleBssids.has(network.bssid)) ? 7 : 5,
-          color: plot.anchored ? '#f5d76e' : '#f1f1f2',
+          radius: plot.moving ? 6 : plot.anchored ? 9 : ap.networks.some((network) => circleBssids.has(network.bssid)) ? 7 : 5,
+          color: plot.moving ? SIGNAL_COLORS.wifi : plot.anchored ? '#f5d76e' : '#f1f1f2',
           fillColor: plot.anchored ? '#f5d76e' : SIGNAL_COLORS.wifi,
-          fillOpacity: 0.95,
+          fillOpacity: plot.moving ? 0 : 0.95,
+          weight: plot.moving ? 2 : 1,
         }).addTo(group)
         const title = nameForGroup(labelIds(ap), ap.label)
-        track(marker, plot.anchored ? `${title} · joined` : title, ap.id)
+        const caption = plot.anchored ? `${title} · joined` : plot.moving ? `${title} · moving` : title
+        track(marker, caption, ap.id)
         marker.on('click', () => {
           setPickedKey(ap.id)
-          const target = pinForCard(map, ap.id)
+          const target = pinForCard(map, ap.id, mobility)
           if (target) void openCard(title, target)
         })
       }
@@ -563,7 +615,14 @@ export function DriveMap({
         })
     }
     if (kinds.has('bluetooth')) for (const advertiser of map.advertisers) {
-      const plot = advertiserPlot(map, advertiser)
+      const mobility = mobilityById.ble.get(advertiser.id) ?? 'unknown'
+      if (!radioVisible({
+        mobility,
+        broadcasting: isBroadcasting(advertiser.devices.map((device) => device.address), liveBle),
+        motion,
+        showQuiet,
+      })) continue
+      const plot = advertiserPlot(map, advertiser, mobility)
       if (!plot) continue
       if (plot.fix) {
         L.circle([plot.lat, plot.lon], {
@@ -575,13 +634,17 @@ export function DriveMap({
         }).addTo(group)
       }
       const marker = L.circleMarker([plot.lat, plot.lon], {
-        radius: 5,
+        radius: plot.moving ? 6 : 5,
         color: SIGNAL_COLORS.bluetooth,
         fillColor: SIGNAL_COLORS.bluetooth,
-        fillOpacity: 0.95,
+        fillOpacity: plot.moving ? 0 : 0.95,
+        weight: plot.moving ? 2 : 1,
       }).addTo(group)
       const name = nameForGroup(labelIds(advertiser), advertiser.label)
-      track(marker, advertiser.named ? name : `${name} · ${advertiser.devices.length}`, advertiser.id)
+      const caption = plot.moving
+        ? `${name} · moving`
+        : advertiser.named ? name : `${name} · ${advertiser.devices.length}`
+      track(marker, caption, advertiser.id)
       marker.on('click', () => setPickedKey(advertiser.id))
     }
     const folded = new Set([...roomsByAp.values()].flat())
@@ -666,13 +729,27 @@ export function DriveMap({
     }
     if (kinds.has('wifi')) {
       for (const ap of map.accessPoints) {
-        const plot = apPlot(map, ap)
+        const mobility = mobilityById.wifi.get(ap.id) ?? 'unknown'
+        if (!radioVisible({
+          mobility,
+          broadcasting: isBroadcasting(ap.networks.map((network) => network.bssid), liveWifi),
+          motion,
+          showQuiet,
+        })) continue
+        const plot = apPlot(map, ap, mobility)
         if (plot) push(plot.lat, plot.lon)
       }
     }
     if (kinds.has('bluetooth')) {
       for (const advertiser of map.advertisers) {
-        const plot = advertiserPlot(map, advertiser)
+        const mobility = mobilityById.ble.get(advertiser.id) ?? 'unknown'
+        if (!radioVisible({
+          mobility,
+          broadcasting: isBroadcasting(advertiser.devices.map((device) => device.address), liveBle),
+          motion,
+          showQuiet,
+        })) continue
+        const plot = advertiserPlot(map, advertiser, mobility)
         if (plot) push(plot.lat, plot.lon)
       }
     }
@@ -721,7 +798,7 @@ export function DriveMap({
       mapView.off('resize', layout)
       pins.current = []
     }
-  }, [map, roomsByAp, nameFor, nameForGroup, demo, areas, showSites, kinds, history, building])
+  }, [map, roomsByAp, nameFor, nameForGroup, demo, areas, showSites, kinds, history, building, mobilityById, liveWifi, liveBle, motion, showQuiet])
 
   useEffect(() => {
     if (demo || !sessionToken()) {
@@ -754,17 +831,30 @@ export function DriveMap({
   useEffect(() => {
     if (!focusId || !map) return
     const kind = pinKind(map, focusId)
-    if (kind && revealedFocus.current !== focusId) {
+    if (revealedFocus.current !== focusId) {
       revealedFocus.current = focusId
-      setKinds((current) => current.has(kind) ? current : new Set([...current, kind]))
+      if (kind) setKinds((current) => current.has(kind) ? current : new Set([...current, kind]))
+      const mobility = mobilityById.wifi.get(focusId) ?? mobilityById.ble.get(focusId)
+      if (mobility === 'static' || mobility === 'moving') {
+        const kind = mobility
+        setMotion((current) => current.has(kind) ? current : new Set<MotionFilter>([...current, kind]))
+      }
+      const ap = map.accessPoints.find((item) => item.id === focusId)
+      const advertiser = map.advertisers.find((item) => item.id === focusId)
+      const broadcasting = ap
+        ? isBroadcasting(ap.networks.map((network) => network.bssid), liveWifi)
+        : advertiser
+          ? isBroadcasting(advertiser.devices.map((device) => device.address), liveBle)
+          : true
+      if (!broadcasting) setShowQuiet(true)
     }
     setPickedKey(focusId)
     const ap = map.accessPoints.find((item) => item.id === focusId)
     if (!ap) return
     const title = nameForGroup(labelIds(ap), ap.label)
-    const target = pinForCard(map, focusId)
+    const target = pinForCard(map, focusId, mobilityById.wifi.get(focusId) ?? 'static')
     if (target) void openCard(title, target)
-  }, [focusId, map, nameForGroup])
+  }, [focusId, map, nameForGroup, mobilityById, liveWifi, liveBle])
 
   useEffect(() => {
     if (!map || !pickedKey) return
@@ -772,8 +862,26 @@ export function DriveMap({
     if (kind && !kinds.has(kind)) {
       setPickedKey(null)
       setCard(null)
+      return
     }
-  }, [map, pickedKey, kinds])
+    const mobility = mobilityById.wifi.get(pickedKey) ?? mobilityById.ble.get(pickedKey)
+    if (!mobility) return
+    const ap = map.accessPoints.find((item) => item.id === pickedKey)
+    const advertiser = map.advertisers.find((item) => item.id === pickedKey)
+    const ids = ap
+      ? ap.networks.map((network) => network.bssid)
+      : advertiser?.devices.map((device) => device.address) ?? []
+    const heard = ap ? liveWifi : liveBle
+    if (ids.length > 0 && !radioVisible({
+      mobility,
+      broadcasting: isBroadcasting(ids, heard),
+      motion,
+      showQuiet,
+    })) {
+      setPickedKey(null)
+      setCard(null)
+    }
+  }, [map, pickedKey, kinds, mobilityById, liveWifi, liveBle, motion, showQuiet])
 
   useScrollToSearch(focusId)
 
@@ -841,7 +949,7 @@ export function DriveMap({
 
   useEffect(() => {
     if (!map || !card) return
-    const pin = pinForCard(map, card.pinKey)
+    const pin = pinForCard(map, card.pinKey, mobilityById.wifi.get(card.pinKey) ?? mobilityById.ble.get(card.pinKey) ?? 'static')
     if (!pin) return
     if (!samePostalCell(card.lat, card.lon, pin.lat, pin.lon)) {
       const key = `${card.pinKey}:${postalCellKey(pin.lat, pin.lon)}`
@@ -854,7 +962,7 @@ export function DriveMap({
     const postalCodes = unionPostalCodes([card.postalCodes, pin.codes])
     if (postalCodes.join('\n') === card.postalCodes.join('\n')) return
     setCard({ ...card, postalCodes })
-  }, [map, card])
+  }, [map, card, mobilityById])
 
   const pickedRoom = map?.rooms.find((room) => room.id === pickedKey) ?? null
   const pickedStack = pickedKey ? stackFor(stacks, pickedKey) : null
@@ -867,7 +975,9 @@ export function DriveMap({
     ?? card?.title
     ?? 'Selection'
   const pickedAdvertiser = map?.advertisers.find((item) => item.id === pickedKey) ?? null
-  const advertiserNote = map && pickedAdvertiser ? plotNote(advertiserPlot(map, pickedAdvertiser)) : null
+  const advertiserNote = map && pickedAdvertiser
+    ? plotNote(advertiserPlot(map, pickedAdvertiser, mobilityById.ble.get(pickedAdvertiser.id) ?? 'unknown'))
+    : null
 
   useEffect(() => {
     const group = searchLayer.current
@@ -1047,6 +1157,30 @@ export function DriveMap({
             Sites
           </button>
         )}
+        {(['static', 'moving'] as const).map((kind) => (
+          <button
+            key={kind}
+            type="button"
+            className={motion.has(kind) ? 'filter-chip active' : 'filter-chip'}
+            aria-pressed={motion.has(kind)}
+            onClick={() => setMotion((current) => {
+              const next = new Set(current)
+              if (next.has(kind)) next.delete(kind)
+              else next.add(kind)
+              return next
+            })}
+          >
+            {kind === 'static' ? 'Static' : 'Moving'}
+          </button>
+        ))}
+        <button
+          type="button"
+          className={showQuiet ? 'filter-chip active' : 'filter-chip'}
+          aria-pressed={showQuiet}
+          onClick={() => setShowQuiet((current) => !current)}
+        >
+          Not broadcasting
+        </button>
       </SignalLegend>
       {kinds.size === 0 && <p className="empty">No signal types selected.</p>}
       <div className="map-frame">
