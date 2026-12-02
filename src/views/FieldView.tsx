@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import cytoscape, { type Core } from 'cytoscape'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js'
 import { labelIds, onlyHeard } from '../../shared/accessPoints'
 import { shellStoryM, type BuildingFootprint } from '../../shared/building'
 import { AWARD_LABEL, titleProgress, type AccountScore } from '../../shared/score'
@@ -23,10 +22,8 @@ import { SECURITY_COLORS, type MapState } from '../types'
 const NO_HISTORY: ScenePing[] = []
 const CORE_MIN_M = 1.2
 const CORE_MAX_M = 2.5
-const EYE_M = 1.6
-const WALK_MPS = 3.2
-const AHEAD_DOT = 0.85
-const AHEAD_M = 4
+const SLIDE_MPS = 3.2
+const SLIDE_DISTANCE = 0.75
 const PERSON_MOTION = new Set<MotionKind>(['approaching', 'receding', 'body shadow', 'person or vehicle'])
 const PLAY_MS = 600
 
@@ -42,10 +39,9 @@ interface ViewToggles {
   showReach: boolean
   hovered: string | null
   selected: string | null
-  walking: boolean
 }
 
-interface WalkKeys {
+interface MoveKeys {
   forward: boolean
   back: boolean
   left: boolean
@@ -453,15 +449,6 @@ function mountGraph(host: HTMLElement | null, layout: VolumeLayout, titles: Map<
         },
       },
       {
-        selector: 'node.hot',
-        style: {
-          width: 28,
-          height: 28,
-          'border-width': 3,
-          'border-color': '#f5d76e',
-        },
-      },
-      {
         selector: 'edge',
         style: {
           width: 1,
@@ -491,7 +478,6 @@ function paintGraph(
   camera: THREE.Camera,
   layout: VolumeLayout,
   toggles: ViewToggles,
-  hotIds: Set<string>,
   width: number,
   height: number,
 ) {
@@ -516,7 +502,6 @@ function paintGraph(
     node.style('display', 'element')
     node.position(screen)
     node.toggleClass('selected', id === toggles.selected)
-    node.toggleClass('hot', hotIds.has(id))
   }
   if (layout.phone) placeNode(PHONE_ID, layout.phone)
   for (const sphere of layout.spheres) placeNode(sphere.id, sphere)
@@ -531,7 +516,6 @@ interface FieldContent {
   core: THREE.InstancedMesh | null
   signalLines: Map<string, THREE.Line>
   marker: number
-  eyeY: number
   bins: { geometry: THREE.BufferGeometry; material: THREE.Material }[]
   objects: THREE.Object3D[]
 }
@@ -559,13 +543,6 @@ function fillMarks(rooms: VolumeRoom[]): { group: THREE.Group; bins: FieldConten
     }
   }
   return { group, bins }
-}
-
-function eyeHeight(layout: VolumeLayout): number {
-  if (layout.plates.length > 0) {
-    return (layout.phone?.y ?? layout.spheres[0]?.y ?? layout.storyM / 2) - layout.storyM / 2 + EYE_M
-  }
-  return layout.phone?.y ?? EYE_M
 }
 
 function fillVolume(scene: THREE.Scene, layout: VolumeLayout, shellGroup: THREE.Object3D | null = null): FieldContent {
@@ -639,7 +616,7 @@ function fillVolume(scene: THREE.Scene, layout: VolumeLayout, shellGroup: THREE.
   const center = box.getCenter(new THREE.Vector3())
   grid.position.set(center.x, 0, center.z)
   add(grid)
-  return { reach, core, signalLines, marker, eyeY: eyeHeight(layout), bins, objects }
+  return { reach, core, signalLines, marker, bins, objects }
 }
 
 function clearVolume(scene: THREE.Scene, content: FieldContent) {
@@ -652,13 +629,52 @@ function clearVolume(scene: THREE.Scene, content: FieldContent) {
   }
 }
 
-function setWalkKey(keys: WalkKeys, event: KeyboardEvent, down: boolean) {
+function typingTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  if (target.isContentEditable) return true
+  const tag = target.tagName
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
+}
+
+function setMoveKey(keys: MoveKeys, event: KeyboardEvent, down: boolean) {
+  if (down && typingTarget(event.target)) return
   if (event.code === 'KeyW' || event.code === 'ArrowUp') keys.forward = down
   else if (event.code === 'KeyS' || event.code === 'ArrowDown') keys.back = down
   else if (event.code === 'KeyA' || event.code === 'ArrowLeft') keys.left = down
   else if (event.code === 'KeyD' || event.code === 'ArrowRight') keys.right = down
   else return
   if (down) event.preventDefault()
+}
+
+function clearMoveKeys(keys: MoveKeys) {
+  keys.forward = false
+  keys.back = false
+  keys.left = false
+  keys.right = false
+}
+
+const slideHeading = new THREE.Vector3()
+const slideSide = new THREE.Vector3()
+const slideUp = new THREE.Vector3(0, 1, 0)
+const slideDelta = new THREE.Vector3()
+
+function slideCamera(camera: THREE.PerspectiveCamera, controls: OrbitControls, keys: MoveKeys, dt: number) {
+  const forward = (keys.forward ? 1 : 0) - (keys.back ? 1 : 0)
+  const strafe = (keys.right ? 1 : 0) - (keys.left ? 1 : 0)
+  if (forward === 0 && strafe === 0) return
+  camera.updateMatrixWorld()
+  slideSide.setFromMatrixColumn(camera.matrix, 0)
+  slideSide.y = 0
+  if (slideSide.lengthSq() < 1e-8) slideSide.set(1, 0, 0)
+  slideSide.normalize()
+  slideHeading.crossVectors(slideUp, slideSide).normalize()
+  const distance = camera.position.distanceTo(controls.target)
+  const step = Math.max(SLIDE_MPS, distance * SLIDE_DISTANCE) * dt
+  slideDelta.set(0, 0, 0)
+  slideDelta.addScaledVector(slideHeading, forward * step)
+  slideDelta.addScaledVector(slideSide, strafe * step)
+  camera.position.add(slideDelta)
+  controls.target.add(slideDelta)
 }
 
 export function FieldView({
@@ -691,19 +707,15 @@ export function FieldView({
   const stageRef = useRef<{
     camera: THREE.PerspectiveCamera
     orbit: OrbitControls
-    walk: PointerLockControls
-    eyeY: number
     center: () => void
     repaint: () => void
   } | null>(null)
-  const walkRef = useRef(false)
-  const keysRef = useRef<WalkKeys>({ forward: false, back: false, left: false, right: false })
-  const viewState = useRef<ViewToggles>({ hidden: new Set(), showReach: false, hovered: null, selected: null, walking: false })
+  const keysRef = useRef<MoveKeys>({ forward: false, back: false, left: false, right: false })
+  const viewState = useRef<ViewToggles>({ hidden: new Set(), showReach: false, hovered: null, selected: null })
   const [selected, setSelected] = useState<string | null>(null)
   const [hovered, setHovered] = useState<string | null>(null)
   const [hidden, setHidden] = useState<Set<SecurityLabel>>(() => new Set())
   const [showReach, setShowReach] = useState(false)
-  const [walking, setWalking] = useState(false)
   const [track, setTrack] = useState<TrackFix[]>([])
   const [score, setScore] = useState<AccountScore | null>(null)
   const [scoreNote, setScoreNote] = useState('')
@@ -804,7 +816,7 @@ export function FieldView({
     if (!focusId) return
     if (shownRef.current.spheres.some((sphere) => sphere.id === focusId)) setSelected(focusId)
   }, [focusId, shown])
-  viewState.current = { hidden, showReach, hovered, selected, walking }
+  viewState.current = { hidden, showReach, hovered, selected }
   const titles = useMemo(() => {
     const names = new Map<string, string>()
     for (const sphere of shown.spheres) {
@@ -892,7 +904,6 @@ export function FieldView({
       graph?.destroy()
       graphHost.current?.replaceChildren()
       graph = mountGraph(graphHost.current, shownRef.current, titlesRef.current)
-      if (stageRef.current) stageRef.current.eyeY = content.eyeY
     }
     const resize = () => {
       const width = canvasHost.clientWidth
@@ -903,7 +914,6 @@ export function FieldView({
       renderer.setSize(width, height, false)
     }
     resize()
-    const hotIds = new Set<string>()
     const applyVisibility = () => {
       const toggles = viewState.current
       const model = shownRef.current
@@ -913,17 +923,14 @@ export function FieldView({
         const line = content.signalLines.get(sphere.id)
         if (line) line.visible = visible
         if (!content.reach || !content.core) return
-        const hot = visible && hotIds.has(sphere.id)
         dummy.position.set(sphere.x, sphere.y, sphere.z)
         dummy.scale.setScalar(visible ? Math.max(sphere.radiusM, 0.3) : 0)
         dummy.updateMatrix()
         content.reach.setMatrixAt(index, dummy.matrix)
-        dummy.scale.setScalar(visible ? (hot ? content.marker * 1.7 : content.marker) : 0)
+        dummy.scale.setScalar(visible ? content.marker : 0)
         dummy.updateMatrix()
         content.core.setMatrixAt(index, dummy.matrix)
-        const color = new THREE.Color(sphere.color)
-        if (hot) color.offsetHSL(0, 0, 0.22)
-        content.core.setColorAt(index, color)
+        content.core.setColorAt(index, new THREE.Color(sphere.color))
       })
       if (content.reach && content.core) {
         content.reach.instanceMatrix.needsUpdate = true
@@ -992,12 +999,9 @@ export function FieldView({
     renderer.domElement.addEventListener('pointermove', onMove)
     renderer.domElement.addEventListener('pointerup', onUp)
     renderer.domElement.addEventListener('pointerleave', onLeave)
-    const walker = new PointerLockControls(camera, renderer.domElement)
     stageRef.current = {
       camera,
       orbit: controls,
-      walk: walker,
-      eyeY: content.eyeY,
       center: () => {
         const model = shownRef.current
         frameCamera(camera, controls, model, markerMeters(model), null)
@@ -1006,63 +1010,26 @@ export function FieldView({
     }
     repaint()
     frameCamera(camera, controls, shownRef.current, content.marker, null)
-    const onUnlock = () => {
-      const direction = new THREE.Vector3()
-      camera.getWorldDirection(direction)
-      controls.target.copy(camera.position).addScaledVector(direction, 4)
-      controls.enabled = true
-      walkRef.current = false
-      setWalking(false)
-    }
-    walker.addEventListener('unlock', onUnlock)
-    const onLock = () => {
-      walkRef.current = true
-      setWalking(true)
-    }
-    const onLockError = () => {
-      controls.enabled = true
-      walkRef.current = false
-      setWalking(false)
-    }
-    walker.addEventListener('lock', onLock)
-    document.addEventListener('pointerlockerror', onLockError)
-    const onKeyDown = (event: KeyboardEvent) => setWalkKey(keysRef.current, event, true)
-    const onKeyUp = (event: KeyboardEvent) => setWalkKey(keysRef.current, event, false)
+    const onKeyDown = (event: KeyboardEvent) => setMoveKey(keysRef.current, event, true)
+    const onKeyUp = (event: KeyboardEvent) => setMoveKey(keysRef.current, event, false)
+    const onBlur = () => clearMoveKeys(keysRef.current)
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('keyup', onKeyUp)
+    window.addEventListener('blur', onBlur)
     const observer = new ResizeObserver(resize)
     observer.observe(canvasHost)
     let frame = 0
     let stopped = false
     let last = performance.now()
-    const look = new THREE.Vector3()
     const tick = () => {
       if (stopped) return
       const now = performance.now()
       const dt = Math.min(0.05, (now - last) / 1000)
       last = now
-      hotIds.clear()
-      if (walker.isLocked) {
-        const keys = keysRef.current
-        const step = WALK_MPS * dt
-        if (keys.forward) walker.moveForward(step)
-        if (keys.back) walker.moveForward(-step)
-        if (keys.right) walker.moveRight(step)
-        if (keys.left) walker.moveRight(-step)
-        camera.position.y = content.eyeY
-        camera.getWorldDirection(look)
-        const hiddenNow = viewState.current.hidden
-        for (const sphere of shownRef.current.spheres) {
-          if (sphere.kind !== 'wifi' || hiddenNow.has(sphere.security)) continue
-          const offset = look.clone().set(sphere.x - camera.position.x, sphere.y - camera.position.y, sphere.z - camera.position.z)
-          const distance = offset.length()
-          if (distance < AHEAD_M || (distance > 0.05 && offset.normalize().dot(look) > AHEAD_DOT)) hotIds.add(sphere.id)
-        }
-      } else {
-        controls.update()
-      }
+      slideCamera(camera, controls, keysRef.current, dt)
+      controls.update()
       const rect = renderer.domElement.getBoundingClientRect()
-      if (graph && rect.width > 1 && rect.height > 1) paintGraph(graph, camera, shownRef.current, viewState.current, hotIds, rect.width, rect.height)
+      if (graph && rect.width > 1 && rect.height > 1) paintGraph(graph, camera, shownRef.current, viewState.current, rect.width, rect.height)
       applyVisibility()
       renderer.render(scene, camera)
       frame = window.requestAnimationFrame(tick)
@@ -1073,17 +1040,13 @@ export function FieldView({
       window.cancelAnimationFrame(frame)
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('blur', onBlur)
       observer.disconnect()
       renderer.domElement.removeEventListener('pointerdown', onDown)
       renderer.domElement.removeEventListener('pointermove', onMove)
       renderer.domElement.removeEventListener('pointerup', onUp)
       renderer.domElement.removeEventListener('pointerleave', onLeave)
       renderer.domElement.removeEventListener('wheel', onWheel, { capture: true })
-      walker.removeEventListener('unlock', onUnlock)
-      walker.removeEventListener('lock', onLock)
-      document.removeEventListener('pointerlockerror', onLockError)
-      if (walker.isLocked) walker.unlock()
-      walker.dispose()
       stageRef.current = null
       controls.dispose()
       graph?.destroy()
@@ -1098,26 +1061,6 @@ export function FieldView({
     if (liveEmpty) return
     stageRef.current?.repaint()
   }, [shown, liveEmpty])
-
-  function toggleWalk() {
-    const stage = stageRef.current
-    if (!stage) return
-    if (stage.walk.isLocked) {
-      stage.walk.unlock()
-      return
-    }
-    const here = shownRef.current.phone
-    stage.camera.position.set(here?.x ?? 0, stage.eyeY, (here?.z ?? 0) + 0.4)
-    stage.camera.lookAt(here?.x ?? 0, stage.eyeY, (here?.z ?? 0) - 4)
-    stage.orbit.enabled = false
-    stage.walk.lock()
-    window.setTimeout(() => {
-      if (stageRef.current !== stage || stage.walk.isLocked) return
-      stage.orbit.enabled = true
-      walkRef.current = false
-      setWalking(false)
-    }, 400)
-  }
 
   function chooseFrame(next: number) {
     const last = Math.max(frames.length - 1, 0)
@@ -1208,7 +1151,6 @@ export function FieldView({
       ) : (
         <>
           <div className="field-toolbar">
-            <button type="button" className={walking ? 'active' : ''} aria-pressed={walking} onClick={toggleWalk}>Walk</button>
             <button type="button" onClick={centerDevice}>Center</button>
             <button type="button" className={playing ? 'active' : ''} aria-pressed={playing} onClick={togglePlay}>{playing ? 'Pause' : 'Play'}</button>
             <label className="field-dvr">

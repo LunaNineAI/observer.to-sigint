@@ -155,7 +155,7 @@ Depends on one known access point you can stand next to, plus RSSI. No extra har
 
 Files: `shared/height.ts`, `shared/signalFloor.ts`, `shared/volume.ts`, `src/views/FieldView.tsx`, `server/src/volume.test.ts`, `server/src/signalFloor.test.ts`.
 
-A story is 10 feet. If both the phone and the radio have a confident altitude, the floor is the site floor plus the rounded story difference. If altitude is uncertain, extra path beyond the horizontal separation is treated as vertical: enough excess to cover half a story drops the radio one floor. `layoutVolume` places the phone, radios, rooms, and the track in a Three.js scene, in meters east, up, and north.
+A story is 10 feet. If both the phone and the radio have a confident altitude, the floor is the site floor plus the rounded story difference. If altitude is uncertain, extra path beyond the horizontal separation is treated as vertical: enough excess to cover half a story drops the radio one floor. `layoutVolume` places the phone, radios, rooms, and the track in a Three.js scene, in meters east, up, and north. The pointer orbits that volume, and W, A, S, D and the arrow keys slide the camera through it.
 
 Altitude works when the barometer or GPS height is stable. The RSSI fallback works only as a hint, because the same excess range can be a wall instead of a floor. Uncertain height is drawn at the site floor rather than invented.
 
