@@ -9,6 +9,9 @@ contextBridge.exposeInMainWorld('wifiMapping', {
     read: () => ipcRenderer.invoke('mac-security:read'),
     apply: () => ipcRenderer.invoke('mac-security:apply'),
   },
+  ownedLan: {
+    catalog: () => ipcRenderer.invoke('owned-lan:catalog'),
+  },
   wardrive: {
     startDrive: (options: { apiUrl: string; token: string }) => ipcRenderer.invoke('wardrive:start', options),
     stopDrive: () => ipcRenderer.invoke('wardrive:stop'),

@@ -69,6 +69,8 @@ export default function Page() {
           <a href="/pci-dss-11-2-1">PCI DSS 11.2.1 wireless scanning</a>
           {" · "}
           <a href="/rogue-access-points">Detect rogue access points legally</a>
+          {" · "}
+          <a href="/place-record">Place record sample</a>
         </p>
       </section>
 
@@ -90,7 +92,7 @@ export default function Page() {
         </article>
         <article id="subscribe">
           <h2>Pro, $49 per month</h2>
-          <p>The PCI evidence PDF, the Markdown site report, weekly and critical email, questions about your own records, Slack, Teams, PagerDuty, a signed webhook, and a read API.</p>
+          <p>The PCI evidence PDF, the Markdown site report, the place record, weekly and critical email, questions about your own records, Slack, Teams, PagerDuty, a signed webhook, and a read API.</p>
           <a className="button" href="/app">Subscribe</a>
         </article>
         <article id="team">

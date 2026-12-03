@@ -27,14 +27,15 @@ import { LogView } from './views/LogView'
 import { OpenList } from './views/OpenList'
 import { SitesView } from './views/SitesView'
 import { ChangesView } from './views/ChangesView'
+import { RecordView } from './views/RecordView'
 import { HostScan } from './views/HostScan'
 import { MacSecurity } from './views/MacSecurity'
 import { AnchorPrompt } from './AnchorPrompt'
 import { scanOffer, type StoredAnchor } from '../shared/anchor'
 
-type Tab = SearchTab
+type Tab = SearchTab | 'record'
 
-const TABS: { id: Tab; label: string }[] = [
+const TABS: { id: SearchTab; label: string }[] = [
   { id: 'range', label: 'In range' },
   { id: 'map', label: 'Map' },
   { id: 'open', label: 'Open' },
@@ -43,8 +44,8 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'changes', label: 'Changes' },
 ]
 
-const WEB_SEARCH_TABS: Tab[] = TABS.map((item) => item.id)
-const MAC_SEARCH_TABS: Tab[] = [...WEB_SEARCH_TABS, 'mac']
+const WEB_SEARCH_TABS: SearchTab[] = TABS.map((item) => item.id)
+const MAC_SEARCH_TABS: SearchTab[] = [...WEB_SEARCH_TABS, 'mac']
 
 const NO_HEARD: RangeSnapshot['heard'] = []
 const NO_DEVICES: RangeSnapshot['heardDevices'] = []
@@ -121,6 +122,7 @@ export function App() {
   const macApp = onMacApp()
   const tabs: { id: Tab; label: string }[] = [
     ...TABS,
+    { id: 'record', label: 'Record' },
     ...(macApp ? [{ id: 'mac' as const, label: 'This Mac' }] : []),
   ]
   const { nameFor, nameForGroup, draftFor, rename, clear } = useLabels()
@@ -923,6 +925,15 @@ export function App() {
           revision={syncedCount}
           dispositions={dispositions}
           onDisposition={saveDisposition}
+        />
+      )}
+      {tab === 'record' && (
+        <RecordView
+          account={account}
+          paid={paidAccount(account)}
+          sites={isDemoMode() ? [demoSite()] : sites}
+          macApp={macApp}
+          onOpenMac={() => setTab('mac')}
         />
       )}
       </div>

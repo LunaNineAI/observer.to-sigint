@@ -13,6 +13,7 @@ import { CatalogStore, type StoredScan } from './catalog'
 import { scanThisMac } from './hostScan'
 import { CsiListener, validAllow } from './occupancy'
 import { applyMacSecurity, readMacSecurity } from './macSecurity'
+import { catalogThisLan } from './ownedLan'
 import { listen } from './server'
 
 const require = createRequire(__filename)
@@ -799,6 +800,7 @@ function registerIpc(): void {
   ipcMain.handle('security:scan', async () => scanThisMac())
   ipcMain.handle('mac-security:read', async () => readMacSecurity())
   ipcMain.handle('mac-security:apply', async () => applyMacSecurity())
+  ipcMain.handle('owned-lan:catalog', async () => catalogThisLan())
   ipcMain.handle('wardrive:start', async (_event, options: { apiUrl?: string; token?: string }) => {
     beginDrive(options?.apiUrl ?? '', options?.token ?? '')
   })

@@ -761,6 +761,12 @@ main.observer .fill-view .graph-stage {
   border-radius: 12px;
 }
 
+.record-sheet {
+  white-space: pre-wrap;
+  font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow-x: auto;
+}
+
 .card, .open-list li {
   background: var(--surface);
   border-radius: 16px;

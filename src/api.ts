@@ -2,6 +2,8 @@ import { clearSession, sessionToken } from './session'
 import { track } from './analytics'
 import type { Disposition, DispositionKind, DispositionStatus } from '../shared/disposition'
 import type { ChangeLog } from '../shared/changes'
+import type { PlaceRecordRun } from '../shared/placeRecord'
+import type { OwnedConsent, SubnetCatalog } from '../shared/ownedNetwork'
 import type { WeeklyReview } from '../shared/review'
 import type { OccupantAlert, OccupantRoom, OccupantSettings } from '../shared/occupancy'
 import type { SiteDraft, SiteRecord } from '../shared/sites'
@@ -40,6 +42,7 @@ export interface Account {
   }
   profile: AccountProfile | null
   profileCompleted: boolean
+  owned?: OwnedConsent
 }
 
 export interface LegalDocuments {
@@ -281,6 +284,21 @@ export const api = {
   buildReview: async (): Promise<{ id: string; builtAt: string; digest: WeeklyReview }> =>
     request('/api/review', { method: 'POST' }).then((response) => response.json()),
   changes: (): Promise<ChangeLog> => request('/api/changes').then((response) => response.json()),
+  placeRecords: async (): Promise<PlaceRecordRun[]> => {
+    const body = await request('/api/place-records').then((response) => response.json() as Promise<{ records: PlaceRecordRun[] }>)
+    return body.records
+  },
+  writePlaceRecord: async (macChecks: { id: string; secure: false }[] | null): Promise<PlaceRecordRun[]> => {
+    const body = await request('/api/place-records', {
+      method: 'POST',
+      body: JSON.stringify({ macChecks }),
+    }).then((response) => response.json() as Promise<{ records: PlaceRecordRun[] }>)
+    return body.records
+  },
+  saveOwned: (consent: OwnedConsent): Promise<OwnedConsent> =>
+    request('/api/owned', { method: 'POST', body: JSON.stringify(consent) }).then((response) => response.json()),
+  saveLan: (catalog: SubnetCatalog, siteId: string): Promise<{ count: number }> =>
+    request('/api/lan', { method: 'POST', body: JSON.stringify({ ...catalog, siteId }) }).then((response) => response.json()),
   reviewFile: (id: string, kind: 'md' | 'csv'): Promise<Blob> =>
     request(`/api/review.${kind}?id=${encodeURIComponent(id)}`).then((response) => response.blob()),
   findingsArchive: (): Promise<Blob> => request('/api/findings.zip').then((response) => response.blob()),

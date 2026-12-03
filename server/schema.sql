@@ -510,6 +510,18 @@ CREATE TABLE IF NOT EXISTS alert_destinations (
   last_delivered_at timestamptz
 );
 
+CREATE TABLE IF NOT EXISTS place_records (
+  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  record_id uuid NOT NULL,
+  site_id text,
+  built_at timestamptz NOT NULL DEFAULT now(),
+  payload bytea NOT NULL,
+  nonce bytea NOT NULL,
+  PRIMARY KEY (user_id, record_id)
+);
+
+CREATE INDEX IF NOT EXISTS place_records_user_built ON place_records (user_id, built_at DESC);
+
 CREATE TABLE IF NOT EXISTS api_tokens (
   token_hmac bytea PRIMARY KEY,
   org_id uuid NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,

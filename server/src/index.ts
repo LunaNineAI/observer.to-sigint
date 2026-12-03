@@ -12,6 +12,7 @@ import { catalogForensicsMarkdown } from '../../shared/forensics.js'
 import { AlertWorker, deliverCriticalAlerts, digestFor } from './alerts.js'
 import { appOrigin, completeTotp, confirmTotp, normalizeEmail, readSession, replaceBackupCodes, requestLogin, setupTotp, verifyLogin } from './auth.js'
 import { askAccount } from './ask.js'
+import { acceptedMacChecks, writePlaceRecords } from './placeRecordJob.js'
 import { acceptWebhook, startCheckout, startPortal } from './billing.js'
 import { asOwnedDevice, asOwnedLan, asPlaceFilter } from './intake.js'
 import { DeepSeekEnrichmentClient } from './enrichment/deepseek.js'
@@ -248,6 +249,7 @@ function viewerBlocked(pathname: string): boolean {
     '/api/review',
     '/api/labels',
     '/api/lan',
+    '/api/place-records',
     '/api/drives/delete',
     '/api/radios/delete',
     '/api/advertisers/delete',
@@ -682,6 +684,8 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/lan') {
+    const consent = await store.ownedConsentFor(user.id)
+    if (!consent.addresses) throw new ApiError(403, 'owned-network consent is required')
     const raw = JSON.parse(await readBody(req)) as { siteId?: unknown }
     const catalog = asOwnedLan(raw)
     const siteId = typeof raw.siteId === 'string' ? raw.siteId : null
@@ -936,6 +940,18 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     const siteId = url.searchParams.get('id') ?? ''
     if (!UUID.test(siteId)) throw new ApiError(400, 'site id is invalid')
     send(res, 200, { walks: await store.walks(dataUser, siteId) })
+    return
+  }
+  if (req.method === 'GET' && url.pathname === '/api/place-records') {
+    send(res, 200, { records: await store.placeRecords(dataUser) })
+    return
+  }
+  if (req.method === 'POST' && url.pathname === '/api/place-records') {
+    if (!paid) throw new ApiError(402, 'subscription required')
+    const body = JSON.parse(await readBody(req)) as { macChecks?: unknown }
+    const macChecks = acceptedMacChecks(body.macChecks)
+    if (body.macChecks != null && !macChecks) throw new ApiError(400, 'mac checks are invalid')
+    send(res, 200, { records: await writePlaceRecords(store, { userId: dataUser, macChecks, manual: true }) })
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/ask') {

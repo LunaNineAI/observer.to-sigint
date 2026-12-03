@@ -189,7 +189,7 @@ Files: `android/app/src/main/java/com/wifimapping/app/SubnetCatalog.kt`, `shared
 
 This runs only after a separate consent, and only while the phone is joined to a network you own. The phone lists host addresses in its own subnet, notes which ones answer, reads the local ARP table for hardware addresses already on the LAN, and records names those hosts announce, including camera and recorder names. It does not open video, try passwords, or record traffic. The next catalog is diffed: new address, new announced name, recorder classification appeared, recorder classification disappeared. Those lines show up in the weekly review. The disclaimer in `ownedNetwork.ts` states the limit, and the account stores the list so other accounts cannot see it.
 
-The collection side is Android. The shared modules and the API accept, store, and diff the catalog. There is no matching collector in `electron/`.
+The collection side is Android and, on the Mac, `electron/ownedLan.ts`. The Mac collector runs only from the Record tab, only after the owned-network consent, and only while the joined network matches a claim. A claim with a BSSID must match that radio. It lists addresses on the local private subnet with ping and the ARP table. It does not take a target from the page, and it does not open video, try passwords, or record traffic. The shared modules and the API accept, store, and diff the catalog.
 
 Depends on being associated to a LAN you own. That is the one place the product joins a network, and it is the network the phone is already on.
 
@@ -197,7 +197,7 @@ Depends on being associated to a LAN you own. That is the one place the product 
 
 Files: `electron/hostScan.ts`, `shared/hostScan.ts`, `electron/macSecurity.ts`, `shared/macSecurity.ts`, `src/views/HostScan.tsx`, `src/views/MacSecurity.tsx`, `server/src/hostScan.test.ts`, `server/src/macSecurity.test.ts`.
 
-The host scan reads local persistence and OS security state: launch agents, launch daemons, privileged helpers, login items, cron, kernel extensions, system extensions, SIP, Gatekeeper, FileVault, the application firewall, and whether XProtect is present. Findings are labels and paths that look like known unwanted software or unusual launch mechanisms. The security checklist reads and can apply a fixed set of Mac settings (firewall, stealth mode, Gatekeeper, locks, guest, remote login, FileVault, SIP, and others). The report is not uploaded. `electron/main.ts` also deletes an older set of process and connection logs on startup, so that older local logging is not part of the current app.
+The host scan reads local persistence and OS security state: launch agents, launch daemons, privileged helpers, login items, cron, kernel extensions, system extensions, SIP, Gatekeeper, FileVault, the application firewall, and whether XProtect is present. Findings are labels and paths that look like known unwanted software or unusual launch mechanisms. The security checklist reads and can apply a fixed set of Mac settings (firewall, stealth mode, Gatekeeper, locks, guest, remote login, FileVault, SIP, and others). The report is not uploaded. Open checklist ids can be included in the place-record fact sheet after an explicit opt-in. Paths, plists, and process lists stay on the machine. `electron/main.ts` also deletes an older set of process and connection logs on startup, so that older local logging is not part of the current app.
 
 This works because those facts are local configuration, readable with `plutil`, `csrutil`, `spctl`, `fdesetup`, and the firewall tool. It is a checklist of this computer, not a scan of the network.
 
@@ -269,7 +269,7 @@ A named Wi-Fi or Bluetooth record is queued. The lookup key is radio kind, title
 
 Risk is conservative. High Risk needs a strong identity plus end of support, a CISA KEV or official active exploitation, or an official latest release older than three years. Firmware on the device is not visible in a passive scan, so releases are labeled as the latest public release and vulnerabilities stay "potentially applicable" until someone verifies the model and version. Each entry includes a remediation prompt aimed at vendor-supported update and rollback. Returned enrichment is also cached in the local catalog so it remains visible offline. The Log tab chips for signal kind, rotating addresses, high risk, and known exploited stay on this browser.
 
-Depends on `DEEPSEEK_API_KEY`. Without it, enrichment and questions stay off. No extra hardware.
+Depends on `DEEPSEEK_API_KEY`. Without it, enrichment, questions, and place-record prose stay off. The place record's clock is still written. No extra hardware.
 
 ### Questions about this account
 
@@ -278,6 +278,16 @@ Files: `server/src/ask.ts`, `server/src/askExcerpt.ts`, `src/AskBox.tsx`.
 A paid, active subscription can ask a question. The server builds an excerpt from that account's records only and sends the question plus the excerpt to DeepSeek. The instruction on the call tells the model to use only that excerpt and not to invent other accounts. This is a retrieval answer over data you already uploaded, not a new sensor.
 
 Depends on the same DeepSeek key and an active Pro or Team subscription. Questions use `deepseek-chat` when `DEEPSEEK_MODEL` is unset. Enrichment uses `deepseek-flash` in that same case.
+
+### Place record
+
+Files: `shared/placeRecord.ts`, `server/src/placeRecordJob.ts`, `server/src/placeWriter.ts`, `server/src/placeRuns.ts`, `src/views/RecordView.tsx`, `server/src/review-cron.ts`.
+
+A paid account can write one page per site. Code builds the fact sheet and the hours from finding time and disposition time. DeepSeek's Responses API, with a JSON schema, may add sentences and propose a closure class. The validator drops an unknown fact, a class that is not the enrollment, and any sentence with a procedure, a payload, or an access step. Kept proposal text is written by code. The page is stored encrypted with the run log. The hourly cron writes it weekly and again when a critical finding is still open. Without a DeepSeek key the page is still written and the prose is marked unavailable. The model does not change a device. A Mac setting proposal opens the existing checklist.
+
+The fact sheet uses names, security labels, hours, and public support status. Full hardware addresses, coordinates, and host-scan paths are not sent. The cryptography section is the Wi-Fi label, the public support status, and FileVault when this Mac was included. It is not a reading of key establishment inside an archive.
+
+Depends on the same DeepSeek key for prose. The clock and the page exist without it. Writing requires an active Pro or Team subscription.
 
 ### Weekly review, alerts, and exports
 
@@ -340,6 +350,7 @@ Demo mode is a fixed catalog so the UI can be shown with no radio. Replay keeps 
 | Subject mapping | CSI occupancy |
 | Analysis | Enrichment and risk |
 | Analysis | Questions about this account |
+| Analysis | Place record |
 | Analysis | Weekly review, alerts, and exports |
 | Analysis | Dispositions |
 | Analysis | Search |
@@ -370,13 +381,14 @@ Polished here means: on the main path, covered by the server test suite, and doi
 | 16 | Floor and 3D field | Tested layout. Altitude is solid when vertical accuracy is good. The RSSI floor guess is a hint. |
 | 17 | Rooms and motion tracks | Tested heuristics, recomputed on ingest. Labels are deliberately coarse: "person or vehicle," radial speed as a lower bound. |
 | 18 | Cell identity and tower estimate | Real on Android, absent on Mac. The site pin needs movement and stays an error radius. |
-| 19 | Owned-LAN inventory and recorder diff | Consent-gated, Android collector only, shared diff tested. It is an inventory of a network you are joined to, not a traffic record. |
+| 19 | Owned-LAN inventory and recorder diff | Consent-gated. Android and the Mac both collect. The Mac path is private addresses on a claimed network. It is an inventory, not a traffic record. |
 | 20 | Remote ID | Parser and tests are done. Useful only when an aircraft actually broadcasts the element. |
 | 21 | Rotating-address grouping | Correct for a still observer and a short gap. Not a long-term identity, and easy to over-link. |
 | 22 | Questions | Thin wrapper over an excerpt of your own records. Paid, and empty without DeepSeek. |
-| 23 | Reputation score | Complete and tested, and it does not change what gets recorded. |
-| 24 | Channel load line | Display of optional beacon fields. Often blank. |
-| 25 | Body shadow | One rule at the end of motion inference. No count, no identity, easy to miss. |
-| 26 | Stationary radio placement | `shared/stationary.ts` says a single sitting cannot observe bearing, so it parks each access point on a bearing hashed from the BSSID. Honest, and not a fix. |
-| 27 | CSI occupancy | Detector, UDP listener, roster, alerts, and tests are real, and confidence never exceeds medium. The view is not mounted in the app, and it needs hardware this repo does not contain. |
-| 28 | 6 GHz air sweep | Explicitly discarded in `channelObservation`. The rest of the beacon survey can still store a 6 GHz network. The occupancy channel model cannot. |
+| 23 | Place record | Fact sheet, hours, and validator are tested. Prose is one schema-constrained DeepSeek call. The Record tab shows the page and the log. |
+| 24 | Reputation score | Complete and tested, and it does not change what gets recorded. |
+| 25 | Channel load line | Display of optional beacon fields. Often blank. |
+| 26 | Body shadow | One rule at the end of motion inference. No count, no identity, easy to miss. |
+| 27 | Stationary radio placement | `shared/stationary.ts` says a single sitting cannot observe bearing, so it parks each access point on a bearing hashed from the BSSID. Honest, and not a fix. |
+| 28 | CSI occupancy | Detector, UDP listener, roster, alerts, and tests are real, and confidence never exceeds medium. The view is not mounted in the app, and it needs hardware this repo does not contain. |
+| 29 | 6 GHz air sweep | Explicitly discarded in `channelObservation`. The rest of the beacon survey can still store a 6 GHz network. The occupancy channel model cannot. |

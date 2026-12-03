@@ -17,6 +17,9 @@ function asHost(value: unknown): SubnetHost | null {
   if (!value || typeof value !== 'object') return null
   const host = value as Partial<SubnetHost>
   if (typeof host.ip !== 'string' || typeof host.role !== 'string' || typeof host.present !== 'boolean') return null
+  const closureClass = host.closureClass === 'vendor_update' || host.closureClass === 'isolate' || host.closureClass === 'mac_setting'
+    ? host.closureClass
+    : null
   return {
     ip: host.ip,
     role: host.role as SubnetHost['role'],
@@ -25,6 +28,7 @@ function asHost(value: unknown): SubnetHost | null {
     name: host.name ?? null,
     services: Array.isArray(host.services) ? host.services.filter((item): item is string => typeof item === 'string') : [],
     ports: Array.isArray(host.ports) ? host.ports.filter((item): item is number => typeof item === 'number') : [],
+    ...(closureClass ? { closureClass } : {}),
   }
 }
 

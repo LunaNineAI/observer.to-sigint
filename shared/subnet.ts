@@ -71,6 +71,17 @@ export function normalizeMac(value: string | null | undefined): string | null {
   return mac
 }
 
+export function isPrivateIpv4(address: string): boolean {
+  const ip = parseIpv4(address)
+  if (ip == null) return false
+  const first = ip >>> 24
+  const second = (ip >>> 16) & 255
+  if (first === 10) return true
+  if (first === 172 && second >= 16 && second <= 31) return true
+  if (first === 192 && second === 168) return true
+  return false
+}
+
 export function isTunnelName(name: string): boolean {
   return /^(lo\d*|utun\d*|awdl\d*|llw\d*|bridge\d*|docker\d*|vboxnet\d*|vmnet\d*|gif\d*|stf\d*|tun\d*|ppp\d*|ipsec\d*|wg\d*|ap\d+)$/.test(name)
 }

@@ -40,6 +40,7 @@ The product records public wireless beacons and the observer's own position arou
 | M28 | Search | Analysis | Hits across the catalog, still inside the account |
 | M29 | Reputation | Analysis | Points for resurveying, not a new observation |
 | M30 | Fixture feed | Analysis | A stand-in catalog when no radio is present |
+| M31 | Place record | Analysis | A one-page record and the log of how it was written |
 
 ## Shared records
 
@@ -477,6 +478,20 @@ A drive is a sequence of sweeps from one scanner. The scanner keeps a local jour
 
 **Boundaries.** The fixture must be obvious as a fixture. It must not be uploaded as if it were a drive. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#demo-replay-and-sessions).
 
+## M31. Place record
+
+**Category.** Analysis.
+
+**Populates.** One markdown page per site, the proposals on that page, and an append-only log of the run.
+
+**Inputs.** The account's sites, findings, dispositions, enrichment summaries, owned-network changes, enrolled hosts, and, only after an explicit opt-in, the ids of open checks on this Mac.
+
+**How it works.** Code builds a fact sheet and computes hours open and hours to close from the finding time and the disposition time. A paid account can ask for the page. When the language service is configured, one schema-constrained call writes sentences and closure proposals from that fact sheet. A validator drops a proposal that cites an unknown fact, uses a closure class other than the enrollment on that fact, or contains a procedure, a payload, or an access step. The stored sentences for a kept proposal are written by code from the closure class. The page headings are fixed: still open, closed since the last record, what the catalog can say about cryptography, and what needs a yes. The hourly job writes the page on the weekly cadence and again when a critical finding is still open. The language service does not change a device. A proposal about this Mac opens the existing checklist, which still asks for an administrator password.
+
+**Output.** The markdown page, the proposals, and the log. Both files can be downloaded.
+
+**Boundaries.** The fact sheet sent out uses names, security labels, the computed hours, and public support status. Full hardware addresses, coordinates, and host-scan paths are not in it. The cryptographic section is the Wi-Fi security label, the public support status, and FileVault when this Mac was included. It is not a reading of key establishment inside an archive. Writing the page requires an active paid account. Reading a stored page does not. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#place-record).
+
 ## Account boundary
 
 These rules apply to every module above. They are not a separate sensing feature.
@@ -485,12 +500,12 @@ These rules apply to every module above. They are not a separate sensing feature
 - The account record is encrypted at rest. Hardware addresses are indexed by a keyed digest so a lookup does not require storing the address in the clear as an index.
 - A session exists only while the observer is open. Catalog modules refuse a caller that has not accepted the current terms and an age requirement.
 - M17 consent is separate. Owning an account does not consent to an owned-network inventory.
-- M18 never uploads.
-- M24 and M25, when they call an external language service, send the narrow excerpt defined in those modules and nothing else.
+- M18 never uploads the host report. An explicit opt-in may send the ids of open checklist items, and nothing else.
+- M24, M25, and M31, when they call an external language service, send the narrow excerpt defined in those modules and nothing else.
 
 ## What is out of scope
 
 - Screens, navigation, copy, and visual design.
-- Billing, seating, and entitlement, except where M25 and M26 refuse to deliver without an active paid account.
+- Billing, seating, and entitlement, except where M25, M26, and the writing of M31 refuse to deliver without an active paid account.
 - Transmitting in a licensed band, capturing cellular subscriber identity, demodulating cellular traffic, capturing Wi-Fi data frames, and testing credentials.
 - Identifying a person from a radio address. Subject modules emit a radio, a room, or a coarse body class only.

@@ -189,6 +189,11 @@ export async function pruneRetention(db: Db): Promise<void> {
        AND reviews.built_at < now() - make_interval(days => users.review_retention_days)`,
   )
   await db.query(
+    `DELETE FROM place_records USING users
+     WHERE place_records.user_id = users.id
+       AND place_records.built_at < now() - make_interval(days => users.review_retention_days)`,
+  )
+  await db.query(
     `DELETE FROM occupant_alerts USING users
      WHERE occupant_alerts.user_id = users.id
        AND occupant_alerts.observed_at < now() - make_interval(days => users.observation_retention_days)`,

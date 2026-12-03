@@ -1,5 +1,5 @@
 import { recorderPorts, recorderServices } from './recorders.js'
-import { normalizeMac, parseIpv4, type AddressRole, type SubnetPlan } from './subnet.js'
+import { isPrivateIpv4, normalizeMac, parseIpv4, planSubnet, type AddressRole, type SubnetPlan } from './subnet.js'
 
 export const OWNED_NETWORK_DISCLAIMER = 'These optional features are intended only for a network you own. Turn them on only while this device is joined to a network you own or are allowed to inventory. Address lists and device details are saved to this account. Other accounts cannot see them.'
 
@@ -23,6 +23,7 @@ export interface SubnetHost {
   name: string | null
   services: string[]
   ports: number[]
+  closureClass?: 'vendor_update' | 'isolate' | 'mac_setting'
 }
 
 export interface SubnetCatalog {
@@ -168,6 +169,12 @@ export function asSubnetCatalog(value: unknown): SubnetCatalog | null {
     if (typeof host.ip !== 'string' || parseIpv4(host.ip) == null) return null
     if (typeof host.role !== 'string' || !ROLES.has(host.role as AddressRole)) return null
     if (typeof host.present !== 'boolean') return null
+    const closureClass = host.closureClass == null || host.closureClass === ''
+      ? null
+      : host.closureClass === 'vendor_update' || host.closureClass === 'isolate' || host.closureClass === 'mac_setting'
+        ? host.closureClass
+        : undefined
+    if (closureClass === undefined) return null
     hosts.push({
       ip: host.ip,
       role: host.role as AddressRole,
@@ -176,6 +183,7 @@ export function asSubnetCatalog(value: unknown): SubnetCatalog | null {
       name: host.name == null ? null : clip(String(host.name), 120),
       services: recorderServices(host.services),
       ports: recorderPorts(host.ports),
+      ...(closureClass ? { closureClass } : {}),
     })
   }
   return {
@@ -199,6 +207,39 @@ export function asDeviceDetails(value: unknown): DeviceDetails | null {
   if (!os || !browser || !cpu || !hostname || !collectedAt) return null
   if (typeof record.ramBytes !== 'number' || !Number.isFinite(record.ramBytes) || record.ramBytes < 0) return null
   return { os, browser, ramBytes: record.ramBytes, cpu, hostname, collectedAt }
+}
+
+export function joinedNetworkIsOwned(
+  joined: { ssid?: string | null; bssid?: string | null },
+  claims: readonly { ssid: string; bssid: string | null }[],
+): boolean {
+  const ssid = joined.ssid?.trim().toLowerCase() ?? ''
+  const bssid = normalizeMac(joined.bssid) ?? ''
+  if (!ssid && !bssid) return false
+  return claims.some((claim) => {
+    if (claim.bssid && bssid && claim.bssid.toLowerCase() === bssid) return true
+    if (!claim.bssid && ssid && claim.ssid.trim().toLowerCase() === ssid) return true
+    return false
+  })
+}
+
+export function catalogFromLan(input: {
+  address: string
+  prefix: number
+  mac: string | null
+  name: string | null
+  arpText: string
+  answered: readonly string[]
+}): SubnetCatalog | null {
+  if (!isPrivateIpv4(input.address)) return null
+  const plan = planSubnet(input.address, input.prefix)
+  if (!plan) return null
+  const hosts = plan.addresses.filter((item) => item.role === 'host').map((item) => item.ip)
+  const present = presentFrom(input.answered, parseArpTable(input.arpText), hosts)
+  return assembleCatalog(plan, present, parseArpTable(input.arpText), {
+    mac: normalizeMac(input.mac),
+    name: input.name,
+  })
 }
 
 function clip(value: unknown, max: number): string | null {

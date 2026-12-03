@@ -27,6 +27,7 @@ import { normalizeBssid } from './merge.js'
 import { inferScene, stripPing, trimHistory } from '../../shared/scene.js'
 import { applyScanBatch } from './ingestBatch.js'
 import { listFindingEvents } from './findingLog.js'
+import { listPlaceRecords, savePlaceRecord } from './placeRuns.js'
 import { DEFAULT_RADIUS_M, timingFor } from './dwell.js'
 import type { DeepSeekCallKind, EnrichmentLookupRecord } from './enrichment/cache.js'
 import { deepSeekCallHmac } from './enrichment/cache.js'
@@ -1579,6 +1580,14 @@ export class Store {
 
   async saveReview(userId: string, digest: Parameters<typeof saveReview>[2]) {
     return saveReview(this.db, userId, digest)
+  }
+
+  async placeRecords(userId: string) {
+    return listPlaceRecords(this.db, userId)
+  }
+
+  async savePlaceRecord(userId: string, run: Parameters<typeof savePlaceRecord>[2]) {
+    return savePlaceRecord(this.db, userId, run)
   }
 
   async walks(userId: string, siteId: string) {

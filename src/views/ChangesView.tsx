@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ChangeLog, LoggedFinding, ReadingSummary } from '../../shared/changes'
-import { dispositionLabel, type Disposition, type DispositionKind, type DispositionStatus } from '../../shared/disposition'
+import { dispositionLabel, dispositionOpen, siteEventId, type Disposition, type DispositionKind, type DispositionStatus } from '../../shared/disposition'
+import { openHoursLabel } from '../../shared/placeRecord'
 import type { ReviewOpen, ReviewWalk } from '../../shared/review'
 import {
   changeEventSearchId,
@@ -116,16 +117,21 @@ export function ChangesView({
           <ul className="activity-list">
             {events.map((row) => {
               const id = changeEventSearchId(row.site, row.detail, row.at)
+              const disposition = dispositions.find((item) => item.kind === 'site_event' && item.id === siteEventId(row.siteId, row))
+              const closed = disposition != null && !dispositionOpen(disposition.status)
+              const clock = closed
+                ? (disposition?.updatedAt ? openHoursLabel(row.at, new Date().toISOString(), disposition.updatedAt) : 'Closed')
+                : openHoursLabel(row.at, new Date().toISOString(), null)
               return (
                 <ActivityRow
                   key={row.id}
                   searchId={id}
-                  text={`${row.site}: ${row.detail}`}
+                  text={`${row.site}: ${row.detail}${clock ? ` (${clock})` : ''}`}
                   when={row.at}
                   chip={row.severity === 'critical' ? 'Critical' : 'Review'}
                   critical={row.severity === 'critical'}
                   forceOpen={focusId === id}
-                  details={<p>{row.bssid}. {row.ssid ? `${row.ssid}. ` : ''}{new Date(row.at).toLocaleString()}.</p>}
+                  details={<p>{row.bssid}. {row.ssid ? `${row.ssid}. ` : ''}{new Date(row.at).toLocaleString()}.{clock ? ` ${clock}.` : ''}</p>}
                 />
               )
             })}

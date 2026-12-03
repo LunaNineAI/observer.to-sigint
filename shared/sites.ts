@@ -47,6 +47,7 @@ export interface SiteClaim {
   ssid: string
   bssid: string | null
   baseline: SecurityLabel
+  closureClass?: 'vendor_update' | 'isolate' | 'mac_setting'
 }
 
 export interface HeardBeacon {
@@ -953,7 +954,7 @@ export function asClaims(value: unknown): SiteClaim[] | null {
 
 function asClaim(value: unknown): SiteClaim | null {
   if (!value || typeof value !== 'object') return null
-  const record = value as { ssid?: unknown; bssid?: unknown; baseline?: unknown }
+  const record = value as { ssid?: unknown; bssid?: unknown; baseline?: unknown; closureClass?: unknown }
   if (typeof record.ssid !== 'string' || record.ssid.trim().length > 200) return null
   if (typeof record.baseline !== 'string' || !SECURITY.has(record.baseline as SecurityLabel)) return null
   const ssid = record.ssid.trim()
@@ -963,7 +964,18 @@ function asClaim(value: unknown): SiteClaim | null {
     bssid = record.bssid.trim().toLowerCase()
   }
   if (!ssid && !bssid) return null
-  return { ssid, bssid, baseline: record.baseline as SecurityLabel }
+  const closureClass = record.closureClass == null || record.closureClass === ''
+    ? null
+    : record.closureClass === 'vendor_update' || record.closureClass === 'isolate' || record.closureClass === 'mac_setting'
+      ? record.closureClass
+      : undefined
+  if (closureClass === undefined) return null
+  return {
+    ssid,
+    bssid,
+    baseline: record.baseline as SecurityLabel,
+    ...(closureClass ? { closureClass } : {}),
+  }
 }
 
 function asHeard(value: unknown): HeardBeacon[] | null {

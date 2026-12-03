@@ -14,6 +14,15 @@
   color-scheme: light;
 }
 
+.record-sheet {
+  white-space: pre-wrap;
+  font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+  background: var(--surface);
+  border-radius: 16px;
+  padding: 16px;
+  overflow-x: auto;
+}
+
 * {
   box-sizing: border-box;
 }

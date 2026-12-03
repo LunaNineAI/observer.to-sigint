@@ -24,6 +24,10 @@ interface MacWardriveBridge {
   addListener(eventName: 'scanQueued' | 'scansSynced', listener: (event?: { count?: number }) => void): Promise<{ remove: () => Promise<void> }>
 }
 
+interface MacOwnedLanBridge {
+  catalog(): Promise<import('../shared/ownedNetwork').SubnetCatalog>
+}
+
 interface MacSecurityBridge {
   scan(): Promise<import('../shared/hostScan').HostScanReport>
   read(): Promise<import('../shared/macSecurity').SecurityReading[]>
@@ -43,6 +47,7 @@ interface Window {
   wifiMapping?: {
     wardrive: MacWardriveBridge
     security?: MacSecurityBridge
+    ownedLan?: MacOwnedLanBridge
     occupancy?: MacOccupancyBridge
     session?: {
       set(options: { token: string }): Promise<void>

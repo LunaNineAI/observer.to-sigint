@@ -390,6 +390,7 @@ export async function wipePersonal(db: Db, userId: string): Promise<void> {
     'finding_events',
     'dispositions',
     'reviews',
+    'place_records',
     'lan_previous',
     'lan_changes',
     'lan_saved',

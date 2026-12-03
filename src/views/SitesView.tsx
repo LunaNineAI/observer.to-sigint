@@ -304,6 +304,19 @@ function SiteDetail({
     setClaims((current) => current.map((claim) => ssidKey(claim.ssid) === key ? { ...claim, baseline } : claim))
   }
 
+  function setClosure(ssid: string, closureClass: SiteClaim['closureClass'] | '') {
+    const key = ssidKey(ssid)
+    setClaims((current) => current.map((claim) => {
+      if (ssidKey(claim.ssid) !== key) return claim
+      if (!closureClass) {
+        const next = { ...claim }
+        delete next.closureClass
+        return next
+      }
+      return { ...claim, closureClass }
+    }))
+  }
+
   async function saveFloor() {
     const level = parseSiteFloor(floorText)
     if (level == null) {
@@ -537,6 +550,22 @@ function SiteDetail({
                 <label data-search-id={claimSearchId(site.id, null, group.ssid)}>
                   <input type="checkbox" checked={nameClaimed} disabled={readOnly} onChange={() => toggleName(group.ssid, baseline)} />
                   Expect this name
+                </label>
+              )}
+              {(nameClaimed || group.beacons.some((beacon) => claimedBssid(beacon.bssid))) && (
+                <label>
+                  Closure
+                  <select
+                    aria-label={`Closure for ${group.ssid || 'hidden network'}`}
+                    value={claims.find((claim) => ssidKey(claim.ssid) === ssidKey(group.ssid))?.closureClass ?? ''}
+                    disabled={readOnly}
+                    onChange={(event) => setClosure(group.ssid, event.target.value as SiteClaim['closureClass'] | '')}
+                  >
+                    <option value="">Inferred</option>
+                    <option value="vendor_update">Vendor update</option>
+                    <option value="isolate">Isolate or replace</option>
+                    <option value="mac_setting">This Mac&apos;s settings</option>
+                  </select>
                 </label>
               )}
             </div>

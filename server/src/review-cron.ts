@@ -2,6 +2,7 @@ import { readFileSync, existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { buildDueReviews, deliverCriticalAlerts, deliverDueAlerts } from './alerts.js'
+import { writePlaceRecords } from './placeRecordJob.js'
 import { Store } from './store.js'
 
 function loadEnv(path: string): void {
@@ -30,7 +31,8 @@ try {
   const reviews = await buildDueReviews(store)
   const sent = await deliverDueAlerts(store)
   const critical = await deliverCriticalAlerts(store)
-  console.log(`reviews ${reviews} emails ${sent} critical ${critical}`)
+  const records = await writePlaceRecords(store)
+  console.log(`reviews ${reviews} emails ${sent} critical ${critical} records ${records.length}`)
 } finally {
   await store.close()
 }
