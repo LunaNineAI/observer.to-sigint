@@ -1,3 +1,4 @@
+import { Suspense } from 'react'
 import type { Metadata } from 'next'
 import { NoticeSheet } from './NoticeSheet'
 
@@ -13,11 +14,31 @@ function siteName(value: string | string[] | undefined): string {
   return text.slice(0, 80)
 }
 
-export default async function RecordingPage({
+function blankProperty() {
+  return <p className="notice-property">Property: ____________________</p>
+}
+
+async function SiteName({
   searchParams,
 }: {
   searchParams: Promise<{ site?: string | string[] }>
 }) {
   const params = await searchParams
-  return <NoticeSheet site={siteName(params.site)} />
+  const name = siteName(params.site)
+  if (!name) return blankProperty()
+  return <p className="notice-property">{name}</p>
+}
+
+export default function RecordingPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ site?: string | string[] }>
+}) {
+  return (
+    <NoticeSheet>
+      <Suspense fallback={blankProperty()}>
+        <SiteName searchParams={searchParams} />
+      </Suspense>
+    </NoticeSheet>
+  )
 }
