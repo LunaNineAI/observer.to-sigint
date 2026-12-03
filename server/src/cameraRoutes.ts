@@ -220,6 +220,8 @@ export async function handleAccountCamera(
     if (!UUID.test(clipId)) throw new ApiError(400, 'clip is invalid')
     const bytes = await store.clipBytes(dataUser, clipId)
     if (!bytes) throw new ApiError(404, 'clip not found')
+    res.setHeader('Cache-Control', 'private, no-store')
+    res.setHeader('X-Content-Type-Options', 'nosniff')
     send(res, 200, bytes, 'video/mp4')
     return true
   }

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
 import { readFileSync } from 'node:fs'
 import { aimPayload } from './cameraStore.js'
 import {
@@ -10,6 +11,7 @@ import {
   rejectSensitiveFields,
 } from '../../shared/cameras.js'
 import { normalizePlate, plateDecision, plateExpiresAt } from '../../shared/plates.js'
+import { signalsAtRecording, type CompactScan } from '../../shared/replay.js'
 
 const privacy = readFileSync(new URL('../../legal/privacy.md', import.meta.url), 'utf8')
 
@@ -117,6 +119,11 @@ assert.equal(expires.toISOString(), '2027-01-02T00:00:00.000Z')
 
 const aim = aimPayload({ cameraId: 'c', siteId: 's', at: 't', jpegBase64: 'aa' })
 assert.deepEqual(Object.keys(aim).sort(), ['at', 'cameraId', 'siteId', 'still'])
+const routes = readFileSync(new URL('./cameraRoutes.ts', import.meta.url), 'utf8')
+const clipGet = routes.slice(routes.indexOf("if (req.method === 'GET' && url.pathname === '/api/cameras/clip')"))
+assert.match(clipGet.slice(0, 500), /Cache-Control', 'private, no-store'/)
+assert.match(clipGet.slice(0, 500), /X-Content-Type-Options', 'nosniff'/)
+
 const storeSource = readFileSync(new URL('./cameraStore.ts', import.meta.url), 'utf8')
 assert.equal(storeSource.includes('sendMail'), false)
 assert.equal(storeSource.includes('resend'), false)
@@ -125,5 +132,79 @@ for (const name of ['findingsArchiveData.ts', 'ask.ts', 'destinations.ts', 'read
   assert.equal(text.includes('camera_clips'), false, name)
   assert.equal(text.includes('plate_reads'), false, name)
 }
+
+function sweep(at: string, lat: number | null, lon: number | null, wifi: CompactScan['wifi'] = []): CompactScan {
+  return {
+    scanId: at,
+    driveId: null,
+    scannerId: null,
+    scannerLabel: null,
+    observedAt: at,
+    lat,
+    lon,
+    speedMps: null,
+    wifi,
+    bluetooth: [{ address: 'aa:bb:cc:dd:ee:ff', name: 'Desk speaker', rssi: -70 }],
+    cells: [{ key: 'lte:1', radio: 'lte', rssi: -90 }],
+  }
+}
+
+const onSite = (lat: number) => lat === 1
+const window = { fromMs: Date.parse('2026-12-03T20:00:00.000Z'), toMs: Date.parse('2026-12-03T20:00:08.000Z'), nearby: onSite }
+const heard = signalsAtRecording([
+  sweep('2026-12-03T20:00:02.000Z', 1, 1, [
+    { bssid: 'aa', ssid: 'Lobby', rssi: -40, channel: 6, security: 'wpa2', stationCount: null, channelUtilization: null, admissionCapacity: null },
+    { bssid: 'aa', ssid: 'Lobby', rssi: -55, channel: 6, security: 'wpa2', stationCount: null, channelUtilization: null, admissionCapacity: null },
+  ]),
+  sweep('2026-12-03T20:00:04.000Z', 1, 1, [
+    { bssid: 'aa', ssid: 'Lobby', rssi: -30, channel: 6, security: 'wpa2', stationCount: null, channelUtilization: null, admissionCapacity: null },
+  ]),
+  sweep('2026-12-03T20:00:04.000Z', 2, 2, [
+    { bssid: 'bb', ssid: 'Elsewhere', rssi: -20, channel: 1, security: 'open', stationCount: null, channelUtilization: null, admissionCapacity: null },
+  ]),
+  sweep('2026-12-03T20:10:00.000Z', 1, 1, [
+    { bssid: 'cc', ssid: 'Later', rssi: -20, channel: 1, security: 'open', stationCount: null, channelUtilization: null, admissionCapacity: null },
+  ]),
+  sweep('2026-12-03T20:00:03.000Z', null, null),
+], window)
+assert.deepEqual(heard.signals.map((signal) => signal.label), ['Lobby · 6', 'Desk speaker', 'LTE'])
+assert.equal(heard.signals[0]?.rssi, -30)
+assert.equal(heard.omitted, 0)
+assert.equal(signalsAtRecording([
+  sweep('2026-12-03T20:00:02.000Z', 1, 1, [
+    { bssid: 'dd', ssid: 'Cafe\u202e', rssi: -45, channel: 1, security: 'open', stationCount: null, channelUtilization: null, admissionCapacity: null },
+  ]),
+], window).signals[0]?.label, 'Cafe · 1')
+assert.equal(signalsAtRecording([
+  sweep('2026-12-03T20:00:02.000Z', 1, 1, [
+    { bssid: 'aa', ssid: 'Lobby', rssi: -40, channel: 6, security: 'wpa2', stationCount: null, channelUtilization: null, admissionCapacity: null },
+    { bssid: 'bb', ssid: 'Cafe', rssi: -50, channel: 11, security: 'wpa2', stationCount: null, channelUtilization: null, admissionCapacity: null },
+  ]),
+], { ...window, limit: 1 }).omitted, 3)
+
+await new Promise<void>((resolve, reject) => {
+  const server = createServer((_req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store')
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    res.writeHead(200, { 'Content-Type': 'video/mp4' })
+    res.end(Buffer.from('clip'))
+  })
+  server.listen(0, '127.0.0.1', () => {
+    const address = server.address()
+    if (!address || typeof address === 'string') {
+      reject(new Error('clip header check could not listen'))
+      return
+    }
+    fetch(`http://127.0.0.1:${address.port}`).then(async (response) => {
+      assert.equal(response.headers.get('cache-control'), 'private, no-store')
+      assert.equal(response.headers.get('x-content-type-options'), 'nosniff')
+      assert.equal(response.headers.get('content-type'), 'video/mp4')
+      await response.arrayBuffer()
+      server.close(() => resolve())
+    }).catch((error: unknown) => {
+      server.close(() => reject(error))
+    })
+  })
+})
 
 console.log('camera rule checks passed')

@@ -1,3 +1,4 @@
+import { CLIP_MAX_BYTES } from '../shared/cameras'
 import { SESSION_ELSEWHERE } from '../shared/plans'
 import { clearSession, sessionToken } from './session'
 import { track } from './analytics'
@@ -283,6 +284,14 @@ export const api = {
   siteClips: async (siteId: string): Promise<SiteClip[]> => {
     const body = await request(`/api/cameras/clips?siteId=${encodeURIComponent(siteId)}`).then((response) => response.json() as Promise<{ clips: SiteClip[] }>)
     return body.clips
+  },
+  clipVideo: async (id: string): Promise<Blob> => {
+    const response = await request(`/api/cameras/clip?id=${encodeURIComponent(id)}`, { cache: 'no-store' })
+    const type = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase()
+    if (type !== 'video/mp4') throw new Error('clip could not be played')
+    const blob = await response.blob()
+    if (blob.size < 1 || blob.size > CLIP_MAX_BYTES) throw new Error('clip could not be played')
+    return blob
   },
   sitePlates: async (siteId: string): Promise<SitePlate[]> => {
     const body = await request(`/api/cameras/plates?siteId=${encodeURIComponent(siteId)}`).then((response) => response.json() as Promise<{ plates: SitePlate[] }>)

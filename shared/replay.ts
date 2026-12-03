@@ -139,6 +139,68 @@ function finite(value: number | null | undefined): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
 
+export const CLIP_HUD_LIMIT = 80
+
+export interface HudSignal {
+  kind: 'wifi' | 'bluetooth' | 'cell'
+  id: string
+  label: string
+  rssi: number
+}
+
+export function signalsAtRecording(
+  scans: readonly CompactScan[],
+  input: {
+    fromMs: number
+    toMs: number
+    nearby: (lat: number, lon: number) => boolean
+    limit?: number
+  },
+): { signals: HudSignal[]; omitted: number } {
+  if (!Number.isFinite(input.fromMs) || !Number.isFinite(input.toMs) || input.toMs < input.fromMs) {
+    return { signals: [], omitted: 0 }
+  }
+  const best = new Map<string, HudSignal>()
+  for (const scan of scans) {
+    const at = Date.parse(scan.observedAt)
+    if (!Number.isFinite(at) || at < input.fromMs || at > input.toMs) continue
+    if (scan.lat == null || scan.lon == null || !Number.isFinite(scan.lat) || !Number.isFinite(scan.lon)) continue
+    if (!input.nearby(scan.lat, scan.lon)) continue
+    for (const network of scan.wifi) {
+      if (!Number.isFinite(network.rssi)) continue
+      const id = `wifi:${network.bssid}`
+      const name = hudText(network.ssid, 32) || 'Hidden'
+      const label = Number.isFinite(network.channel) ? `${name} · ${network.channel}` : name
+      keepStronger(best, { kind: 'wifi', id, label: label.slice(0, 48), rssi: network.rssi })
+    }
+    for (const device of scan.bluetooth) {
+      if (!Number.isFinite(device.rssi)) continue
+      const id = `bluetooth:${device.address}`
+      const label = hudText(device.name ?? '', 40) || 'Unnamed'
+      keepStronger(best, { kind: 'bluetooth', id, label, rssi: device.rssi })
+    }
+    for (const cell of scan.cells ?? []) {
+      if (!Number.isFinite(cell.rssi)) continue
+      const id = `cell:${cell.key}`
+      const label = hudText(cell.radio, 8).toUpperCase() || 'Cell'
+      keepStronger(best, { kind: 'cell', id, label, rssi: cell.rssi })
+    }
+  }
+  const ranked = [...best.values()].sort((a, b) => b.rssi - a.rssi || a.label.localeCompare(b.label))
+  const limit = input.limit ?? CLIP_HUD_LIMIT
+  const cap = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : CLIP_HUD_LIMIT
+  return { signals: ranked.slice(0, cap), omitted: Math.max(0, ranked.length - cap) }
+}
+
+function hudText(value: string, max: number): string {
+  return value.replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim().slice(0, max)
+}
+
+function keepStronger(best: Map<string, HudSignal>, next: HudSignal): void {
+  const current = best.get(next.id)
+  if (!current || next.rssi > current.rssi) best.set(next.id, next)
+}
+
 export function trackFixFrom(scan: CompactScan): TrackFix | null {
   if (scan.lat == null || scan.lon == null || !Number.isFinite(scan.lat) || !Number.isFinite(scan.lon)) return null
   return {

@@ -521,11 +521,11 @@ When a walk closes, a claimed radio that is the only catalog entry on its channe
 
 **Inputs.** This Mac or this Android device's camera. The account has accepted the current terms. The site owner has confirmed a posted recording notice.
 
-**How it works.** Capture video for at most 15 seconds. Do not open a microphone, and do not add an audio track. Keep a copy on the device and store an encrypted copy on that account. Replace the current still so an aim check can see the field of view. A printable one-page notice can be posted until a permanent sign is up.
+**How it works.** Capture video for at most 15 seconds. Do not open a microphone, and do not add an audio track. Keep a copy on the device and store an encrypted copy on that account. Replace the current still so an aim check can see the field of view. A printable one-page notice can be posted until a permanent sign is up. The site panel plays that account's silent clip in the browser. While it plays, the panel lists Wi-Fi, Bluetooth, and cell readings from sweeps on that site during the clip.
 
-**Output.** The clip, the still, and the camera row.
+**Output.** The clip, the still, and the camera row. Playback reads the clip through the signed-in session.
 
-**Boundaries.** No other account can read the clip or the still. Company access is the aim check: one still, logged with the person, the time, and the site. A bad aim turns that camera off until the owner confirms it was moved. There is no URL or stream ingest.
+**Boundaries.** No other account can read the clip or the still. The playback read stays on that account. A sweep outside the site, or outside the clip, stays off the playback list. Company access is the aim check: one still, logged with the person, the time, and the site. A bad aim turns that camera off until the owner confirms it was moved. There is no URL or stream ingest.
 
 ## M33. Plate text
 

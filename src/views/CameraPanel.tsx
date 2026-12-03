@@ -1,6 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Capacitor } from '@capacitor/core'
+import { assessClip } from '../../shared/cameras'
 import { normalizePlate } from '../../shared/plates'
+import { signalsAtRecording, type CompactScan, type HudSignal } from '../../shared/replay'
+import { pointInSite } from '../../shared/sites'
 import { api, type CameraDesk, type SiteCamera, type SiteClip, type SitePlate, type SiteVisit } from '../api'
 import { Wardrive } from '../native/drive'
 import type { SiteRecord } from '../../shared/sites'
@@ -25,25 +28,53 @@ export function CameraPanel({
   const [visits, setVisits] = useState<SiteVisit[]>([])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [playingId, setPlayingId] = useState<string | null>(null)
+  const [videoUrl, setVideoUrl] = useState<string | null>(null)
+  const [hud, setHud] = useState<{ signals: HudSignal[]; omitted: number; note: string } | null>(null)
+  const videoRef = useRef<HTMLVideoElement | null>(null)
+  const videoUrlRef = useRef<string | null>(null)
+  const playTicket = useRef(0)
+  const siteIdRef = useRef(site.id)
+  siteIdRef.current = site.id
   const href = noticeHref(site.name)
 
-  async function load() {
+  function clearVideo() {
+    playTicket.current += 1
+    setPlayingId(null)
+    setVideoUrl(null)
+    setHud(null)
+    if (videoUrlRef.current) {
+      URL.revokeObjectURL(videoUrlRef.current)
+      videoUrlRef.current = null
+    }
+  }
+
+  async function load(siteId: string) {
     const [next, nextClips, nextPlates, nextVisits] = await Promise.all([
-      api.cameras(site.id),
-      api.siteClips(site.id),
-      api.sitePlates(site.id).catch(() => [] as SitePlate[]),
-      api.siteVisits(site.id),
+      api.cameras(siteId),
+      api.siteClips(siteId),
+      api.sitePlates(siteId).catch(() => [] as SitePlate[]),
+      api.siteVisits(siteId),
     ])
-    setDesk(next)
-    setClips(nextClips)
-    setPlates(nextPlates)
-    setVisits(nextVisits)
+    return { next, nextClips, nextPlates, nextVisits }
+  }
+
+  function showDesk(siteId: string, result: Awaited<ReturnType<typeof load>>) {
+    if (siteIdRef.current !== siteId) return
+    setDesk(result.next)
+    setClips(result.nextClips)
+    setPlates(result.nextPlates)
+    setVisits(result.nextVisits)
   }
 
   useEffect(() => {
+    clearVideo()
     if (readOnly) return
     let stop = false
-    void load().catch((reason: unknown) => {
+    const siteId = site.id
+    void load(siteId).then((result) => {
+      if (!stop) showDesk(siteId, result)
+    }).catch((reason: unknown) => {
       if (!stop) setError(reason instanceof Error ? reason.message : 'Cameras could not be loaded')
     })
     return () => {
@@ -51,16 +82,82 @@ export function CameraPanel({
     }
   }, [readOnly, site.id])
 
+  useEffect(() => () => {
+    playTicket.current += 1
+    if (videoUrlRef.current) {
+      URL.revokeObjectURL(videoUrlRef.current)
+      videoUrlRef.current = null
+    }
+  }, [])
+
   async function confirm(posted: boolean) {
     setBusy(true)
     setError('')
     try {
       onSite(await api.confirmRecordingSign(site.id, posted))
-      await load()
+      showDesk(site.id, await load(site.id))
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : 'The notice could not be saved')
     } finally {
       setBusy(false)
+    }
+  }
+
+  async function play(clipId: string) {
+    if (playingId === clipId && videoUrlRef.current) {
+      const player = videoRef.current
+      if (!player) return
+      player.currentTime = 0
+      void player.play().catch(() => undefined)
+      return
+    }
+    const listed = clips.find((item) => item.id === clipId)
+    if (!listed) {
+      setError('The clip could not be played')
+      return
+    }
+    const ticket = ++playTicket.current
+    setBusy(true)
+    setError('')
+    const end = Date.parse(listed.observedAt)
+    const start = end - listed.seconds * 1000
+    try {
+      const [blob, scans] = await Promise.all([
+        api.clipVideo(clipId),
+        Number.isFinite(end)
+          ? api.replay(new Date(start).toISOString(), new Date(end).toISOString()).catch(() => null)
+          : Promise.resolve([] as CompactScan[]),
+      ])
+      if (ticket !== playTicket.current) return
+      const bytes = new Uint8Array(await blob.arrayBuffer())
+      const checked = assessClip(bytes, listed.seconds)
+      if (!checked.ok) throw new Error(checked.reason)
+      if (ticket !== playTicket.current) return
+      const reading = scans == null
+        ? { signals: [], omitted: 0, note: 'Signals could not be loaded.' }
+        : {
+            ...signalsAtRecording(scans, {
+              fromMs: start,
+              toMs: end,
+              nearby: (lat, lon) => pointInSite(lat, lon, site.boundary),
+            }),
+            note: '',
+          }
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'video/mp4' }))
+      if (ticket !== playTicket.current) {
+        URL.revokeObjectURL(url)
+        return
+      }
+      if (videoUrlRef.current) URL.revokeObjectURL(videoUrlRef.current)
+      videoUrlRef.current = url
+      setVideoUrl(url)
+      setPlayingId(clipId)
+      setHud(reading)
+    } catch (reason: unknown) {
+      if (ticket !== playTicket.current) return
+      setError(reason instanceof Error ? reason.message : 'The clip could not be played')
+    } finally {
+      if (ticket === playTicket.current) setBusy(false)
     }
   }
 
@@ -93,7 +190,7 @@ export function CameraPanel({
           at: new Date(start + ms).toISOString(),
         })))
       }
-      await load()
+      showDesk(site.id, await load(site.id))
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : 'The camera could not record')
     } finally {
@@ -123,7 +220,7 @@ export function CameraPanel({
             <div>
               <p className="warn">A camera stays off until you confirm it was moved.</p>
               {desk.cameras.filter((camera) => camera.aimBlocked).map((camera) => (
-                <button key={camera.id} type="button" disabled={busy} onClick={() => void api.cameraMoved(camera.id).then(() => load())}>
+                <button key={camera.id} type="button" disabled={busy} onClick={() => void api.cameraMoved(camera.id).then(() => load(site.id).then((result) => showDesk(site.id, result)))}>
                   {camera.label} was moved
                 </button>
               ))}
@@ -131,11 +228,55 @@ export function CameraPanel({
           )}
           {clips.length === 0 && <p className="empty">No silent clips yet.</p>}
           {clips.length > 0 && (
-            <ul className="activity-list">
-              {clips.map((clip) => (
-                <li key={clip.id}>{clip.seconds}s silent clip, {new Date(clip.observedAt).toLocaleString()}</li>
-              ))}
-            </ul>
+            <>
+              {videoUrl && (
+                <div className="clip-stage">
+                  <video
+                    key={playingId ?? videoUrl}
+                    ref={videoRef}
+                    className="clip-player"
+                    controls
+                    playsInline
+                    autoPlay
+                    src={videoUrl}
+                  />
+                  {hud && (
+                    <aside className="clip-hud" aria-label="Signals during this clip">
+                      <p>Heard on site</p>
+                      {hud.note && <p>{hud.note}</p>}
+                      {!hud.note && hud.signals.length === 0 && <p>No signals were heard on this site during this clip.</p>}
+                      {hud.signals.length > 0 && (
+                        <ul>
+                          {hud.signals.map((signal) => (
+                            <li key={signal.id}>
+                              <span>{signal.kind === 'wifi' ? 'Wi-Fi' : signal.kind === 'bluetooth' ? 'Bluetooth' : 'Cell'}</span>
+                              <span>{signal.label}</span>
+                              <span>{signal.rssi} dBm</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      {hud.omitted > 0 && <p>{hud.omitted} more</p>}
+                    </aside>
+                  )}
+                </div>
+              )}
+              <ul className="activity-list">
+                {clips.map((clip) => (
+                  <li key={clip.id} className="clip-row">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      aria-pressed={playingId === clip.id}
+                      onClick={() => void play(clip.id)}
+                    >
+                      Play
+                    </button>
+                    <span>{clip.seconds}s silent clip, {new Date(clip.observedAt).toLocaleString()}</span>
+                  </li>
+                ))}
+              </ul>
+            </>
           )}
           {plates.length > 0 && (
             <ul className="activity-list">
