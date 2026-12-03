@@ -26,8 +26,7 @@ export function UpgradeBanner({ account }: { account: Account | null }) {
   const [dismissed, setDismissed] = useState(() => localStorage.getItem(UPGRADE_DISMISSED) === '1')
   const [emailOpen, setEmailOpen] = useState(false)
   const [error, setError] = useState('')
-  const [busy, setBusy] = useState<'pro' | 'team' | null>(null)
-  const [seats, setSeats] = useState(2)
+  const [busy, setBusy] = useState(false)
 
   const visible = !dismissed && Boolean(account && account.alerts.status !== 'active')
   const shown = useRef(false)
@@ -45,49 +44,37 @@ export function UpgradeBanner({ account }: { account: Account | null }) {
     track('upgrade_dismissed')
   }
 
-  async function upgrade(plan: 'pro' | 'team') {
+  async function upgrade() {
     if (!sessionToken()) {
       setEmailOpen(true)
       return
     }
-    setBusy(plan)
+    setBusy(true)
     setError('')
-    track('upgrade_clicked', { plan })
+    track('upgrade_clicked', { plan: 'pro' })
     try {
-      const url = await api.checkout(plan, plan === 'team' ? seats : 1)
-      track('checkout_started', { plan })
+      const url = await api.checkout()
+      track('checkout_started', { plan: 'pro' })
       window.location.assign(url)
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : 'Billing is unavailable')
-      setBusy(null)
+      setBusy(false)
     }
   }
 
   return (
     <aside className="upgrade" role="region" aria-label="Upgrade">
       <p>
-        <strong>Pro is $49 per month.</strong> The PCI DSS 11.2.1 PDF, the site report, weekly and critical email, questions, Slack, Teams, PagerDuty, a signed webhook, and a read API.
-      </p>
-      <p>
-        <strong>Team is $99 per seat per month.</strong> Pro, plus invites, roles, and client workspaces. The owner counts as a seat. Checkout quantity is the seat count, and it does not increase when you invite someone.
+        <strong>Pro is $35 per month.</strong> Reports, alerts, questions, Slack, Teams, PagerDuty, a signed webhook, a read API, and shared workspaces. Three viewers are included. Extra viewers are $10 per month. Operators are $25 per month.
       </p>
       <div className="upgrade-side">
         <div className="actions">
           {emailOpen ? (
             <SignInForm action="Send link" />
           ) : (
-            <>
-              <button type="button" onClick={() => void upgrade('pro')} disabled={busy != null}>
-                {busy === 'pro' ? 'Opening…' : 'Pro, $49'}
-              </button>
-              <label>
-                Seats
-                <input aria-label="Team seats" type="number" min={1} max={100} value={seats} onChange={(event) => setSeats(Number(event.target.value))} />
-              </label>
-              <button type="button" onClick={() => void upgrade('team')} disabled={busy != null}>
-                {busy === 'team' ? 'Opening…' : 'Team, $99 per seat'}
-              </button>
-            </>
+            <button type="button" onClick={() => void upgrade()} disabled={busy}>
+              {busy ? 'Opening…' : 'Pro, $35'}
+            </button>
           )}
           <button type="button" onClick={dismiss}>Dismiss</button>
         </div>
@@ -110,11 +97,7 @@ export function AccountBar({ account: incoming, onErase }: { account: Account; o
   const [profileOpen, setProfileOpen] = useState(false)
   const staff = isCompEmail(account.email) && !isDemoMode()
   const canManage = account.alerts.portal
-  const plan = account.alerts.status === 'active' && account.alerts.plan === 'team'
-    ? 'Team is on.'
-    : account.alerts.status === 'active'
-      ? 'Pro is on.'
-      : alertLabel(account.alerts.status)
+  const plan = account.alerts.status === 'active' ? 'Pro is on.' : alertLabel(account.alerts.status)
 
   useEffect(() => {
     setAccount(incoming)
@@ -319,8 +302,14 @@ function WorkspaceControls({ account }: { account: Account }) {
   const workspaces = account.workspaces ?? []
   const selected = typeof localStorage !== 'undefined' ? localStorage.getItem('observer.org') : null
   const current = workspaces.find((workspace) => workspace.id === selected) ?? workspaces.find((workspace) => workspace.id === account.id) ?? workspaces[0]
-  const team = account.alerts.status === 'active' && account.alerts.plan === 'team'
+  const paid = paidAccount(account)
+  const legacy = account.alerts.legacy === true || (account.alerts.legacy == null && account.alerts.plan === 'team')
   const owner = current?.role === 'owner'
+  const [operators, setOperators] = useState(account.alerts.operatorQuantity ?? 0)
+  const [extraViewers, setExtraViewers] = useState(account.alerts.viewerAddonQuantity ?? 0)
+  const [members, setMembers] = useState<{ userId: string; email: string; role: 'owner' | 'operator' | 'viewer' }[]>([])
+  const [invites, setInvites] = useState<{ id: string; email: string; role: 'operator' | 'viewer' }[]>([])
+  const [seatBusy, setSeatBusy] = useState(false)
   const [email, setEmail] = useState('')
   const [role, setRole] = useState<'operator' | 'viewer'>('viewer')
   const [clientName, setClientName] = useState('')
@@ -343,6 +332,11 @@ function WorkspaceControls({ account }: { account: Account }) {
       void api.apiTokens().then((rows) => {
         if (!stop) setTokens(rows)
       }).catch(() => undefined)
+      void api.roster().then((roster) => {
+        if (stop) return
+        setMembers(roster.members)
+        setInvites(roster.invites)
+      }).catch(() => undefined)
     }
     return () => {
       stop = true
@@ -361,9 +355,30 @@ function WorkspaceControls({ account }: { account: Account }) {
       await api.inviteMember(email, role)
       track('invite_sent', { role })
       setEmail('')
+      const roster = await api.roster()
+      setMembers(roster.members)
+      setInvites(roster.invites)
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : 'The invite could not be sent')
     }
+  }
+
+  async function saveSeats() {
+    setError('')
+    setSeatBusy(true)
+    try {
+      await api.updateAddons(operators, extraViewers)
+      window.location.reload()
+    } catch (reason: unknown) {
+      setError(reason instanceof Error ? reason.message : 'The seats could not be updated')
+      setSeatBusy(false)
+    }
+  }
+
+  async function refreshRoster() {
+    const roster = await api.roster()
+    setMembers(roster.members)
+    setInvites(roster.invites)
   }
 
   async function addClient() {
@@ -417,8 +432,21 @@ function WorkspaceControls({ account }: { account: Account }) {
           </select>
         </label>
       )}
-      {team && owner && (
+      {paid && owner && (
         <>
+          {!legacy && (
+            <div className="account-row">
+              <label>
+                Operators, $25
+                <input aria-label="Operator seats" type="number" min={0} max={100} value={operators} onChange={(event) => setOperators(Number(event.target.value))} />
+              </label>
+              <label>
+                Extra viewers, $10
+                <input aria-label="Extra viewer seats" type="number" min={0} max={100} value={extraViewers} onChange={(event) => setExtraViewers(Number(event.target.value))} />
+              </label>
+              <button type="button" onClick={() => void saveSeats()} disabled={seatBusy}>{seatBusy ? 'Saving…' : 'Update seats'}</button>
+            </div>
+          )}
           <div className="account-row">
             <label>
               Invite
@@ -433,7 +461,31 @@ function WorkspaceControls({ account }: { account: Account }) {
             </label>
             <button type="button" onClick={() => void invite()}>Send invite</button>
           </div>
-          <p className="note">The owner counts as a seat. An invite past the paid quantity asks you to add a seat in the billing portal.</p>
+          <p className="note">
+            {legacy
+              ? 'This subscription keeps its earlier seat count. The owner counts as a seat. An invite past that quantity asks you to add a seat in the billing portal.'
+              : `Three viewers are included${extraViewers > 0 ? `, plus ${extraViewers} paid` : ''}. Operators on this subscription: ${operators}. An invite does not add a seat by itself.`}
+          </p>
+          {(members.some((member) => member.role !== 'owner') || invites.length > 0) && (
+            <ul className="diff-list">
+              {members.filter((member) => member.role !== 'owner').map((member) => (
+                <li key={member.userId}>
+                  {member.email} · {member.role}
+                  <button type="button" onClick={() => void api.removeMember(member.userId).then(refreshRoster).catch((reason: unknown) => {
+                    setError(reason instanceof Error ? reason.message : 'The member could not be removed')
+                  })}>Remove</button>
+                </li>
+              ))}
+              {invites.map((invite) => (
+                <li key={invite.id}>
+                  {invite.email} · {invite.role} invite
+                  <button type="button" onClick={() => void api.cancelInvite(invite.id).then(refreshRoster).catch((reason: unknown) => {
+                    setError(reason instanceof Error ? reason.message : 'The invite could not be canceled')
+                  })}>Cancel</button>
+                </li>
+              ))}
+            </ul>
+          )}
           <div className="account-row">
             <label>
               Client workspace

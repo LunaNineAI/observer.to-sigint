@@ -348,6 +348,88 @@ function center(rect: Rect): { x: number; y: number } {
   return { x: (rect.left + rect.right) / 2, y: (rect.top + rect.bottom) / 2 }
 }
 
+/** In-range pills clip at this width. Longer names ellipsize in the pill. */
+export const FIELD_LABEL_MAX_PX = 180
+
+export type FieldMarker = {
+  id: string
+  x: number
+  y: number
+  text: string
+  color: string
+}
+
+export type FieldLabelPlacement = {
+  id: string
+  text: string
+  color: string
+  left: number
+  top: number
+  width: number
+  height: number
+  leader: { x1: number; y1: number; x2: number; y2: number } | null
+}
+
+export function fieldLabelSize(text: string): { width: number; height: number } {
+  const size = estimateLabelSize(text)
+  return { width: Math.min(FIELD_LABEL_MAX_PX, size.width), height: size.height }
+}
+
+/** Screen positions for in-range names. Markers stay put; piled names move into a grid. */
+export function placeFieldLabels(markers: FieldMarker[], frame?: LabelFrame): FieldLabelPlacement[] {
+  const anchors: LabelAnchor[] = markers.map((marker) => {
+    const size = fieldLabelSize(marker.text)
+    return { id: marker.id, x: marker.x, y: marker.y, width: size.width, height: size.height, text: marker.text }
+  })
+  const placed = spreadLabels(anchors, frame)
+  const boxes = anchors.map((anchor, index) => {
+    const spot = placed[index]
+    const cx = anchor.x + spot.dx
+    const cy = anchor.y + spot.dy
+    return {
+      left: cx - anchor.width / 2,
+      top: cy - anchor.height / 2,
+      right: cx + anchor.width / 2,
+      bottom: cy + anchor.height / 2,
+    }
+  })
+  return markers.map((marker, index) => {
+    const anchor = anchors[index]
+    const spot = placed[index]
+    const box = boxes[index]
+    let leader: FieldLabelPlacement['leader'] = null
+    if (spot.spread) {
+      const edge = labelEdgeTowardAnchor(spot.dx, spot.dy, anchor.width, anchor.height)
+      const obstacles = boxes.flatMap((item, boxIndex) => (
+        boxIndex === index ? [] : [{
+          left: item.left + 1,
+          top: item.top + 1,
+          right: item.right - 1,
+          bottom: item.bottom - 1,
+        }]
+      ))
+      if (edge && leaderIsClear(marker.x, marker.y, marker.x + edge.x, marker.y + edge.y, obstacles)) {
+        leader = {
+          x1: marker.x,
+          y1: marker.y,
+          x2: marker.x + edge.x,
+          y2: marker.y + edge.y,
+        }
+      }
+    }
+    return {
+      id: marker.id,
+      text: marker.text,
+      color: marker.color,
+      left: Math.round(box.left),
+      top: Math.round(box.top),
+      width: anchor.width,
+      height: anchor.height,
+      leader,
+    }
+  })
+}
+
 function segmentHitsRect(x1: number, y1: number, x2: number, y2: number, rect: Rect): boolean {
   let t0 = 0
   let t1 = 1

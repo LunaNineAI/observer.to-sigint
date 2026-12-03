@@ -2,23 +2,32 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { Redis } from 'ioredis'
 import pg from 'pg'
-import { COMP_EMAILS, entitledPlan, entitledStatus } from './comp.js'
+import { COMP_EMAILS, entitledPlan, isCompEmail, type Entitlement } from './comp.js'
 import {
   acceptOrgInvite,
+  cancelOrgInvite,
   createClientOrg,
   createOrgInvite,
+  expireInviteToken,
   ensurePersonalOrg,
+  listRoster,
   listVisibleOrgs,
+  sendOrgInvite,
   memberCount,
+  membershipCovered,
+  removeOrgMember,
   resolveMembership,
   type OrgScope,
   type OrgSummary,
+  type RosterInvite,
+  type RosterMember,
 } from './workspaces.js'
 import { addDestination, listDestinations, markDestination, readDestinations, removeDestination, type StoredDestination } from './destinations.js'
 import { sealPlaintextColumns } from './atRest.js'
 import { splitSql } from './schemaSql.js'
 import { bssidHmac, decryptJson, emailHmac, encryptJson } from './crypto.js'
 import { sessionIsLive } from './sessionLife.js'
+import { ApiError } from './http.js'
 import { deleteOccupantRoom, insertOccupantAlerts, listOccupantAlerts, listOccupantRooms, readOccupantSettings, saveOccupantRoom, saveOccupantSettings } from './occupancyStore.js'
 import { circleFor, snapshotFrom } from '../../shared/range.js'
 import type { EvilTwinNotice } from '../../shared/sites.js'
@@ -888,12 +897,124 @@ export class Store {
     return { id: row.id, email: decryptJson<string>(row.email_payload, row.email_nonce) }
   }
 
-  async createSession(userId: string, sessionId: string, client: string, label: string): Promise<void> {
+  async createSession(
+    userId: string,
+    sessionId: string,
+    client: string,
+    label: string,
+    ip: string | null = null,
+    replace = false,
+  ): Promise<void> {
+    if (!replace) {
+      await this.db.query(
+        `INSERT INTO sessions (session_id, user_id, client, label, ip)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [sessionId, userId, client, label.slice(0, 80), ip],
+      )
+      return
+    }
     await this.db.query(
-      `INSERT INTO sessions (session_id, user_id, client, label)
-       VALUES ($1, $2, $3, $4)`,
-      [sessionId, userId, client, label.slice(0, 80)],
+      `WITH created AS (
+         INSERT INTO sessions (session_id, user_id, client, label, ip)
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING session_id, user_id, created_at
+       )
+       UPDATE sessions AS older
+       SET revoked_at = now(), ip = NULL
+       FROM created
+       WHERE older.user_id = created.user_id
+         AND older.session_id <> created.session_id
+         AND older.revoked_at IS NULL
+         AND (
+           older.created_at < created.created_at
+           OR (older.created_at = created.created_at AND older.session_id < created.session_id)
+         )`,
+      [sessionId, userId, client, label.slice(0, 80), ip],
     )
+  }
+
+  async sessionLockRequired(userId: string, email: string): Promise<boolean> {
+    if (isCompEmail(email)) return false
+    const result = await this.db.query(
+      `SELECT 1
+       FROM subscriptions
+       WHERE user_id = $1
+         AND status = 'active'
+         AND plan IN ('pro', 'team', 'free')
+       UNION
+       SELECT 1
+       FROM memberships
+       JOIN orgs ON orgs.id = memberships.org_id
+       JOIN subscriptions ON subscriptions.user_id = orgs.owner_user_id
+       WHERE memberships.user_id = $1
+         AND memberships.role = 'operator'
+         AND subscriptions.status = 'active'
+         AND subscriptions.plan IN ('pro', 'team', 'free')
+       LIMIT 1`,
+      [userId],
+    )
+    return (result.rowCount ?? 0) > 0
+  }
+
+  async holdSession(userId: string, sessionId: string, ip: string | null): Promise<'ok' | 'elsewhere'> {
+    const result = await this.db.query<{
+      created_at: Date
+      ip: string | null
+      revoked_at: Date | null
+      last_seen_at: Date
+      paused_at: Date | null
+    }>(
+      `SELECT created_at, ip, revoked_at, last_seen_at, paused_at
+       FROM sessions
+       WHERE session_id = $1 AND user_id = $2`,
+      [sessionId, userId],
+    )
+    const row = result.rows[0]
+    if (!row || !sessionIsLive({
+      revokedAt: row.revoked_at,
+      lastSeenAt: row.last_seen_at,
+      pausedAt: row.paused_at,
+    })) return 'elsewhere'
+    if (!ip) {
+      await this.revokeSession(userId, sessionId)
+      return 'elsewhere'
+    }
+    const newer = await this.db.query(
+      `SELECT 1
+       FROM sessions
+       WHERE user_id = $1
+         AND session_id <> $2
+         AND revoked_at IS NULL
+         AND last_seen_at >= now() - interval '3 minutes'
+         AND (paused_at IS NULL OR paused_at >= now() - interval '15 seconds')
+         AND (created_at > $3 OR (created_at = $3 AND session_id > $2::uuid))
+       LIMIT 1`,
+      [userId, sessionId, row.created_at],
+    )
+    if ((newer.rowCount ?? 0) > 0) {
+      await this.revokeSession(userId, sessionId)
+      return 'elsewhere'
+    }
+    await this.db.query(
+      `UPDATE sessions
+       SET revoked_at = now(), ip = NULL
+       WHERE user_id = $1
+         AND session_id <> $2
+         AND revoked_at IS NULL
+         AND (created_at < $3 OR (created_at = $3 AND session_id < $2::uuid))`,
+      [userId, sessionId, row.created_at],
+    )
+    if (row.ip && row.ip !== ip) {
+      await this.revokeSession(userId, sessionId)
+      return 'elsewhere'
+    }
+    if (!row.ip) {
+      await this.db.query(
+        'UPDATE sessions SET ip = $2 WHERE session_id = $1 AND user_id = $3 AND revoked_at IS NULL',
+        [sessionId, ip, userId],
+      )
+    }
+    return 'ok'
   }
 
   async sessionAllowed(userId: string, sid: string | null, iat: number | null): Promise<boolean> {
@@ -975,7 +1096,7 @@ export class Store {
   async sweepSessions(): Promise<void> {
     await this.db.query(
       `UPDATE sessions AS s
-       SET revoked_at = now()
+       SET revoked_at = now(), ip = NULL
        FROM users AS u
        WHERE s.user_id = u.id
          AND s.revoked_at IS NULL
@@ -989,7 +1110,7 @@ export class Store {
 
   async revokeSession(userId: string, sessionId: string): Promise<boolean> {
     const result = await this.db.query(
-      'UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND session_id = $2 AND revoked_at IS NULL',
+      'UPDATE sessions SET revoked_at = now(), ip = NULL WHERE user_id = $1 AND session_id = $2 AND revoked_at IS NULL',
       [userId, sessionId],
     )
     return (result.rowCount ?? 0) > 0
@@ -997,7 +1118,7 @@ export class Store {
 
   async revokeAllSessions(userId: string): Promise<void> {
     await this.db.query('UPDATE users SET sessions_valid_after = now() WHERE id = $1', [userId])
-    await this.db.query('UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL', [userId])
+    await this.db.query('UPDATE sessions SET revoked_at = now(), ip = NULL WHERE user_id = $1 AND revoked_at IS NULL', [userId])
   }
 
   async saveLoginToken(userId: string, tokenHmac: Buffer, expiresAt: Date): Promise<void> {
@@ -1150,10 +1271,7 @@ export class Store {
     return (result.rowCount ?? 0) > 0
   }
 
-  async subscriptionFor(userId: string): Promise<{
-    status: string
-    plan: 'free' | 'pro' | 'team'
-    seats: number
+  async subscriptionFor(userId: string): Promise<Entitlement & {
     stripeCustomerId: string | null
     stripeSubscriptionId: string | null
     currentPeriodEnd: string | null
@@ -1164,6 +1282,8 @@ export class Store {
       status: string | null
       plan: string | null
       seat_quantity: number | null
+      operator_quantity: number | null
+      viewer_addon_quantity: number | null
       stripe_customer_id: string | null
       stripe_subscription_id: string | null
       current_period_end: Date | null
@@ -1173,6 +1293,8 @@ export class Store {
               subscriptions.status,
               subscriptions.plan,
               subscriptions.seat_quantity,
+              subscriptions.operator_quantity,
+              subscriptions.viewer_addon_quantity,
               subscriptions.stripe_customer_id,
               subscriptions.stripe_subscription_id,
               subscriptions.current_period_end
@@ -1183,18 +1305,37 @@ export class Store {
     )
     const row = result.rows[0]
     if (!row) {
-      return { status: 'none', plan: 'free', seats: 1, stripeCustomerId: null, stripeSubscriptionId: null, currentPeriodEnd: null }
+      return {
+        ...entitledPlan(null, null, null, null),
+        stripeCustomerId: null,
+        stripeSubscriptionId: null,
+        currentPeriodEnd: null,
+      }
     }
     const email = decryptJson<string>(row.email_payload, row.email_nonce)
-    const entitled = entitledPlan(email, row.status, row.plan, row.seat_quantity)
+    const entitled = entitledPlan(email, row.status, row.plan, row.seat_quantity, row.operator_quantity, row.viewer_addon_quantity)
     return {
-      status: entitled.status,
-      plan: entitled.plan,
-      seats: entitled.seats,
+      ...entitled,
       stripeCustomerId: row.stripe_customer_id,
       stripeSubscriptionId: row.stripe_subscription_id,
       currentPeriodEnd: row.current_period_end ? new Date(row.current_period_end).toISOString() : null,
     }
+  }
+
+  async workspaceRoleCounts(userId: string): Promise<{ operators: number; viewers: number }> {
+    const result = await this.db.query<{ role: string; count: string }>(
+      `SELECT role, count(*)::text AS count
+       FROM memberships
+       WHERE org_id = $1 AND role IN ('operator', 'viewer')
+       GROUP BY role`,
+      [userId],
+    )
+    const counts = { operators: 0, viewers: 0 }
+    for (const row of result.rows) {
+      if (row.role === 'operator') counts.operators = Number(row.count)
+      if (row.role === 'viewer') counts.viewers = Number(row.count)
+    }
+    return counts
   }
 
   async saveStripeCustomer(userId: string, customerId: string): Promise<void> {
@@ -1217,6 +1358,8 @@ export class Store {
     plan?: 'free' | 'pro' | 'team' | null
     quantity?: number | null
     priceId?: string | null
+    operatorQuantity?: number | null
+    viewerAddonQuantity?: number | null
   }): Promise<boolean> {
     const result = await this.db.query(
       `UPDATE subscriptions
@@ -1226,6 +1369,8 @@ export class Store {
            plan = COALESCE($6, plan),
            seat_quantity = COALESCE($7, seat_quantity),
            price_id = COALESCE($8, price_id),
+           operator_quantity = COALESCE($9, operator_quantity),
+           viewer_addon_quantity = COALESCE($10, viewer_addon_quantity),
            updated_at = now()
        WHERE stripe_customer_id = $1
          AND (
@@ -1242,6 +1387,8 @@ export class Store {
         effect.plan ?? null,
         effect.quantity ?? null,
         effect.priceId ?? null,
+        effect.operatorQuantity ?? null,
+        effect.viewerAddonQuantity ?? null,
       ],
     )
     return (result.rowCount ?? 0) > 0
@@ -1774,12 +1921,57 @@ export class Store {
     return createClientOrg(this.db, scope, name)
   }
 
-  async inviteToWorkspace(scope: OrgScope, email: string, role: 'operator' | 'viewer', seats: number): Promise<void> {
-    await createOrgInvite(this.db, scope, email, role, seats)
+  async inviteToWorkspace(scope: OrgScope, email: string, role: 'operator' | 'viewer'): Promise<string> {
+    const client = await this.db.connect()
+    let token = ''
+    try {
+      await client.query('BEGIN')
+      token = await createOrgInvite(client, scope, email, role)
+      await client.query('COMMIT')
+    } catch (error) {
+      await client.query('ROLLBACK')
+      throw error
+    } finally {
+      client.release()
+    }
+    try {
+      await sendOrgInvite(email, token)
+    } catch {
+      await expireInviteToken(this.db, token)
+      throw new ApiError(502, 'the invite email could not be sent')
+    }
+    return token
   }
 
   async acceptWorkspaceInvite(userId: string, email: string, token: string): Promise<string | null> {
-    return acceptOrgInvite(this.db, userId, email, token)
+    const client = await this.db.connect()
+    try {
+      await client.query('BEGIN')
+      const orgId = await acceptOrgInvite(client, userId, email, token)
+      await client.query('COMMIT')
+      return orgId
+    } catch (error) {
+      await client.query('ROLLBACK')
+      throw error
+    } finally {
+      client.release()
+    }
+  }
+
+  async workspaceRoster(scope: OrgScope): Promise<{ members: RosterMember[]; invites: RosterInvite[] }> {
+    return listRoster(this.db, scope)
+  }
+
+  async removeWorkspaceMember(scope: OrgScope, userId: string): Promise<boolean> {
+    return removeOrgMember(this.db, scope, userId)
+  }
+
+  async cancelWorkspaceInvite(scope: OrgScope, inviteId: string): Promise<boolean> {
+    return cancelOrgInvite(this.db, scope, inviteId)
+  }
+
+  async membershipCovered(scope: OrgScope, entitlement: Entitlement): Promise<boolean> {
+    return membershipCovered(this.db, scope, entitlement)
   }
 
   async billingContact(dataUserId: string): Promise<{ id: string; email: string } | null> {

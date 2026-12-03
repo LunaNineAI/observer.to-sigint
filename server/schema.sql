@@ -522,6 +522,10 @@ CREATE TABLE IF NOT EXISTS place_records (
 
 CREATE INDEX IF NOT EXISTS place_records_user_built ON place_records (user_id, built_at DESC);
 
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS ip text;
+ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS operator_quantity int NOT NULL DEFAULT 0;
+ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS viewer_addon_quantity int NOT NULL DEFAULT 0;
+
 CREATE TABLE IF NOT EXISTS api_tokens (
   token_hmac bytea PRIMARY KEY,
   org_id uuid NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,

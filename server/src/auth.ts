@@ -1,5 +1,6 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { SignJWT, jwtVerify } from 'jose'
+import { SESSION_ELSEWHERE } from '../../shared/plans.js'
 import { hmacKey } from './crypto.js'
 import { ApiError } from './http.js'
 import { sendEmail } from './mail.js'
@@ -179,6 +180,7 @@ export async function confirmTotp(
   raw: unknown,
   code: unknown,
   client?: unknown,
+  ip?: string | null,
 ): Promise<{ token: string; email: string; backupCodes: string[] }> {
   const row = await requireChallenge(store, raw, 'enroll')
   const secret = row.secret
@@ -190,7 +192,7 @@ export async function confirmTotp(
   await store.confirmTotp(user.id, secret)
   const backupCodes = Array.from({ length: 8 }, () => generateBackupCode())
   await store.replaceBackupCodes(user.id, backupCodes.map((item) => backupHmac(item)))
-  return { token: await issueSession(store, user, client), email: user.email, backupCodes }
+  return { token: await issueSession(store, user, client, ip), email: user.email, backupCodes }
 }
 
 export async function completeTotp(
@@ -198,6 +200,7 @@ export async function completeTotp(
   raw: unknown,
   code: unknown,
   client?: unknown,
+  ip?: string | null,
 ): Promise<{ token: string; email: string }> {
   const row = await requireChallenge(store, raw, 'code')
   const totp = await store.totpFor(row.userId)
@@ -207,12 +210,12 @@ export async function completeTotp(
   if (!user) throw new ApiError(401, 'unauthorized')
   if (totpOk) {
     if (!await store.useLoginChallenge(row.hmac)) throw new ApiError(401, 'unauthorized')
-    return { token: await issueSession(store, user, client), email: user.email }
+    return { token: await issueSession(store, user, client, ip), email: user.email }
   }
   const backup = backupHmacOrNull(entered)
   if (backup && await store.consumeBackupCode(row.userId, backup)) {
     if (!await store.useLoginChallenge(row.hmac)) throw new ApiError(401, 'unauthorized')
-    return { token: await issueSession(store, user, client), email: user.email }
+    return { token: await issueSession(store, user, client, ip), email: user.email }
   }
   return rejectChallenge(store, row.hmac)
 }
@@ -267,9 +270,17 @@ async function rejectChallenge(store: Store, hmac: Buffer): Promise<never> {
   throw new ApiError(401, 'unauthorized')
 }
 
-async function issueSession(store: Store, user: { id: string; email: string }, client: unknown): Promise<string> {
+async function issueSession(
+  store: Store,
+  user: { id: string; email: string },
+  client: unknown,
+  ip: string | null | undefined,
+): Promise<string> {
   const kind = sessionClient(client)
+  const lock = await store.sessionLockRequired(user.id, user.email)
+  const address = ip ?? null
+  if (lock && !address) throw new ApiError(401, SESSION_ELSEWHERE)
   const sid = randomUUID()
-  await store.createSession(user.id, sid, kind, sessionLabel(kind))
+  await store.createSession(user.id, sid, kind, sessionLabel(kind), lock ? address : null, lock)
   return signSession(user, '30d', sid)
 }

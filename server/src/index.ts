@@ -13,7 +13,7 @@ import { AlertWorker, deliverCriticalAlerts, digestFor } from './alerts.js'
 import { appOrigin, completeTotp, confirmTotp, normalizeEmail, readSession, replaceBackupCodes, requestLogin, setupTotp, verifyLogin } from './auth.js'
 import { askAccount } from './ask.js'
 import { acceptedMacChecks, writePlaceRecords } from './placeRecordJob.js'
-import { acceptWebhook, startCheckout, startPortal } from './billing.js'
+import { acceptWebhook, startCheckout, startPortal, updateAddons } from './billing.js'
 import { asOwnedDevice, asOwnedLan, asPlaceFilter } from './intake.js'
 import { DeepSeekEnrichmentClient } from './enrichment/deepseek.js'
 import { enrichmentIdentityHmac } from './enrichment/input.js'
@@ -21,7 +21,8 @@ import { EnrichmentWorker } from './enrichment/worker.js'
 import { bssidMayTakePlace } from '../../shared/sites.js'
 import { lookupBuilding, lookupPlace } from './geocode.js'
 import { ApiError } from './http.js'
-import { isPaidPlan, isTeamPlan } from '../../shared/plans.js'
+import { INCLUDED_VIEWERS, isPaidPlan, SESSION_ELSEWHERE } from '../../shared/plans.js'
+import { clientIp } from './clientIp.js'
 import { asAccountProfile } from '../../shared/profile.js'
 import { anchorDraft, emptyAnchorOverlay, placedAnchor, rotatingBluetoothAddresses, solveAnchor } from '../../shared/anchor.js'
 import { mergeStationaryFixes } from '../../shared/stationary.js'
@@ -323,12 +324,12 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
   }
   if (req.method === 'POST' && url.pathname === '/api/auth/totp/confirm') {
     const body = JSON.parse(await readBody(req)) as { challenge?: unknown; code?: unknown; client?: unknown }
-    send(res, 200, await confirmTotp(store, body.challenge, body.code, body.client))
+    send(res, 200, await confirmTotp(store, body.challenge, body.code, body.client, clientIp(req)))
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/auth/totp') {
     const body = JSON.parse(await readBody(req)) as { challenge?: unknown; code?: unknown; client?: unknown }
-    send(res, 200, await completeTotp(store, body.challenge, body.code, body.client))
+    send(res, 200, await completeTotp(store, body.challenge, body.code, body.client, clientIp(req)))
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/analytics/redeem') {
@@ -352,6 +353,11 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
   if (!await store.sessionAllowed(session.id, session.sid, session.iat)) throw new ApiError(401, 'unauthorized')
   const user = await store.userById(session.id)
   if (!user) throw new ApiError(401, 'unauthorized')
+  if (await store.sessionLockRequired(user.id, user.email)) {
+    if (!session.sid || await store.holdSession(user.id, session.sid, clientIp(req)) !== 'ok') {
+      throw new ApiError(401, SESSION_ELSEWHERE)
+    }
+  }
   await store.touchSession(session.sid)
   if (req.method === 'POST' && url.pathname === '/api/sessions/ping') {
     const body = JSON.parse(await readBody(req)) as { beat?: unknown }
@@ -399,6 +405,10 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
         status: alerts.status,
         plan: alerts.plan,
         seats: alerts.seats,
+        operatorQuantity: alerts.operatorQuantity,
+        viewerAddonQuantity: alerts.viewerAddonQuantity,
+        includedViewers: INCLUDED_VIEWERS,
+        legacy: alerts.legacy,
         currentPeriodEnd: alerts.currentPeriodEnd,
         portal: Boolean(alerts.stripeCustomerId),
       },
@@ -445,10 +455,18 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/billing/checkout') {
-    const body = JSON.parse(await readBody(req)) as { plan?: unknown; quantity?: unknown }
-    const plan = body.plan === 'team' ? 'team' : 'pro'
-    const quantity = typeof body.quantity === 'number' ? body.quantity : undefined
-    send(res, 200, { url: await startCheckout(store, user, { plan, quantity }) })
+    send(res, 200, { url: await startCheckout(store, user) })
+    return
+  }
+  if (req.method === 'POST' && url.pathname === '/api/billing/addons') {
+    const body = JSON.parse(await readBody(req)) as { operators?: unknown; viewers?: unknown }
+    const operators = typeof body.operators === 'number' ? body.operators : Number.NaN
+    const viewers = typeof body.viewers === 'number' ? body.viewers : Number.NaN
+    if (!Number.isInteger(operators) || !Number.isInteger(viewers) || operators < 0 || viewers < 0 || operators > 100 || viewers > 100) {
+      throw new ApiError(400, 'quantity is invalid')
+    }
+    await updateAddons(store, user, { operators, viewers })
+    send(res, 200, { ok: true })
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/billing/portal') {
@@ -461,6 +479,9 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
   const billing = await store.subscriptionFor(scope.billingUserId)
   const plan = billing.plan
   const paid = isPaidPlan(plan) && billing.status === 'active'
+  if (!(req.method === 'POST' && url.pathname === '/api/orgs/accept') && !await store.membershipCovered(scope, billing)) {
+    throw new ApiError(402, 'this seat is not on the subscription')
+  }
   if (req.method === 'POST' && scope.role === 'viewer' && viewerBlocked(url.pathname)) {
     throw new ApiError(403, 'viewers can read this workspace')
   }
@@ -473,19 +494,39 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/orgs/client') {
-    if (!isTeamPlan(plan) || billing.status !== 'active') throw new ApiError(402, 'team plan required')
+    if (!paid) throw new ApiError(402, 'subscription required')
     const body = JSON.parse(await readBody(req)) as { name?: unknown }
     const site = await store.addClientWorkspace(scope, typeof body.name === 'string' ? body.name : '')
     send(res, 200, { workspace: site })
     return
   }
+  if (req.method === 'GET' && url.pathname === '/api/orgs/roster') {
+    send(res, 200, await store.workspaceRoster(scope))
+    return
+  }
+  if (req.method === 'POST' && url.pathname === '/api/orgs/remove') {
+    const body = JSON.parse(await readBody(req)) as { userId?: unknown }
+    if (typeof body.userId !== 'string' || !await store.removeWorkspaceMember(scope, body.userId)) {
+      throw new ApiError(404, 'member not found')
+    }
+    send(res, 200, { ok: true })
+    return
+  }
+  if (req.method === 'POST' && url.pathname === '/api/orgs/invites/cancel') {
+    const body = JSON.parse(await readBody(req)) as { id?: unknown }
+    if (typeof body.id !== 'string' || !await store.cancelWorkspaceInvite(scope, body.id)) {
+      throw new ApiError(404, 'invite not found')
+    }
+    send(res, 200, { ok: true })
+    return
+  }
   if (req.method === 'POST' && url.pathname === '/api/orgs/invite') {
-    if (!isTeamPlan(plan) || billing.status !== 'active') throw new ApiError(402, 'team plan required')
+    if (!paid) throw new ApiError(402, 'subscription required')
     const body = JSON.parse(await readBody(req)) as { email?: unknown; role?: unknown }
     const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
     const role = body.role === 'operator' ? 'operator' : 'viewer'
     if (!email.includes('@')) throw new ApiError(400, 'email is invalid')
-    await store.inviteToWorkspace(scope, email, role, billing.seats)
+    await store.inviteToWorkspace(scope, email, role)
     send(res, 200, { ok: true })
     return
   }

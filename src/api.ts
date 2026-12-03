@@ -1,3 +1,4 @@
+import { SESSION_ELSEWHERE } from '../shared/plans'
 import { clearSession, sessionToken } from './session'
 import { track } from './analytics'
 import type { Disposition, DispositionKind, DispositionStatus } from '../shared/disposition'
@@ -28,6 +29,10 @@ export interface Account {
     status: string
     plan?: 'free' | 'pro' | 'team'
     seats?: number
+    operatorQuantity?: number
+    viewerAddonQuantity?: number
+    includedViewers?: number
+    legacy?: boolean
     currentPeriodEnd: string | null
     portal: boolean
   }
@@ -77,9 +82,6 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
   if (org) headers.set('X-Observer-Org', org)
   if (init?.body) headers.set('Content-Type', 'application/json')
   const response = await fetch(path, { ...init, headers })
-  if (response.status === 401 && token && !path.startsWith('/api/auth/')) {
-    clearSession()
-  }
   if (!response.ok) {
     track('api_failed', { route: routeGroup(path), status: response.status })
     let message = response.statusText
@@ -88,6 +90,12 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
       if (body.error) message = body.error
     } catch {
       message = response.statusText
+    }
+    if (response.status === 401 && token && !path.startsWith('/api/auth/')) {
+      if (message === SESSION_ELSEWHERE && typeof sessionStorage !== 'undefined') {
+        sessionStorage.setItem('observer.session.notice', message)
+      }
+      clearSession()
     }
     throw new Error(message)
   }
@@ -148,11 +156,13 @@ export const api = {
     const body = await request('/api/account/backup-codes', { method: 'POST', body: JSON.stringify({ code }) }).then((response) => response.json() as Promise<{ backupCodes: string[] }>)
     return body.backupCodes
   },
-  checkout: async (plan: 'pro' | 'team' = 'pro', quantity = 1): Promise<string> =>
-    request('/api/billing/checkout', { method: 'POST', body: JSON.stringify({ plan, quantity }) }).then(async (response) => {
+  checkout: async (): Promise<string> =>
+    request('/api/billing/checkout', { method: 'POST', body: JSON.stringify({}) }).then(async (response) => {
       const body = await response.json() as { url: string }
       return body.url
     }),
+  updateAddons: (operators: number, viewers: number): Promise<void> =>
+    request('/api/billing/addons', { method: 'POST', body: JSON.stringify({ operators, viewers }) }).then(() => undefined),
   portal: async (): Promise<string> =>
     request('/api/billing/portal', { method: 'POST' }).then(async (response) => {
       const body = await response.json() as { url: string }
@@ -245,6 +255,12 @@ export const api = {
   },
   inviteMember: (email: string, role: 'operator' | 'viewer'): Promise<void> =>
     request('/api/orgs/invite', { method: 'POST', body: JSON.stringify({ email, role }) }).then(() => undefined),
+  roster: (): Promise<{ members: { userId: string; email: string; role: Workspace['role'] }[]; invites: { id: string; email: string; role: 'operator' | 'viewer' }[] }> =>
+    request('/api/orgs/roster').then((response) => response.json()),
+  removeMember: (userId: string): Promise<void> =>
+    request('/api/orgs/remove', { method: 'POST', body: JSON.stringify({ userId }) }).then(() => undefined),
+  cancelInvite: (id: string): Promise<void> =>
+    request('/api/orgs/invites/cancel', { method: 'POST', body: JSON.stringify({ id }) }).then(() => undefined),
   addClientWorkspace: async (name: string): Promise<Workspace> => {
     const body = await request('/api/orgs/client', { method: 'POST', body: JSON.stringify({ name }) }).then((response) => response.json() as Promise<{ workspace: Workspace }>)
     return body.workspace

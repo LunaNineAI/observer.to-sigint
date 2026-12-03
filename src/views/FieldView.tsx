@@ -16,6 +16,7 @@ import {
 } from '../../shared/mobility'
 import { AWARD_LABEL, titleProgress, type AccountScore } from '../../shared/score'
 import type { TrackFix } from '../../shared/replay'
+import { FIELD_LABEL_MAX_PX, placeFieldLabels, type FieldLabelPlacement, type FieldMarker } from '../../shared/labelLayout'
 import { activeDevice, blendedDevice, joinedRssi, PHONE_ID } from '../../shared/rangeLayout'
 import { asSiteDraft, parseSiteFloor, pointInSite, SECURITY_LABELS, siteClaimingBssid, type SiteRecord } from '../../shared/sites'
 import { SELECTED_COLOR, SIGNAL_COLORS } from '../../shared/sources'
@@ -438,18 +439,17 @@ function screenPoint(camera: THREE.Camera, point: { x: number; y: number; z: num
   return { x: (target.x * 0.5 + 0.5) * width, y: (-target.y * 0.5 + 0.5) * height }
 }
 
-function mountGraph(host: HTMLElement | null, layout: VolumeLayout, titles: Map<string, string>): Core | null {
+function mountGraph(host: HTMLElement | null, layout: VolumeLayout): Core | null {
   if (!host) return null
   host.replaceChildren()
   const elements: cytoscape.ElementDefinition[] = []
   if (layout.phone) {
-    elements.push({ data: { id: PHONE_ID, label: 'This device', color: SIGNAL_COLORS.gps, size: 16 } })
+    elements.push({ data: { id: PHONE_ID, color: SIGNAL_COLORS.gps, size: 16 } })
   }
   for (const sphere of layout.spheres) {
     elements.push({
       data: {
         id: sphere.id,
-        label: titles.get(sphere.id) ?? sphere.label,
         color: sphere.color,
         size: 18,
       },
@@ -463,16 +463,10 @@ function mountGraph(host: HTMLElement | null, layout: VolumeLayout, titles: Map<
       {
         selector: 'node',
         style: {
-          label: 'data(label)',
+          label: '',
           'background-color': 'data(color)',
-          color: '#f1f1f2',
-          'font-size': 11,
-          'text-valign': 'bottom',
-          'text-margin-y': 6,
           width: 'data(size)',
           height: 'data(size)',
-          'text-outline-width': 2,
-          'text-outline-color': '#111214',
         },
       },
       {
@@ -544,6 +538,117 @@ function paintGraph(
     const visible = edge.source().style('display') !== 'none' && edge.target().style('display') !== 'none'
     edge.style('display', visible ? 'element' : 'none')
   })
+}
+
+function visibleFieldMarkers(
+  camera: THREE.Camera,
+  layout: VolumeLayout,
+  titles: Map<string, string>,
+  toggles: ViewToggles,
+  width: number,
+  height: number,
+  target: THREE.Vector3,
+): FieldMarker[] {
+  const markers: FieldMarker[] = []
+  if (layout.phone) {
+    const screen = screenPoint(camera, layout.phone, width, height, target)
+    if (screen) {
+      markers.push({
+        id: PHONE_ID,
+        x: screen.x,
+        y: screen.y,
+        text: 'This device',
+        color: SIGNAL_COLORS.gps,
+      })
+    }
+  }
+  for (const sphere of layout.spheres) {
+    if (sphere.kind !== 'bluetooth' && toggles.hidden.has(sphere.security)) continue
+    const screen = screenPoint(camera, sphere, width, height, target)
+    if (!screen) continue
+    const named = titles.get(sphere.id)?.trim()
+    markers.push({
+      id: sphere.id,
+      x: screen.x,
+      y: screen.y,
+      text: named || sphere.label,
+      color: sphere.color,
+    })
+  }
+  return markers
+}
+
+function leaderStroke(color: string): string {
+  return /^#[0-9a-fA-F]{3,8}$/.test(color) ? color : '#989ca3'
+}
+
+function syncFieldLabels(
+  host: HTMLElement,
+  placements: FieldLabelPlacement[],
+  toggles: ViewToggles,
+  pills: Map<string, HTMLButtonElement | HTMLSpanElement>,
+  onSelect: (id: string) => void,
+) {
+  let svg = host.querySelector(':scope > svg')
+  if (!(svg instanceof SVGSVGElement)) {
+    svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    svg.setAttribute('class', 'field-leaders')
+    svg.setAttribute('aria-hidden', 'true')
+    host.prepend(svg)
+  }
+  svg.setAttribute('width', String(host.clientWidth))
+  svg.setAttribute('height', String(host.clientHeight))
+  const lines = placements.flatMap((place) => {
+    if (!place.leader) return []
+    const line = document.createElementNS('http://www.w3.org/2000/svg', 'line')
+    line.setAttribute('x1', String(Math.round(place.leader.x1)))
+    line.setAttribute('y1', String(Math.round(place.leader.y1)))
+    line.setAttribute('x2', String(Math.round(place.leader.x2)))
+    line.setAttribute('y2', String(Math.round(place.leader.y2)))
+    line.setAttribute('stroke', leaderStroke(place.color))
+    line.setAttribute('stroke-width', '1.5')
+    line.setAttribute('stroke-linecap', 'round')
+    return [line]
+  })
+  svg.replaceChildren(...lines)
+
+  const live = new Set(placements.map((place) => place.id))
+  for (const [id, pill] of pills) {
+    if (live.has(id)) continue
+    pill.remove()
+    pills.delete(id)
+  }
+  for (const place of placements) {
+    const selectable = place.id !== PHONE_ID
+    let pill = pills.get(place.id)
+    if (!pill) {
+      pill = document.createElement(selectable ? 'button' : 'span')
+      if (pill instanceof HTMLButtonElement) {
+        pill.type = 'button'
+        const radioId = place.id
+        pill.addEventListener('click', (event) => {
+          event.preventDefault()
+          event.stopPropagation()
+          onSelect(radioId)
+        })
+      }
+      pill.className = 'field-label is-placed'
+      host.append(pill)
+      pills.set(place.id, pill)
+    }
+    if (pill.textContent !== place.text) pill.textContent = place.text
+    const tip = place.width >= FIELD_LABEL_MAX_PX ? place.text : ''
+    if (pill.title !== tip) pill.title = tip
+    pill.style.left = `${place.left}px`
+    pill.style.top = `${place.top}px`
+    pill.style.width = `${place.width}px`
+    pill.style.height = `${place.height}px`
+    const hot = place.id === toggles.selected || place.id === toggles.hovered
+    pill.classList.toggle('is-hot', hot)
+    if (pill instanceof HTMLButtonElement) {
+      pill.setAttribute('aria-pressed', place.id === toggles.selected ? 'true' : 'false')
+    }
+  }
 }
 
 interface FieldContent {
@@ -747,6 +852,7 @@ export function FieldView({
   const demo = isDemoMode()
   const host = useRef<HTMLDivElement>(null)
   const graphHost = useRef<HTMLDivElement>(null)
+  const labelHost = useRef<HTMLDivElement>(null)
   const stageRef = useRef<{
     camera: THREE.PerspectiveCamera
     orbit: OrbitControls
@@ -947,7 +1053,7 @@ export function FieldView({
       content = fillVolume(scene, shownRef.current)
       graph?.destroy()
       graphHost.current?.replaceChildren()
-      graph = mountGraph(graphHost.current, shownRef.current, titlesRef.current)
+      graph = mountGraph(graphHost.current, shownRef.current)
     }
     const resize = () => {
       const width = canvasHost.clientWidth
@@ -1077,6 +1183,15 @@ export function FieldView({
     window.addEventListener('blur', onBlur)
     const observer = new ResizeObserver(resize)
     observer.observe(canvasHost)
+    const pills = new Map<string, HTMLButtonElement | HTMLSpanElement>()
+    const labelPoint = new THREE.Vector3()
+    const choose = (id: string) => {
+      if (id === PHONE_ID) return
+      if (!shownRef.current.spheres.some((sphere) => sphere.id === id)) return
+      if (id === viewState.current.selected) return
+      remember({ selected: id })
+      setSelected(id)
+    }
     let frame = 0
     let stopped = false
     let last = performance.now()
@@ -1092,7 +1207,20 @@ export function FieldView({
         rememberPose()
       }
       const rect = renderer.domElement.getBoundingClientRect()
-      if (graph && rect.width > 1 && rect.height > 1) paintGraph(graph, camera, shownRef.current, viewState.current, rect.width, rect.height)
+      if (rect.width > 1 && rect.height > 1) {
+        if (graph) paintGraph(graph, camera, shownRef.current, viewState.current, rect.width, rect.height)
+        const names = labelHost.current
+        if (names) {
+          const markers = visibleFieldMarkers(camera, shownRef.current, titlesRef.current, viewState.current, rect.width, rect.height, labelPoint)
+          syncFieldLabels(
+            names,
+            placeFieldLabels(markers, { width: rect.width, height: rect.height, margin: 8 }),
+            viewState.current,
+            pills,
+            choose,
+          )
+        }
+      }
       applyVisibility()
       renderer.render(scene, camera)
       frame = window.requestAnimationFrame(tick)
@@ -1117,6 +1245,8 @@ export function FieldView({
       controls.dispose()
       graph?.destroy()
       graphHost.current?.replaceChildren()
+      labelHost.current?.replaceChildren()
+      pills.clear()
       disposeLayer(scene, shells.marks)
       clearVolume(scene, content)
       renderer.dispose()
@@ -1260,6 +1390,7 @@ export function FieldView({
           <div className="field-stage">
             <div className="field-canvas-host" ref={host} />
             <div className="field-graph" ref={graphHost} />
+            <div className="field-labels" ref={labelHost} />
             {!matched && <p className="note field-filter-note">No access points match this filter.</p>}
             {picked && (
               <aside className="field-card" data-search-id={picked.id}>

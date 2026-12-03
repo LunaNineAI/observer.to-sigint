@@ -1,7 +1,7 @@
 # Privacy Policy
 
-Last updated: 2 December 2026
-Version: 2026-12-02.2
+Last updated: 3 December 2026
+Version: 2026-12-03.1
 
 This policy explains what Observer.to stores, who can see it, and how to delete it. It covers the Mac app, the Android app, the website, and the account API. Read it with the Terms of Service. You must accept the current version of both before an app opens your data or the website shows stored data.
 
@@ -15,11 +15,11 @@ The public marketing pages and the Terms and Privacy Policy can be read without 
 
 ## 2. Information you provide
 
-- Email address, used to send the magic link and, on Pro or Team, the weekly review and an immediate email when a site finding is critical. A workspace invite is also sent to the email address the owner enters. Sign-in then asks for a code from an authenticator app.
+- Email address, used to send the magic link and, on Pro, the weekly review and an immediate email when a site finding is critical. A workspace invite is also sent to the email address the owner enters. Sign-in then asks for a code from an authenticator app.
 - Date of birth, used only to confirm that you are 18 or older and to decide when you must accept the current terms again. It is not shown to other accounts.
 - The versions of the Terms and Privacy Policy you accepted, and the time you accepted them.
 - Billing identifiers from Stripe if you start a subscription. Observer.to does not store a full card number.
-- A session row for each sign-in: a client label such as Web, Mac, or Android, and the time it was created and last used. The row stays active only while that app is open or a browser tab is checking in. Quitting the app, closing the last tab, or a few minutes without a check-in revokes it. You can also revoke a session. Sign-out everywhere rejects tokens issued before that moment.
+- A session row for each sign-in: a client label such as Web, Mac, or Android, and the time it was created and last used. The row stays active only while that app is open or a browser tab is checking in. Quitting the app, closing the last tab, or a few minutes without a check-in revokes it. You can also revoke a session. Sign-out everywhere rejects tokens issued before that moment. For the Pro owner and each operator, that row also keeps the network address of the session while it is open, so the account stays on one device and one network. The address is removed when the session ends. It is not stored for a viewer session or a free session, and it is not sent to analytics.
 - An account-owner profile, completed once for that login, including an account invited into a workspace. It asks for first name, last name, and title. It shows the email and date of birth already stored, and those two values are not written again. It asks for the company, an optional company website, the industry, and the company size. It asks how you plan to use Observer: the primary use, whose places, how many places in the next year, and an optional written plan of at most 500 characters. LinkedIn and X are optional. You can open the profile again from the account bar to correct the business or the plan.
 - The Wi-Fi network you identify as the one this device is joined to: the network name, the BSSID, and the coordinates you confirm on the map. You also confirm where this device is. Both pins are stored on the account. The device pin is used as this device's position for the scan from that moment. When the map opens, Observer.to can calculate an estimate for another access point, or for a Bluetooth advertiser that keeps a stable name, using this device, that pin, and a phone scan from the same place. The estimate includes an uncertainty radius. It is calculated from scans already stored for the account. It is not an exact coordinate, and it is not kept as a separate trail.
 
@@ -103,7 +103,7 @@ Server logs may keep operational errors for as long as the host keeps process lo
 
 ## 9. Deletion and access
 
-Delete all data in the app removes your scans, the pinned network, the pinned device location, and the records described in the Terms from the device and, when the server is reachable, from the server. You can also delete one drive, one Wi-Fi radio, or one Bluetooth advertiser, and you can revoke a session. You can export a CSV of your beacon catalog while you are signed in. On Pro or Team you can also download a markdown report of the catalog, the PCI DSS 11.2.1 PDF and markdown report of one site, a markdown or CSV file of one stored review, the place record and its log, and a zip archive of the finding log, every retained sweep hearing, and the current findings. A read API token is stored as a hash, shown once, and can be revoked. The review file and the findings archive include the time they were built and your email. Each file is a download, not a link someone else can open. Observer.to does not send the archive to an agency.
+Delete all data in the app removes your scans, the pinned network, the pinned device location, and the records described in the Terms from the device and, when the server is reachable, from the server. You can also delete one drive, one Wi-Fi radio, or one Bluetooth advertiser, and you can revoke a session. You can export a CSV of your beacon catalog while you are signed in. On Pro you can also download a markdown report of the catalog, the PCI DSS 11.2.1 PDF and markdown report of one site, a markdown or CSV file of one stored review, the place record and its log, and a zip archive of the finding log, every retained sweep hearing, and the current findings. A read API token is stored as a hash, shown once, and can be revoked. The review file and the findings archive include the time they were built and your email. Each file is a download, not a link someone else can open. Observer.to does not send the archive to an agency.
 
 You may ask for a copy of the email and acceptance record associated with your account by using the contact below.
 

@@ -91,14 +91,9 @@ export default function Page() {
           <a className="button" href={macDownloadHref}>Download for Mac</a>
         </article>
         <article id="subscribe">
-          <h2>Pro, $49 per month</h2>
-          <p>The PCI evidence PDF, the Markdown site report, the place record, weekly and critical email, questions about your own records, Slack, Teams, PagerDuty, a signed webhook, and a read API.</p>
+          <h2>Pro, $35 per month</h2>
+          <p>The PCI evidence PDF, the Markdown site report, the place record, weekly and critical email, questions about your own records, Slack, Teams, PagerDuty, a signed webhook, and a read API. Shared sites, owner, operator, and viewer roles, and client workspaces. Three viewers are included. Each extra viewer is $10 per month. Each operator is $25 per month. The owner can operate without an operator seat.</p>
           <a className="button" href="/app">Subscribe</a>
-        </article>
-        <article id="team">
-          <h2>Team, $99 per seat</h2>
-          <p>Everything in Pro, plus shared sites, owner, operator, and viewer roles, and client workspaces. Checkout quantity is the seat count. An invite past that quantity asks you to add a seat. It does not add one by itself.</p>
-          <a className="button" href="/app">Start a team</a>
         </article>
       </section>
 

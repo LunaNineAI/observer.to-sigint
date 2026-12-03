@@ -653,7 +653,7 @@ main.observer .fill-view .graph-stage {
 .field-graph {
   position: absolute;
   inset: 0;
-  z-index: 2;
+  z-index: 1;
   pointer-events: none;
   background: transparent;
 }
@@ -688,8 +688,15 @@ main.observer .fill-view .graph-stage {
 .field-labels {
   position: absolute;
   inset: 0;
-  z-index: 1;
+  z-index: 2;
   overflow: hidden;
+  pointer-events: none;
+}
+
+.field-leaders {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
   pointer-events: none;
 }
 
@@ -698,24 +705,44 @@ main.observer .fill-view .graph-stage {
   top: 0;
   left: 0;
   visibility: hidden;
+  box-sizing: border-box;
   max-width: 180px;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  margin: 0;
   padding: 2px 8px;
+  border: 0;
   border-radius: 999px;
-  background: rgba(17, 18, 20, 0.82);
-  color: var(--text);
+  background: rgba(17, 18, 20, 0.92);
+  color: #f1f1f2;
   font-size: 12px;
-  line-height: 1.4;
+  font-weight: inherit;
+  line-height: 22px;
+  text-align: left;
+  pointer-events: auto;
+  box-shadow: 0 0 0 1px rgba(241, 241, 242, 0.28);
+}
+
+button.field-label {
+  cursor: pointer;
+}
+
+span.field-label {
+  cursor: default;
 }
 
 .field-label.is-placed {
   visibility: visible;
 }
 
-.field-label.is-hot {
-  background: var(--control);
+.field-label.is-hot,
+button.field-label:hover,
+button.field-label.is-hot {
+  background: #25272b;
+  color: #f1f1f2;
+  box-shadow: 0 0 0 1px #f1f1f2;
   z-index: 2;
 }
 

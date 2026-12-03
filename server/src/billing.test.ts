@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import Stripe from 'stripe'
+import { clientIp } from './clientIp.js'
 import { acceptWebhook, effectFromEvent, startCheckout, type BillingEffect } from './billing.js'
 import { ApiError } from './http.js'
 import type { Store } from './store.js'
@@ -72,6 +73,83 @@ const legacy = await effectFromEvent(event('customer.subscription.updated', {
   items: { data: [{ price: 'price_legacy', quantity: 1, current_period_end: 1_800_000_000 }] },
 }), { chargeContext: async () => ({ customerId: null, subscriptionId: null }) })
 assert.equal(legacy?.plan, 'pro')
+
+process.env.STRIPE_PRO_LEGACY_PRICE_ID = 'price_pro_old'
+process.env.STRIPE_OPERATOR_PRICE_ID = 'price_operator'
+process.env.STRIPE_VIEWER_PRICE_ID = 'price_viewer'
+const mixed = await effectFromEvent(event('customer.subscription.updated', {
+  id: 'sub_pro',
+  customer: 'cus_123',
+  status: 'active',
+  metadata: { plan: 'team', seats: '99' },
+  items: {
+    data: [
+      { price: 'price_pro', quantity: 1, current_period_end: 1_800_000_000 },
+      { price: 'price_operator', quantity: 2 },
+      { price: { id: 'price_viewer' }, quantity: 4 },
+    ],
+  },
+}), { chargeContext: async () => ({ customerId: null, subscriptionId: null }) })
+assert.equal(mixed?.plan, 'pro')
+assert.equal(mixed?.quantity, 1)
+assert.equal(mixed?.operatorQuantity, 2)
+assert.equal(mixed?.viewerAddonQuantity, 4)
+
+const oldPro = await effectFromEvent(event('customer.subscription.updated', {
+  id: 'sub_old',
+  customer: 'cus_123',
+  status: 'active',
+  items: { data: [{ price: 'price_pro_old', quantity: 1 }] },
+}), { chargeContext: async () => ({ customerId: null, subscriptionId: null }) })
+assert.equal(oldPro?.plan, 'pro')
+assert.equal(oldPro?.operatorQuantity, 0)
+assert.equal(oldPro?.viewerAddonQuantity, 0)
+
+const metadataSeats = await effectFromEvent(event('checkout.session.completed', {
+  mode: 'subscription',
+  payment_status: 'paid',
+  customer: 'cus_123',
+  subscription: 'sub_meta',
+  metadata: { plan: 'pro', seats: '50' },
+}), { chargeContext: async () => ({ customerId: null, subscriptionId: null }) })
+assert.equal(metadataSeats?.plan, 'pro')
+assert.equal(metadataSeats?.quantity, null)
+assert.equal(metadataSeats?.operatorQuantity, null)
+assert.equal(metadataSeats?.viewerAddonQuantity, null)
+
+const ignoredMetadata = await effectFromEvent(event('customer.subscription.updated', {
+  id: 'sub_meta',
+  customer: 'cus_123',
+  status: 'active',
+  metadata: { plan: 'team', seats: '99' },
+  items: { data: [{ current_period_end: 1_800_000_000 }] },
+}), { chargeContext: async () => ({ customerId: null, subscriptionId: null }) })
+assert.equal(ignoredMetadata?.plan, null)
+assert.equal(ignoredMetadata?.quantity, null)
+assert.equal(ignoredMetadata?.operatorQuantity, null)
+
+const priorProxy = process.env.TRUST_PROXY
+delete process.env.TRUST_PROXY
+assert.equal(clientIp({
+  headers: { 'x-forwarded-for': '203.0.113.9' },
+  socket: { remoteAddress: '::ffff:127.0.0.1' },
+}), '127.0.0.1')
+process.env.TRUST_PROXY = '1'
+assert.equal(clientIp({
+  headers: { 'x-forwarded-for': '198.51.100.9, 203.0.113.8' },
+  socket: { remoteAddress: '10.0.0.4' },
+}), '203.0.113.8')
+assert.equal(clientIp({
+  headers: { 'x-forwarded-for': '::ffff:198.51.100.4' },
+  socket: { remoteAddress: '10.0.0.4' },
+}), '198.51.100.4')
+assert.equal(clientIp({
+  headers: { 'x-forwarded-for': '203.0.113.8, not-an-ip' },
+  socket: { remoteAddress: '10.0.0.4' },
+}), null)
+assert.equal(clientIp({ headers: {}, socket: { remoteAddress: '10.0.0.4' } }), null)
+if (priorProxy == null) delete process.env.TRUST_PROXY
+else process.env.TRUST_PROXY = priorProxy
 
 const unpaid = await effectFromEvent(event('checkout.session.completed', {
   mode: 'subscription',

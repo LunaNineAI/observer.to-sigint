@@ -9,7 +9,13 @@ function macApp(): boolean {
 export function SignInForm({ action = 'Start free', onDemo }: { action?: string; onDemo?: () => void }) {
   const [email, setEmail] = useState('')
   const [sent, setSent] = useState(false)
-  const [error, setError] = useState('')
+  const [error, setError] = useState(() => {
+    if (typeof sessionStorage === 'undefined') return ''
+    const notice = sessionStorage.getItem('observer.session.notice')
+    if (!notice) return ''
+    sessionStorage.removeItem('observer.session.notice')
+    return 'This account is open on another network. Sign in again on this one.'
+  })
   const [busy, setBusy] = useState(false)
 
   async function submit(event: FormEvent) {

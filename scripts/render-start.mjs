@@ -254,6 +254,13 @@ function handleRequest(req, res) {
   const headers = { ...req.headers }
   delete headers['transfer-encoding']
   delete headers.connection
+  if (port === apiPort) {
+    const forwarded = header(req, 'x-forwarded-for')
+    const parts = (forwarded || '').split(',').map((part) => part.trim()).filter(Boolean)
+    const seen = parts[parts.length - 1] || req.socket.remoteAddress || ''
+    if (seen) headers['x-forwarded-for'] = seen
+    else delete headers['x-forwarded-for']
+  }
   const upstream = httpRequest({
     hostname: '127.0.0.1',
     port,

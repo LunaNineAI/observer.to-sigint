@@ -18,7 +18,7 @@ Three programs share one TypeScript model in `shared/`.
 
 A drive is a loop. The native scanner emits one JSON sweep. `shared/dwell.ts` sets the period: three seconds at a run or slower, shorter as speed rises, never under a tenth of a second, so a faster pass still samples about the same distance. Sweeps are journaled on the device (`electron/catalog.ts`, `shared/catalog.ts`), packed (`shared/scanBatch.ts`), and posted as scans. `server/src/ingestBatch.ts` and `server/src/store.ts` merge them into networks, Bluetooth devices, cells, rooms, and motion tracks, and keep each uploaded sweep for the observation window, including every Wi-Fi hearing, Bluetooth hearing, and cell identity. A new site event is also appended to `finding_events`, which keeps the finding after the site record drops it past 200 events. The browser reads that catalog back through `src/api.ts` and `src/localCatalog.ts`.
 
-Records are per account. `server/src/crypto.ts` encrypts JSON with AES-256-GCM (`DATA_KEY`) and indexes hardware addresses with HMAC (`HMAC_KEY`). Sign-in is a magic link plus an authenticator code, then a JWT that stays alive only while a tab or the app is open (`server/src/auth.ts`, `server/src/sessionLife.ts`). Catalog routes also require the current terms, the privacy policy, and age 18 or older (`shared/legal.ts`).
+Records are per account. `server/src/crypto.ts` encrypts JSON with AES-256-GCM (`DATA_KEY`) and indexes hardware addresses with HMAC (`HMAC_KEY`). Sign-in is a magic link plus an authenticator code, then a JWT that stays alive only while a tab or the app is open (`server/src/auth.ts`, `server/src/sessionLife.ts`). The Pro owner and each operator can keep one live session, and that session stays on the network address where it started. Catalog routes also require the current terms, the privacy policy, and age 18 or older (`shared/legal.ts`).
 
 The README points at a separate Mac app repository. This checkout already contains the Electron shell and the native addon that the packaged app builds from.
 
@@ -135,9 +135,9 @@ Depends on GPS plus the surveys. Software: Leaflet, Nominatim, Overpass.
 
 ### In-range layout
 
-Files: `shared/rangeLayout.ts`, `shared/mobility.ts`, `shared/anchor.ts`, `shared/replay.ts`, `src/views/FieldView.tsx`, `src/SignalStack.tsx`.
+Files: `shared/rangeLayout.ts`, `shared/labelLayout.ts`, `shared/mobility.ts`, `shared/anchor.ts`, `shared/replay.ts`, `src/views/FieldView.tsx`, `src/SignalStack.tsx`.
 
-In range is one live picture centered on this device. A placed anchor (the access point you say you are standing next to) pins that BSSID. A static access point or Bluetooth radio stays at its saved coordinate, including after it leaves the latest sweep, as long as that coordinate is inside the current range radius. A moving radio is placed at the last place it was heard. Radios with no saved coordinate sit on rings from RSSI. After the anchor is saved, later GPS movement is applied as an east/north shift from that pin, so the picture stays stable if the GPS fix wanders. Chips show or hide static radios, moving radios, and radios that are not in the latest sweep. Orbit zoom, angle, pan, security chips, and those filters stay on this browser. Center frames the volume again and replaces the saved pose. `shared/replay.ts` still keeps a compact form of recent sweeps (limit 500, track window of 6 hours) for the map's time-range replay and for the track.
+In range is one live picture centered on this device. A placed anchor (the access point you say you are standing next to) pins that BSSID. A static access point or Bluetooth radio stays at its saved coordinate, including after it leaves the latest sweep, as long as that coordinate is inside the current range radius. A moving radio is placed at the last place it was heard. Radios with no saved coordinate sit on rings from RSSI. After the anchor is saved, later GPS movement is applied as an east/north shift from that pin, so the picture stays stable if the GPS fix wanders. Chips show or hide static radios, moving radios, and radios that are not in the latest sweep. Orbit zoom, angle, pan, security chips, and those filters stay on this browser. Center frames the volume again and replaces the saved pose. Names that land on the same screen spot are spread into a readable stack beside the group, with a leader back to the marker when that line stays clear of the other names. The markers stay grouped. `shared/replay.ts` still keeps a compact form of recent sweeps (limit 500, track window of 6 hours) for the map's time-range replay and for the track.
 
 This works as a relative picture, not a survey. RSSI order is meaningful at one spot even when absolute meters are not. The anchor removes the worst error, which is treating a GPS fix of the phone as the position of the router. A static label is kept on the radio record so it survives the 40-sweep room window.
 
@@ -277,7 +277,7 @@ Files: `server/src/ask.ts`, `server/src/askExcerpt.ts`, `src/AskBox.tsx`.
 
 A paid, active subscription can ask a question. The server builds an excerpt from that account's records only and sends the question plus the excerpt to DeepSeek. The instruction on the call tells the model to use only that excerpt and not to invent other accounts. This is a retrieval answer over data you already uploaded, not a new sensor.
 
-Depends on the same DeepSeek key and an active Pro or Team subscription. Questions use `deepseek-chat` when `DEEPSEEK_MODEL` is unset. Enrichment uses `deepseek-flash` in that same case.
+Depends on the same DeepSeek key and an active Pro subscription. Questions use `deepseek-chat` when `DEEPSEEK_MODEL` is unset. Enrichment uses `deepseek-flash` in that same case.
 
 ### Place record
 
@@ -287,7 +287,7 @@ A paid account can write one page per site. Code builds the fact sheet and the h
 
 The fact sheet uses names, security labels, hours, and public support status. Full hardware addresses, coordinates, and host-scan paths are not sent. The cryptography section is the Wi-Fi label, the public support status, and FileVault when this Mac was included. It is not a reading of key establishment inside an archive.
 
-Depends on the same DeepSeek key for prose. The clock and the page exist without it. Writing requires an active Pro or Team subscription.
+Depends on the same DeepSeek key for prose. The clock and the page exist without it. Writing requires an active Pro subscription.
 
 ### Weekly review, alerts, and exports
 
@@ -321,7 +321,7 @@ Points come from new access points, new cells, distance walked, driven, or flown
 
 Files: `src/demoData.ts`, `src/demo.ts`, `shared/replay.ts`, `src/sessionPresence.ts`, `server/src/sessionSweep.ts`, `server/src/demo.test.ts`.
 
-Demo mode is a fixed catalog so the UI can be shown with no radio. Replay keeps a compact form of recent sweeps for the tape and the track. The session ends when the app or the tab stops pinging, and a sweeper clears abandoned sessions. These keep the product honest about scope. They do not add observations.
+Demo mode is a fixed catalog so the UI can be shown with no radio. Replay keeps a compact form of recent sweeps for the tape and the track. The session ends when the app or the tab stops pinging, and a sweeper clears abandoned sessions. A Pro owner session and an operator session also end when a newer sign-in replaces them, or when a request arrives from a different network address. These keep the product honest about scope. They do not add observations.
 
 ## Capability index
 
@@ -375,7 +375,7 @@ Polished here means: on the main path, covered by the server test suite, and doi
 | 10 | Search | Cross-tab, account-scoped, including the Mac-only checks. |
 | 11 | Enrichment and risk | Worker, cache, redaction of addresses and coordinates, and a conservative high-risk rule. Idle without a DeepSeek key. |
 | 12 | Weekly review, alerts, exports, PCI PDF | Cron, mail, destinations, and several export shapes. Free accounts still get the stored review. |
-| 13 | Billing and team workspaces | Stripe webhook is the source of truth for Pro and Team. Needed for alerts and questions, not for sensing. |
+| 13 | Billing and workspaces | Stripe webhook is the source of truth for Pro. Extra viewers and operators are quantities on that subscription. A Team price already purchased keeps its seat count. Needed for alerts and questions, not for sensing. |
 | 14 | This Mac checklist and host scan | Finished Mac-only tools. They stay on the machine. |
 | 15 | Anchor and path-loss range | Tested solver, but the model caps at 30 m and assumes a default transmit power until you calibrate. |
 | 16 | Floor and 3D field | Tested layout. Altitude is solid when vertical accuracy is good. The RSSI floor guess is a hint. |

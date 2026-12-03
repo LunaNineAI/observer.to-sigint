@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { labelEdgeTowardAnchor, leaderIsClear, spreadLabels, type LabelAnchor, type LabelOffset } from '../../shared/labelLayout.js'
+import { fieldLabelSize, labelEdgeTowardAnchor, leaderIsClear, placeFieldLabels, spreadLabels, type LabelAnchor, type LabelOffset } from '../../shared/labelLayout.js'
 
 function label(partial: Partial<LabelAnchor> & Pick<LabelAnchor, 'id' | 'text'>): LabelAnchor {
   return {
@@ -159,5 +159,61 @@ assert.equal(labelEdgeTowardAnchor(0, 0, 40, 20), null)
 assert.equal(labelEdgeTowardAnchor(4, 0, 40, 20), null)
 assert.equal(leaderIsClear(0, 0, 40, 0, [{ left: 10, top: -8, right: 30, bottom: 8 }]), false)
 assert.equal(leaderIsClear(0, 50, 40, 50, [{ left: 10, top: -8, right: 30, bottom: 8 }]), true)
+
+const longName = 'Bose QC45 '.repeat(12)
+assert.equal(fieldLabelSize(longName).width, 180)
+assert.equal(fieldLabelSize('TV').width < 180, true)
+
+const grouped = [
+  { id: 'ble:da:11:00:00:00:07', x: 80, y: 240, text: 'Unnamed Bluetooth', color: '#c9a0dc' },
+  { id: 'ble:tv', x: 84, y: 236, text: 'TV', color: '#c9a0dc' },
+  { id: 'ble:bose', x: 78, y: 244, text: 'Bose QC45', color: '#c9a0dc' },
+  { id: 'ble:num', x: 82, y: 242, text: '77435', color: '#c9a0dc' },
+  { id: 'phone', x: 620, y: 80, text: 'This device', color: '#7dcea0' },
+]
+const field = placeFieldLabels(grouped, { width: 900, height: 600, margin: 8 })
+for (let i = 0; i < field.length; i += 1) {
+  for (let j = i + 1; j < field.length; j += 1) {
+    const a = field[i]
+    const b = field[j]
+    const overlapX = Math.min(a.left + a.width, b.left + b.width) - Math.max(a.left, b.left)
+    const overlapY = Math.min(a.top + a.height, b.top + b.height) - Math.max(a.top, b.top)
+    assert.ok(overlapX <= -6 || overlapY <= -6, `${a.text} overlaps ${b.text}`)
+  }
+}
+const pile = field.filter((place) => place.id !== 'phone')
+const pileOrder = [...pile].sort((a, b) => a.top - b.top).map((place) => place.text)
+assert.deepEqual(pileOrder, ['77435', 'Bose QC45', 'TV', 'Unnamed Bluetooth'])
+for (const place of pile) {
+  const source = grouped.find((marker) => marker.id === place.id)
+  assert.equal(place.text, source?.text)
+  assert.equal(place.text.includes(place.id), false)
+  const leader = place.leader
+  if (!leader) continue
+  const others = pile
+    .filter((other) => other.id !== place.id)
+    .map((other) => ({
+      left: other.left + 1,
+      top: other.top + 1,
+      right: other.left + other.width - 1,
+      bottom: other.top + other.height - 1,
+    }))
+  assert.equal(
+    leaderIsClear(leader.x1, leader.y1, leader.x2, leader.y2, others),
+    true,
+    `${place.text} leader crosses another name`,
+  )
+}
+assert.ok(pile.some((place) => place.leader), 'a grouped name keeps a clear leader')
+const phone = field.find((place) => place.id === 'phone')
+if (!phone) throw new Error('missing this device')
+assert.equal(phone.leader, null)
+assert.equal(phone.text, 'This device')
+assert.ok(phone.top + phone.height <= 80)
+assert.ok(Math.abs(phone.left + phone.width / 2 - 620) < 1)
+
+const capped = placeFieldLabels([{ id: 'ble:long', x: 40, y: 40, text: longName, color: '#c9a0dc' }])
+assert.equal(capped[0].width, 180)
+assert.equal(capped[0].text, longName)
 
 console.log('label layout ok')
