@@ -1,11 +1,11 @@
 # Terms of Service
 
 Last updated: 3 December 2026
-Version: 2026-12-03.1
+Version: 2026-12-03.2
 
 These terms are a contract between you and Observer.to. They cover the Mac app, the Android app, the website, and the account API. If you do not agree, do not create an account, do not use the apps, and do not view stored data.
 
-Observer.to is a purple-team observer for a place you are responsible for. It records public Wi-Fi beacons and public Bluetooth advertisements. It does not join networks, open cameras, try passwords, or intercept another person's communications.
+Observer.to is a purple-team observer for a place you are responsible for. It records public Wi-Fi beacons and public Bluetooth advertisements. When the gates in these terms are met, it also records silent video on that site. It does not join networks, record audio, try passwords, or intercept another person's communications.
 
 ## 1. Who may use Observer.to
 
@@ -27,17 +27,23 @@ A critical finding is a claimed network heard as open or WEP, your claimed name 
 
 ## 3. What you may record
 
-You may record public Wi-Fi beacons and public Bluetooth advertisements around a place you are responsible for. You may inventory addresses on a network you own, and you may save details of that device, after you turn those checks on.
+You may record public Wi-Fi beacons and public Bluetooth advertisements around a place you are responsible for. Those are broadcasts. Observer.to does not send probe requests, join a network, pair, read an active Bluetooth link, or capture Wi-Fi payload or data frames. GPS is receive-only: the record is this device's position. Observer.to does not jam or spoof GPS, and it does not transmit in a licensed band. Cell rows are tower identifiers the handset already reports in normal operation, such as country and network codes, area, and cell id. Observer.to does not collect IMSI or TMSI, does not demodulate cellular traffic, and does not operate a cell-site simulator.
+
+You may inventory addresses on a network you own, and you may save details of that device, after you turn those checks on.
 
 You may keep a room roster for a site you are responsible for, and a record of body-motion hypotheses from channel measurements at that site. A node you assign to a room can report motion in that room, including past an interior wall. That record is a hypothesis about motion. It is not a name, a medical measurement, or a recording of traffic. You may record a drone broadcast, including the aircraft id, position, altitude, and speed when the broadcast carries them, and a drone radio heard by this Mac, only while the Mac is at a site on the account. Observer.to does not keep a log of drones heard away from the account's sites.
 
-For the retention window, Observer.to keeps each hearing with the time and this device's position so you can replay a drive. That record is this device's path and the public advertisements heard there. It is not a profile of a person. Observer.to does not follow a hardware address from place to place, and it does not stitch rotating addresses into one person.
+For the retention window, Observer.to keeps each hearing with the time and this device's position so you can replay a drive. That record is this device's path and the public advertisements heard there. A passive hardware address heard at a site is stored on that account for that site. It is not sold. It is not written into another customer's account or a company-wide person file. A short still-observer group may collapse one radio so it is not ranged twice during that visit. That group is not an identity carried to another day or another site. Observer.to does not follow a hardware address from place to place, and it does not stitch rotating addresses into one person.
+
+You may record silent video from this Mac or this Android device while it is at a site on your account. The camera is this device's camera. Observer.to does not open a camera by URL or by another device's stream. Audio is never recorded, even when the hardware has a microphone. There is no audio switch. Silent video, a person path, and plate text stay on that device and on that account. A person path is the camera-to-camera times of one visit on that site. It stops at the site boundary. Observer.to does not store a face-geometry template, a faceprint, or a landmark set, including for a household member. Plate text is stored on that account only where that site's state allows it. It is off for Maine, New Hampshire, and Connecticut. It is deleted on that state's retention clock. Observer.to does not look up a registered owner, a VIN, or a motor-vehicle record.
+
+Before a camera runs, you accept these terms, including the promise that you will not use Observer.to to stalk any person off the site. That promise covers other Observer users and every other person. You also confirm that a "recording in progress" notice is posted at the site. A one-page temporary sheet from Observer.to is enough until you post a permanent sign. Homeowners and other site owners follow the same rule. Cameras stay off until that acceptance is on the account and the notice is confirmed for the site.
 
 Country, region, locality, and postal-code search on the map uses networks your account heard anywhere Nominatim can name. An empty result means your account has no match. A United States ZIP and state still match.
 
 ## 4. Your records stay on your account
 
-Search and questions stay inside the signed-in account. You cannot search, map, export, or ask about another account's networks, Bluetooth advertisements, device details, or local network inventory. Another account cannot do those things with your records.
+Search and questions stay inside the signed-in account. You cannot search, map, export, or ask about another account's networks, Bluetooth advertisements, device details, local network inventory, silent video, person paths, or plate text. Another account cannot do those things with your records. Members of a workspace you invited can see that workspace, on the same terms as its sites. Observer.to does not combine one site with another site, does not train on records across customers, and does not sell or license personal information.
 
 Questions on the paid plan are answered from an excerpt of your own Wi-Fi places, Bluetooth places, towers, enrichment, and owned-network inventory. The model does not receive another account's rows, email, or identifier, and it does not receive a way to query the database on its own.
 
@@ -51,13 +57,17 @@ You may not:
 - Intercept, decrypt, or record communications that are not yours. That includes other devices' DNS, protected Wi-Fi, active Bluetooth connections, and cellular calls or messages.
 - Capture cellular subscriber identities such as IMSI or TMSI.
 - Transmit, jam, or spoof radio signals.
-- Track a person from a hardware address, or try to follow someone across places.
+- Track a person from a hardware address, or try to follow someone across places, sites, or days.
 - Use channel measurements to watch a room, a building, or a drone at a place you are not responsible for.
+- Record audio, or turn a camera on a site that does not have a posted recording notice.
+- Follow a person, a vehicle, or any other object after it leaves the site, or combine records from two sites into one path.
+- Store a face-geometry template, or use plate text to look up a registered owner.
+- Use Observer.to to stalk any person off the site, including another Observer user.
 - Attempt to read, infer, or extract another account's data, including through a question to the assistant.
 - Probe, scan, or disrupt the service except through the features it offers to your own account.
 - Use the service for stalking, harassment, fraud, or any other unlawful purpose.
 
-Observer.to may refuse, suspend, or delete an account that breaks these terms. Deletion removes that account's stored records.
+Observer.to may refuse, suspend, or delete an account that breaks these terms. Observer.to may suspend or close an account when it suspects stalking, and it may keep an internal record of why. That record, the video, and the plate store are not sent to police as part of the suspension. Observer.to does not publish an accusation that a named customer is a stalker. Deletion removes that account's stored records, except records kept under a preservation hold as section 11 describes.
 
 ## 6. Your responsibilities
 
@@ -91,6 +101,14 @@ Some places do not allow these limits. In those places, the limits apply only as
 
 These terms are governed by the laws of the United States. They do not name a state court. If a dispute cannot be resolved informally, it is handled in a court that has authority over the operator and the claim. Nothing in these terms is legal advice about radio law, privacy law, or your duties at a site. You are responsible for using the product within the law that applies to you.
 
-## 11. Contact
+## 11. Aim audit and law enforcement
+
+Observer.to may audit whether a camera points into a sensitive area. Sensitive areas are bedrooms, bathrooms, changing areas, and enclosed private areas of someone else's property. Staff assigned that job may open the current field of view long enough to make that decision. Each look is written to an access log with the person, the time, and the site. The audit is not a way to browse the archive, combine sites, or follow someone past the boundary. If the aim is unlawful, Observer.to can require the camera to be moved and can turn that camera off until you confirm it was moved.
+
+Observer.to discloses account records to a governmental entity only when that agency is served with a warrant. A subpoena, a preservation letter, or a request from an officer is not enough to disclose video, plate text, radio records, or other account contents. Staff confirm that the paper is a warrant, that it covers the account and the categories named in it, and that they produce only what it describes. Plate reads included in a warrant response still follow the California sharing limits and any tighter rule of the site's state.
+
+A preservation demand under 18 U.S.C. § 2703(f) asks Observer.to to hold named categories so they are not deleted. Honoring that hold is not disclosure. The data stays on the account, is not sent to the agency, and is released only if a warrant later requires it. When the matter is closed, the hold ends and the ordinary retention schedule applies.
+
+## 12. Contact
 
 Questions about these terms can be sent to the address you use for sign-in email when that mailbox is monitored, or to the contact published on the Observer.to website.

@@ -526,6 +526,103 @@ ALTER TABLE sessions ADD COLUMN IF NOT EXISTS ip text;
 ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS operator_quantity int NOT NULL DEFAULT 0;
 ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS viewer_addon_quantity int NOT NULL DEFAULT 0;
 
+CREATE TABLE IF NOT EXISTS cameras (
+  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  camera_id uuid NOT NULL,
+  site_id uuid NOT NULL,
+  payload bytea NOT NULL,
+  nonce bytea NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, camera_id)
+);
+
+CREATE INDEX IF NOT EXISTS cameras_user_site ON cameras (user_id, site_id);
+
+CREATE TABLE IF NOT EXISTS camera_stills (
+  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  camera_id uuid NOT NULL,
+  payload bytea NOT NULL,
+  nonce bytea NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, camera_id)
+);
+
+CREATE TABLE IF NOT EXISTS camera_clips (
+  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  clip_id uuid NOT NULL,
+  site_id uuid NOT NULL,
+  camera_id uuid NOT NULL,
+  observed_at timestamptz NOT NULL,
+  seconds int NOT NULL,
+  payload bytea NOT NULL,
+  nonce bytea NOT NULL,
+  PRIMARY KEY (user_id, clip_id)
+);
+
+CREATE INDEX IF NOT EXISTS camera_clips_user_site ON camera_clips (user_id, site_id, observed_at DESC);
+
+CREATE TABLE IF NOT EXISTS plate_reads (
+  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  plate_id uuid NOT NULL,
+  site_id uuid NOT NULL,
+  observed_at timestamptz NOT NULL,
+  expires_at timestamptz NOT NULL,
+  payload bytea NOT NULL,
+  nonce bytea NOT NULL,
+  PRIMARY KEY (user_id, plate_id)
+);
+
+CREATE INDEX IF NOT EXISTS plate_reads_user_site ON plate_reads (user_id, site_id, observed_at DESC);
+
+CREATE TABLE IF NOT EXISTS plate_access (
+  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  access_id uuid NOT NULL,
+  at timestamptz NOT NULL DEFAULT now(),
+  payload bytea NOT NULL,
+  nonce bytea NOT NULL,
+  PRIMARY KEY (user_id, access_id)
+);
+
+CREATE TABLE IF NOT EXISTS person_visits (
+  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  visit_id uuid NOT NULL,
+  site_id uuid NOT NULL,
+  started_at timestamptz NOT NULL,
+  payload bytea NOT NULL,
+  nonce bytea NOT NULL,
+  PRIMARY KEY (user_id, visit_id)
+);
+
+CREATE INDEX IF NOT EXISTS person_visits_user_site ON person_visits (user_id, site_id, started_at DESC);
+
+CREATE TABLE IF NOT EXISTS aim_audits (
+  audit_id uuid PRIMARY KEY,
+  operator_user_id uuid NOT NULL,
+  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  site_id uuid NOT NULL,
+  camera_id uuid NOT NULL,
+  at timestamptz NOT NULL DEFAULT now(),
+  outcome text NOT NULL CHECK (outcome IN ('look', 'ok', 'block'))
+);
+
+CREATE TABLE IF NOT EXISTS account_suspensions (
+  user_id uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  by_user_id uuid NOT NULL,
+  payload bytea NOT NULL,
+  nonce bytea NOT NULL,
+  at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS preservation_holds (
+  hold_id uuid PRIMARY KEY,
+  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  categories text[] NOT NULL,
+  started_at timestamptz NOT NULL DEFAULT now(),
+  ended_at timestamptz
+);
+
+CREATE INDEX IF NOT EXISTS preservation_holds_open ON preservation_holds (user_id) WHERE ended_at IS NULL;
+
 CREATE TABLE IF NOT EXISTS api_tokens (
   token_hmac bytea PRIMARY KEY,
   org_id uuid NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,

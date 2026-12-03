@@ -14,6 +14,56 @@
   color-scheme: light;
 }
 
+.notice-sheet {
+  max-width: 720px;
+  margin: 32px auto;
+  padding: 48px 32px;
+  background: white;
+  color: black;
+  text-align: center;
+}
+
+.notice-sheet h1 {
+  font-size: 64px;
+  line-height: 1.05;
+  margin: 24px 0 8px;
+}
+
+.notice-kicker,
+.notice-foot {
+  letter-spacing: 0.04em;
+}
+
+.notice-line {
+  font-size: 32px;
+  margin: 0 0 24px;
+}
+
+.notice-property {
+  font-size: 24px;
+  margin: 32px 0;
+}
+
+.notice-print {
+  margin-bottom: 24px;
+}
+
+@media print {
+  body {
+    background: white;
+  }
+
+  .notice-print,
+  .note {
+    display: none;
+  }
+
+  .notice-sheet {
+    margin: 0;
+    max-width: none;
+  }
+}
+
 .record-sheet {
   white-space: pre-wrap;
   font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;

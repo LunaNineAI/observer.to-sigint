@@ -28,8 +28,9 @@ mac:
   target:
     - dir
   extendInfo:
+    NSCameraUsageDescription: Observer.to records silent video of a site you are responsible for. It does not record audio.
     NSLocationUsageDescription: Observer.to uses your location to show network names and addresses.
     NSLocationWhenInUseUsageDescription: Observer.to uses your location to show network names and addresses.
     NSBluetoothAlwaysUsageDescription: Observer.to reads public Bluetooth advertisements. It does not connect to devices.
     NSBluetoothPeripheralUsageDescription: Observer.to reads public Bluetooth advertisements. It does not connect to devices.
-    NSLocalNetworkUsageDescription: Observer.to checks this network for cameras and recorders after you allow it. It does not open video or audio.
+    NSLocalNetworkUsageDescription: Observer.to checks this network for cameras and recorders after you allow it. It does not open those devices' video or audio.

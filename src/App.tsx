@@ -570,6 +570,7 @@ export function App() {
     setErasing(true)
     setError('')
     let serverMissed = false
+    let heldRecords = false
     try {
       const run = queue.current.then(async () => {
         const saved = await Wardrive.getLocalCatalog()
@@ -578,7 +579,8 @@ export function App() {
         await Wardrive.clearLocal()
         if (!sessionToken()) return true
         try {
-          await api.reset()
+          const reset = await api.reset()
+          heldRecords = reset.held.length > 0
           return false
         } catch (error) {
           const message = error instanceof Error ? error.message : ''
@@ -612,11 +614,13 @@ export function App() {
       if (next) setAnchor(next)
     }
     track('account_reset', { server: !serverMissed })
-    setNote(serverMissed
-      ? sessionToken()
-        ? 'Saved data on this device was deleted. The server was not running, so any copy there is still stored.'
-        : 'Saved data on this device was deleted.'
-      : 'All saved data was deleted.')
+    setNote(heldRecords
+      ? 'Some records are under a retention hold and were not deleted.'
+      : serverMissed
+        ? sessionToken()
+          ? 'Saved data on this device was deleted. The server was not running, so any copy there is still stored.'
+          : 'Saved data on this device was deleted.'
+        : 'All saved data was deleted.')
     await refresh(serverMissed ? 'local' : 'pull').catch((reason: unknown) => {
       setError(reason instanceof Error ? reason.message : 'The catalog is unavailable')
     })

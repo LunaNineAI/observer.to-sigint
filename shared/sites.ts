@@ -187,6 +187,9 @@ export interface SiteRecord {
   jamBand?: RadioBand | null
   jamChannel?: number | null
   jamNoted?: boolean
+  recordingSignConfirmedAt?: string | null
+  countryCode?: string | null
+  regionCode?: string | null
 }
 
 export interface SiteDraft {
@@ -244,6 +247,18 @@ export function baselineFor(claims: SiteClaim[], ssid: string): SecurityLabel | 
   const matches = claims.filter((claim) => ssidKey(claim.ssid) === key)
   if (matches.length === 0) return null
   return strongestSecurity(matches.map((claim) => claim.baseline))
+}
+
+export function boundaryCenter(boundary: SiteBoundary): { lat: number; lon: number } | null {
+  if (boundary.kind === 'radius') {
+    if (!Number.isFinite(boundary.lat) || !Number.isFinite(boundary.lon)) return null
+    return { lat: boundary.lat, lon: boundary.lon }
+  }
+  if (boundary.points.length === 0) return null
+  const lat = boundary.points.reduce((sum, point) => sum + point.lat, 0) / boundary.points.length
+  const lon = boundary.points.reduce((sum, point) => sum + point.lon, 0) / boundary.points.length
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null
+  return { lat, lon }
 }
 
 export function pointInSite(lat: number, lon: number, boundary: SiteBoundary): boolean {
@@ -1747,7 +1762,8 @@ export function asStoredSite(id: string, value: unknown): SiteRecord | null {
   const radios = asRadios(record.radios)
   const events = asEvents(record.events)
   const noise = storedNoise(value)
-  if (record.lastWalk == null) return { id, ...draft, ...noise, lastWalk: null, radios, events }
+  const gate = storedCameraGate(value)
+  if (record.lastWalk == null) return { id, ...draft, ...noise, ...gate, lastWalk: null, radios, events }
   if (!record.lastWalk || typeof record.lastWalk !== 'object') return null
   const walk = record.lastWalk as { startedAt?: unknown; walkedAt?: unknown; heard?: unknown; heardDevices?: unknown }
   if (typeof walk.startedAt !== 'string' || typeof walk.walkedAt !== 'string') return null
@@ -1759,10 +1775,25 @@ export function asStoredSite(id: string, value: unknown): SiteRecord | null {
     id,
     ...draft,
     ...noise,
+    ...gate,
     radios,
     events,
     lastWalk: { startedAt: walk.startedAt, walkedAt: walk.walkedAt, heard, heardDevices },
   }
+}
+
+function storedCameraGate(value: object): Pick<SiteRecord, 'recordingSignConfirmedAt' | 'countryCode' | 'regionCode'> {
+  const record = value as Partial<SiteRecord>
+  const sign = typeof record.recordingSignConfirmedAt === 'string' && !Number.isNaN(Date.parse(record.recordingSignConfirmedAt))
+    ? record.recordingSignConfirmedAt
+    : null
+  const country = typeof record.countryCode === 'string' && /^[A-Za-z]{2}$/.test(record.countryCode)
+    ? record.countryCode.toUpperCase()
+    : null
+  const region = typeof record.regionCode === 'string' && /^[A-Za-z]{2}$/.test(record.regionCode)
+    ? record.regionCode.toUpperCase()
+    : null
+  return { recordingSignConfirmedAt: sign, countryCode: country, regionCode: region }
 }
 
 function storedNoise(value: object): Pick<SiteRecord, 'noiseBaselineDbm' | 'walkNoiseDbm' | 'walkNoiseHigh' | 'jamStreak' | 'jamBand' | 'jamChannel' | 'jamNoted'> {

@@ -2,7 +2,7 @@
   "targets": [
     {
       "target_name": "scanner",
-      "sources": ["scanner.mm"],
+      "sources": ["scanner.mm", "camera.mm"],
       "include_dirs": [
         "<!@(node -p \"require('node-addon-api').include\")"
       ],
@@ -20,7 +20,12 @@
           "-framework CoreBluetooth",
           "-framework CoreLocation",
           "-framework AppKit",
-          "-framework Foundation"
+          "-framework Foundation",
+          "-framework AVFoundation",
+          "-framework CoreMedia",
+          "-framework CoreVideo",
+          "-framework CoreImage",
+          "-framework Vision"
         ]
       }
     }

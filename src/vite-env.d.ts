@@ -43,12 +43,24 @@ interface MacOccupancyBridge {
   addListener(eventName: 'node' | 'sweep', listener: (payload: unknown) => void): Promise<{ remove: () => Promise<void> }>
 }
 
+interface MacCameraBridge {
+  capture(options: { seconds: number }): Promise<{
+    seconds: number
+    videoBase64: string
+    stillBase64: string
+    seenAtMs: number[]
+    plateText: string[]
+    localPath: string
+  }>
+}
+
 interface Window {
   wifiMapping?: {
     wardrive: MacWardriveBridge
     security?: MacSecurityBridge
     ownedLan?: MacOwnedLanBridge
     occupancy?: MacOccupancyBridge
+    camera?: MacCameraBridge
     session?: {
       set(options: { token: string }): Promise<void>
     }

@@ -26,6 +26,7 @@ import org.json.JSONArray
         Permission(strings = [Manifest.permission.NEARBY_WIFI_DEVICES], alias = "nearby"),
         Permission(strings = [Manifest.permission.BLUETOOTH_SCAN], alias = "bluetoothScan"),
         Permission(strings = [Manifest.permission.BLUETOOTH_CONNECT], alias = "bluetoothConnect"),
+        Permission(strings = [Manifest.permission.CAMERA], alias = "camera"),
     ],
 )
 class WardrivePlugin : Plugin() {
@@ -74,6 +75,46 @@ class WardrivePlugin : Plugin() {
             return
         }
         launch(call)
+    }
+
+    @PluginMethod
+    fun captureSilent(call: PluginCall) {
+        if (getPermissionState("camera") != PermissionState.GRANTED) {
+            requestPermissionForAlias("camera", call, "capturePermitted")
+            return
+        }
+        startCapture(call)
+    }
+
+    @PermissionCallback
+    fun capturePermitted(call: PluginCall) {
+        if (getPermissionState("camera") != PermissionState.GRANTED) {
+            call.reject("Camera permission is required. Audio is not recorded.")
+            return
+        }
+        startCapture(call)
+    }
+
+    private fun startCapture(call: PluginCall) {
+        val activity = activity
+        if (activity !is androidx.activity.ComponentActivity) {
+            call.reject("camera capture is unavailable")
+            return
+        }
+        val seconds = call.getInt("seconds", 8) ?: 8
+        SilentCapture(activity).start(seconds) { result, error ->
+            if (error != null) {
+                call.reject(error)
+                return@start
+            }
+            val data = JSObject()
+            data.put("seconds", result?.optInt("seconds") ?: seconds)
+            data.put("videoBase64", result?.optString("videoBase64") ?: "")
+            data.put("stillBase64", result?.optString("stillBase64") ?: "")
+            data.put("seenAtMs", result?.optJSONArray("seenAtMs") ?: org.json.JSONArray())
+            data.put("plateText", result?.optJSONArray("plateText") ?: org.json.JSONArray())
+            call.resolve(data)
+        }
     }
 
     @PluginMethod

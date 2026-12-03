@@ -11,6 +11,14 @@ export interface LocalCatalogFile {
   journal: string
 }
 
+export interface SilentClip {
+  seconds: number
+  videoBase64: string
+  stillBase64: string
+  seenAtMs: number[]
+  plateText: string[]
+}
+
 interface WardrivePlugin {
   startDrive(options: { apiUrl: string; token: string }): Promise<void>
   stopDrive(): Promise<void>
@@ -25,6 +33,7 @@ interface WardrivePlugin {
   replaceLocal(options: { catalog: string; journal: string }): Promise<void>
   apiOrigin(): Promise<string>
   joinedNetwork(): Promise<{ ssid?: string; bssid?: string } | null>
+  captureSilent(options: { seconds: number }): Promise<SilentClip>
   addListener(eventName: 'scanQueued', listenerFunc: () => void): Promise<PluginListenerHandle>
   addListener(eventName: 'scansSynced', listenerFunc: (event: { count: number }) => void): Promise<PluginListenerHandle>
 }
@@ -33,6 +42,10 @@ class WardriveWeb extends WebPlugin implements WardrivePlugin {
   private running = false
   private catalog = ''
   private journal = '[]'
+
+  async captureSilent(_options: { seconds: number }): Promise<SilentClip> {
+    throw new Error('camera capture is available on the Mac and Android apps')
+  }
 
   async apiOrigin(): Promise<string> {
     const configured = import.meta.env.VITE_DEVICE_API_URL
@@ -190,6 +203,12 @@ class WardriveMac extends WebPlugin {
 
   joinedNetwork(): Promise<{ ssid?: string; bssid?: string } | null> {
     return this.bridge.joinedNetwork()
+  }
+
+  captureSilent(options: { seconds: number }): Promise<SilentClip> {
+    const camera = window.wifiMapping?.camera
+    if (!camera) return Promise.reject(new Error('camera capture is unavailable'))
+    return camera.capture(options)
   }
 
   addListener(eventName: 'scanQueued' | 'scansSynced', listenerFunc: (event?: { count?: number }) => void): Promise<PluginListenerHandle> {

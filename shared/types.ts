@@ -388,6 +388,7 @@ export interface MotionTrack {
 
 export interface ScenePing {
   observedAt: string
+  siteId?: string | null
   lat: number | null
   lon: number | null
   speedMps: number | null

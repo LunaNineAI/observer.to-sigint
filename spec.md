@@ -4,7 +4,7 @@ This specification defines each application capability as a module. It describes
 
 Implementation notes, source files, hardware, and the polish ranking are in [CAPABILITY-MAP.md](CAPABILITY-MAP.md). Where this document and that map disagree about behavior, the map describes the current code and this document is the contract that code is aiming at. Today they agree.
 
-The product records public wireless beacons and the observer's own position around a place the account is responsible for. It does not join another party's network, capture data frames, test credentials, or read cellular subscriber identity.
+The product records public wireless beacons and the observer's own position around a place the account is responsible for. When the account has accepted the current terms and the site has a posted recording notice, it also records silent video from this device's camera. It does not join another party's network, capture data frames, record audio, test credentials, read cellular subscriber identity, or store a face-geometry template.
 
 ## Feature list
 
@@ -32,6 +32,9 @@ The product records public wireless beacons and the observer's own position arou
 | M20 | Motion | Subject | Approach, recession, or travel of a radio |
 | M21 | Body shadow | Subject | A room-level flag that a body crossed several links |
 | M22 | Rotating addresses | Subject | One physical radio behind successive addresses |
+| M32 | Silent camera | Signal | A short silent video and the current aim still |
+| M33 | Plate text | Signal | Plate characters on that site, where the state allows |
+| M34 | On-site visit | Subject | Camera times for one visit, ending at the site |
 | M23 | Occupancy | Subject | Presence and a coarse body class from channel state |
 | M24 | Enrichment | Analysis | Public identity, support, and risk for a named radio |
 | M25 | Account questions | Analysis | An answer drawn only from this account's records |
@@ -382,7 +385,7 @@ When a walk closes, a claimed radio that is the only catalog entry on its channe
 
 **Output.** Groups of addresses, each with a confidence.
 
-**Boundaries.** Two people standing together can be linked by mistake. Modern address randomization is what makes a long track fail. This module does not try to defeat randomization beyond the still, short-gap case. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#rotating-addresses-collapsed-to-one-radio).
+**Boundaries.** Two people standing together can be linked by mistake. Modern address randomization is what makes a long track fail. This module does not try to defeat randomization beyond the still, short-gap case. A group is not an identity across days or across sites. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#rotating-addresses-collapsed-to-one-radio).
 
 ## M23. Occupancy
 
@@ -510,6 +513,48 @@ When a walk closes, a claimed radio that is the only catalog entry on its channe
 
 **Boundaries.** The fact sheet sent out uses names, security labels, the computed hours, and public support status. Full hardware addresses, coordinates, and host-scan paths are not in it. The cryptographic section is the Wi-Fi security label, the public support status, and FileVault when this Mac was included. It is not a reading of key establishment inside an archive. Writing the page requires an active paid account. Reading a stored page does not. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#place-record).
 
+## M32. Silent camera
+
+**Category.** Signal intelligence.
+
+**Populates.** A camera on one site, a silent clip, and one current still.
+
+**Inputs.** This Mac or this Android device's camera. The account has accepted the current terms. The site owner has confirmed a posted recording notice.
+
+**How it works.** Capture video for at most 15 seconds. Do not open a microphone, and do not add an audio track. Keep a copy on the device and store an encrypted copy on that account. Replace the current still so an aim check can see the field of view. A printable one-page notice can be posted until a permanent sign is up.
+
+**Output.** The clip, the still, and the camera row.
+
+**Boundaries.** No other account can read the clip or the still. Company access is the aim check: one still, logged with the person, the time, and the site. A bad aim turns that camera off until the owner confirms it was moved. There is no URL or stream ingest.
+
+## M33. Plate text
+
+**Category.** Signal intelligence.
+
+**Populates.** Plate characters, the time, and the camera, on that account.
+
+**Inputs.** Text read from a silent frame. The site's state, written by the server from the boundary center.
+
+**How it works.** Store the characters only when that state allows it. Maine, New Hampshire, and Connecticut stay off. Arkansas expires in 60 days. California and every other allowed state expire in 30 days. California storage also requires the published plate section of the privacy policy. Each read is logged.
+
+**Output.** The plate row and its expiry.
+
+**Boundaries.** Do not look up a registered owner, a VIN, or a motor-vehicle record. Do not copy the text to another site, another account, a webhook, the assistant, the read API, or the findings archive.
+
+## M34. On-site visit
+
+**Category.** Subject mapping.
+
+**Populates.** The cameras and times of one visit on one site.
+
+**Inputs.** Human presence times from M32. No face template and no appearance vector.
+
+**How it works.** Link times on cameras that belong to the same site when the gap is short and the day is the same. Store the camera ids and the times.
+
+**Output.** One visit row.
+
+**Boundaries.** The path ends at the site. It is not a face-geometry template and it is not an identity on another day or another site.
+
 ## Account boundary
 
 These rules apply to every module above. They are not a separate sensing feature.
@@ -520,6 +565,9 @@ These rules apply to every module above. They are not a separate sensing feature
 - M17 consent is separate. Owning an account does not consent to an owned-network inventory.
 - M18 never uploads the host report. An explicit opt-in may send the ids of open checklist items, and nothing else.
 - M24, M25, and M31, when they call an external language service, send the narrow excerpt defined in those modules and nothing else.
+- M32, M33, and M34 stay on the account that captured them. They are not sold, not combined across sites, and not sent to webhooks, the assistant, the read API, or the findings archive.
+- M32 records no audio and stores no face-geometry template. A camera stays off until the current terms are accepted and the site's recording notice is confirmed.
+- Disclosure of account records to a governmental entity requires a warrant. A preservation hold keeps named categories from deletion and does not send them.
 
 ## What is out of scope
 
@@ -527,3 +575,4 @@ These rules apply to every module above. They are not a separate sensing feature
 - Billing, seating, and entitlement, except where M25, M26, and the writing of M31 refuse to deliver without an active paid account. Pro is that paid account. It includes shared workspaces. Three viewers are included. Extra viewers and operators are separate quantities. The owner and each operator have one session, and that session stays on the network address where it started.
 - Transmitting in a licensed band, capturing cellular subscriber identity, demodulating cellular traffic, capturing Wi-Fi data frames, and testing credentials.
 - Identifying a person from a radio address. Subject modules emit a radio, a room, or a coarse body class only.
+- Recording audio, storing a face-geometry template, opening a camera by URL, and looking up a plate's registered owner.

@@ -39,6 +39,9 @@ contextBridge.exposeInMainWorld('wifiMapping', {
       })
     },
   },
+  camera: {
+    capture: (options: { seconds: number }) => ipcRenderer.invoke('camera:capture', options),
+  },
   occupancy: {
     start: (options: { allow: string[] }) => ipcRenderer.invoke('occupancy:start', options),
     stop: () => ipcRenderer.invoke('occupancy:stop'),

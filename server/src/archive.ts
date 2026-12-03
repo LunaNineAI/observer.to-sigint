@@ -203,6 +203,34 @@ export async function pruneRetention(db: Db): Promise<void> {
      WHERE finding_events.user_id = users.id
        AND finding_events.observed_at < now() - make_interval(days => users.review_retention_days)`,
   )
+  await db.query(
+    `DELETE FROM camera_clips AS clip
+     USING users
+     WHERE clip.user_id = users.id
+       AND clip.observed_at < now() - make_interval(days => users.observation_retention_days)
+       AND NOT EXISTS (
+         SELECT 1 FROM preservation_holds hold
+         WHERE hold.user_id = clip.user_id AND hold.ended_at IS NULL AND 'video' = ANY (hold.categories)
+       )`,
+  )
+  await db.query(
+    `DELETE FROM plate_reads AS plate
+     WHERE plate.expires_at < now()
+       AND NOT EXISTS (
+         SELECT 1 FROM preservation_holds hold
+         WHERE hold.user_id = plate.user_id AND hold.ended_at IS NULL AND 'plates' = ANY (hold.categories)
+       )`,
+  )
+  await db.query(
+    `DELETE FROM person_visits AS visit
+     USING users
+     WHERE visit.user_id = users.id
+       AND visit.started_at < now() - make_interval(days => users.observation_retention_days)
+       AND NOT EXISTS (
+         SELECT 1 FROM preservation_holds hold
+         WHERE hold.user_id = visit.user_id AND hold.ended_at IS NULL AND 'visits' = ANY (hold.categories)
+       )`,
+  )
 }
 
 const SCAN_PAGE = 200

@@ -38,6 +38,7 @@ interface ScannerModule {
   promptLocation(): void
   locationStatus(): string
   joinedNetwork?: () => { ssid?: string; bssid?: string } | null
+  captureSilent?: (seconds: number, callback: (json: string) => void) => void
 }
 
 interface NativeScan {
@@ -894,6 +895,36 @@ function registerIpc(): void {
     }
   })
   ipcMain.handle('wardrive:joined', () => readJoinedNetwork())
+  ipcMain.handle('camera:capture', async (_event, options: { seconds?: number }) => {
+    const current = loadScanner()
+    if (!current?.captureSilent) throw new Error('camera capture is unavailable')
+    const seconds = Math.min(15, Math.max(1, Math.round(options?.seconds ?? 8)))
+    const json = await new Promise<string>((resolve) => {
+      current.captureSilent!(seconds, resolve)
+    })
+    const parsed = JSON.parse(json) as {
+      error?: string
+      seconds?: number
+      videoBase64?: string
+      stillBase64?: string
+      seenAtMs?: number[]
+      plateText?: string[]
+    }
+    if (parsed.error) throw new Error(parsed.error)
+    if (!parsed.videoBase64) throw new Error('clip could not be opened')
+    const dir = join(app.getPath('userData'), 'silent-video')
+    mkdirSync(dir, { recursive: true })
+    const localPath = join(dir, `${randomUUID()}.mp4`)
+    writeFileSync(localPath, Buffer.from(parsed.videoBase64, 'base64'))
+    return {
+      seconds: parsed.seconds ?? seconds,
+      videoBase64: parsed.videoBase64,
+      stillBase64: parsed.stillBase64 ?? '',
+      seenAtMs: Array.isArray(parsed.seenAtMs) ? parsed.seenAtMs : [],
+      plateText: Array.isArray(parsed.plateText) ? parsed.plateText : [],
+      localPath,
+    }
+  })
   ipcMain.handle('wardrive:api-origin', () => apiOrigin())
   ipcMain.handle('wardrive:clear', async () => {
     running = false

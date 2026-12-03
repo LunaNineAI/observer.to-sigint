@@ -105,6 +105,36 @@ import {
   updateSite,
 } from './defender.js'
 import { buildAskExcerpt, type AskBluetoothRow, type AskWifiRow } from './askExcerpt.js'
+import {
+  applySiteRegion,
+  clipBytes,
+  closeHolds,
+  countSiteRows,
+  createCamera,
+  deleteSiteMedia,
+  isSuspended,
+  listCameras,
+  listClips,
+  listPlates,
+  listVisits,
+  logPlateAccess,
+  openHold,
+  openHoldCategories,
+  saveClip,
+  savePlate,
+  saveStill,
+  saveVisit,
+  setAimBlocked,
+  setRecordingSign,
+  stillBytes,
+  suspendAccount,
+  writeAimAudit,
+  type CameraRecord,
+  type ClipMeta,
+  type HoldCategory,
+  type PlateRecord,
+  type VisitRecord,
+} from './cameraStore.js'
 import { addPostalCode, postalCellKey, samePostalCell } from '../../shared/postal.js'
 import { openRows } from './security.js'
 import type {
@@ -1569,19 +1599,23 @@ export class Store {
     }
   }
 
-  async wipe(userId: string): Promise<void> {
+  async wipe(userId: string): Promise<string[]> {
+    const held = new Set(await openHoldCategories(this.db, userId))
     let cursor = '0'
     do {
       const [next, keys] = await this.redis.scan(cursor, 'MATCH', userKey(userId, '*'), 'COUNT', 200)
       cursor = next
       if (keys.length) await this.redis.del(...keys)
     } while (cursor !== '0')
-    await this.db.query('DELETE FROM networks WHERE user_id = $1', [userId])
-    await this.db.query('DELETE FROM devices WHERE user_id = $1', [userId])
-    await this.db.query('DELETE FROM cells WHERE user_id = $1', [userId])
-    await this.db.query('DELETE FROM applied_scans WHERE user_id = $1', [userId])
-    await this.db.query('DELETE FROM range_snapshot WHERE user_id = $1', [userId])
-    await wipePersonal(this.db, userId)
+    if (!held.has('radios')) {
+      await this.db.query('DELETE FROM networks WHERE user_id = $1', [userId])
+      await this.db.query('DELETE FROM devices WHERE user_id = $1', [userId])
+      await this.db.query('DELETE FROM cells WHERE user_id = $1', [userId])
+      await this.db.query('DELETE FROM applied_scans WHERE user_id = $1', [userId])
+      await this.db.query('DELETE FROM range_snapshot WHERE user_id = $1', [userId])
+    }
+    await wipePersonal(this.db, userId, held)
+    return [...held]
   }
 
   async consentFor(userId: string) {
@@ -1633,11 +1667,9 @@ export class Store {
       'SELECT id FROM orgs WHERE owner_user_id = $1 AND id <> $1',
       [userId],
     )
-    await this.wipe(userId)
-    await deleteUser(this.db, userId)
+    if ((await this.wipe(userId)).length === 0) await deleteUser(this.db, userId)
     for (const vault of vaults.rows) {
-      await this.wipe(vault.id)
-      await deleteUser(this.db, vault.id)
+      if ((await this.wipe(vault.id)).length === 0) await deleteUser(this.db, vault.id)
     }
   }
 
@@ -1674,7 +1706,99 @@ export class Store {
   }
 
   async deleteSite(userId: string, siteId: string) {
-    return deleteSite(this.db, userId, siteId)
+    const removed = await deleteSite(this.db, userId, siteId)
+    if (removed) await deleteSiteMedia(this.db, userId, siteId, new Set(await openHoldCategories(this.db, userId)))
+    return removed
+  }
+
+  async isSuspended(userId: string) {
+    return isSuspended(this.db, userId)
+  }
+
+  async suspendAccount(userId: string, byUserId: string, reason: string) {
+    await suspendAccount(this.db, userId, byUserId, reason)
+  }
+
+  async openHold(userId: string, categories: HoldCategory[]) {
+    return openHold(this.db, userId, categories)
+  }
+
+  async closeHolds(userId: string) {
+    return closeHolds(this.db, userId)
+  }
+
+  async countSiteRows(table: 'cameras' | 'camera_clips' | 'plate_reads' | 'person_visits', userId: string, siteId: string) {
+    return countSiteRows(this.db, table, userId, siteId)
+  }
+
+  async setRecordingSign(userId: string, siteId: string, posted: boolean) {
+    return setRecordingSign(this.db, userId, siteId, posted)
+  }
+
+  async applySiteRegion(userId: string, siteId: string, country: string | null, region: string | null) {
+    return applySiteRegion(this.db, userId, siteId, country, region)
+  }
+
+  async createCamera(userId: string, siteId: string, label: string, device: CameraRecord['device']) {
+    return createCamera(this.db, userId, siteId, label, device)
+  }
+
+  async cameras(userId: string, siteId: string | null) {
+    return listCameras(this.db, userId, siteId)
+  }
+
+  async setAimBlocked(userId: string, cameraId: string, blocked: boolean) {
+    return setAimBlocked(this.db, userId, cameraId, blocked)
+  }
+
+  async saveClip(userId: string, clip: ClipMeta, video: Uint8Array) {
+    await saveClip(this.db, userId, clip, video)
+  }
+
+  async clips(userId: string, siteId: string) {
+    return listClips(this.db, userId, siteId)
+  }
+
+  async clipBytes(userId: string, clipId: string) {
+    return clipBytes(this.db, userId, clipId)
+  }
+
+  async saveStill(userId: string, cameraId: string, jpeg: Uint8Array) {
+    await saveStill(this.db, userId, cameraId, jpeg)
+  }
+
+  async stillBytes(userId: string, cameraId: string) {
+    return stillBytes(this.db, userId, cameraId)
+  }
+
+  async savePlate(userId: string, plate: PlateRecord) {
+    await savePlate(this.db, userId, plate)
+  }
+
+  async plates(userId: string, siteId: string, actorId: string) {
+    return listPlates(this.db, userId, siteId, actorId)
+  }
+
+  async logPlateAccess(userId: string, actorId: string, siteId: string, action: 'list' | 'store') {
+    await logPlateAccess(this.db, userId, actorId, siteId, action)
+  }
+
+  async saveVisit(userId: string, visit: VisitRecord) {
+    await saveVisit(this.db, userId, visit)
+  }
+
+  async visits(userId: string, siteId: string) {
+    return listVisits(this.db, userId, siteId)
+  }
+
+  async writeAimAudit(audit: {
+    operatorUserId: string
+    userId: string
+    siteId: string
+    cameraId: string
+    outcome: 'look' | 'ok' | 'block'
+  }) {
+    await writeAimAudit(this.db, audit)
   }
 
   async dispositions(userId: string) {

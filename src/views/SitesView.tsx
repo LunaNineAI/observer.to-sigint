@@ -26,6 +26,7 @@ import {
   type SiteRecord,
 } from '../../shared/sites'
 import { ActivityRow, shortWhen } from '../ActivityRow'
+import { CameraPanel } from './CameraPanel'
 import { api } from '../api'
 import { track } from '../analytics'
 import { isDemoMode } from '../demo'
@@ -440,6 +441,7 @@ function SiteDetail({
           </div>
         )}
       </div>
+      <CameraPanel site={site} readOnly={readOnly} onSite={(next) => void onChange(next)} />
       {!readOnly && (
         <label>
           Re-walk every

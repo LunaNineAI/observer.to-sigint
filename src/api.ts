@@ -47,7 +47,49 @@ export interface Account {
   }
   profile: AccountProfile | null
   profileCompleted: boolean
+  suspended?: boolean
   owned?: OwnedConsent
+}
+
+export interface SiteCamera {
+  id: string
+  siteId: string
+  label: string
+  device: 'mac' | 'android'
+  aimBlocked: boolean
+  createdAt: string
+}
+
+export interface CameraDesk {
+  cameras: SiteCamera[]
+  signConfirmedAt: string | null
+  regionCode: string | null
+  plate: { allowed: boolean; retainDays: number | null; reason: string } | null
+}
+
+export interface SiteClip {
+  id: string
+  siteId: string
+  cameraId: string
+  observedAt: string
+  seconds: number
+}
+
+export interface SitePlate {
+  id: string
+  siteId: string
+  cameraId: string
+  text: string
+  observedAt: string
+  expiresAt: string
+}
+
+export interface SiteVisit {
+  id: string
+  siteId: string
+  startedAt: string
+  endedAt: string
+  points: { cameraId: string; at: string }[]
 }
 
 export interface LegalDocuments {
@@ -191,7 +233,10 @@ export const api = {
     request('/api/place', { method: 'POST', body: JSON.stringify(body) }).then((response) => response.json()),
   csv: async (): Promise<Blob> => request('/api/export.csv').then((response) => response.blob()),
   forensics: async (): Promise<Blob> => request('/api/export.md').then((response) => response.blob()),
-  reset: (): Promise<void> => request('/api/reset', { method: 'POST' }).then(() => undefined),
+  reset: async (): Promise<{ held: string[] }> => {
+    const body = await request('/api/reset', { method: 'POST' }).then((response) => response.json() as Promise<{ held?: string[] }>)
+    return { held: Array.isArray(body.held) ? body.held : [] }
+  },
   legal: async (): Promise<LegalDocuments> => request('/api/legal').then((response) => response.json()),
   acceptLegal: (body: { bornOn: string; tosVersion: string; privacyVersion: string }): Promise<void> =>
     request('/api/legal/accept', { method: 'POST', body: JSON.stringify(body) }).then(() => undefined),
@@ -221,6 +266,40 @@ export const api = {
   },
   deleteSite: (id: string): Promise<void> =>
     request('/api/sites/delete', { method: 'POST', body: JSON.stringify({ id }) }).then(() => undefined),
+  cameras: async (siteId: string): Promise<CameraDesk> =>
+    request(`/api/cameras?siteId=${encodeURIComponent(siteId)}`).then((response) => response.json()),
+  confirmRecordingSign: async (siteId: string, posted: boolean): Promise<SiteRecord> => {
+    const saved = await request('/api/cameras/sign', { method: 'POST', body: JSON.stringify({ siteId, posted }) }).then((response) => response.json() as Promise<{ site: SiteRecord }>)
+    return saved.site
+  },
+  createCamera: async (siteId: string, label: string, device: 'mac' | 'android'): Promise<SiteCamera> => {
+    const saved = await request('/api/cameras', { method: 'POST', body: JSON.stringify({ siteId, label, device }) }).then((response) => response.json() as Promise<{ camera: SiteCamera }>)
+    return saved.camera
+  },
+  uploadClip: async (body: { cameraId: string; seconds: number; observedAt: string; video: string; still: string }): Promise<{ clipId: string }> =>
+    request('/api/cameras/clip', { method: 'POST', body: JSON.stringify(body) }).then((response) => response.json()),
+  savePlate: async (body: { cameraId: string; text: string; observedAt: string }): Promise<void> => {
+    await request('/api/cameras/plate', { method: 'POST', body: JSON.stringify(body) })
+  },
+  saveVisit: async (points: { cameraId: string; at: string }[]): Promise<void> => {
+    await request('/api/cameras/visit', { method: 'POST', body: JSON.stringify({ points }) })
+  },
+  siteClips: async (siteId: string): Promise<SiteClip[]> => {
+    const body = await request(`/api/cameras/clips?siteId=${encodeURIComponent(siteId)}`).then((response) => response.json() as Promise<{ clips: SiteClip[] }>)
+    return body.clips
+  },
+  sitePlates: async (siteId: string): Promise<SitePlate[]> => {
+    const body = await request(`/api/cameras/plates?siteId=${encodeURIComponent(siteId)}`).then((response) => response.json() as Promise<{ plates: SitePlate[] }>)
+    return body.plates
+  },
+  siteVisits: async (siteId: string): Promise<SiteVisit[]> => {
+    const body = await request(`/api/cameras/visits?siteId=${encodeURIComponent(siteId)}`).then((response) => response.json() as Promise<{ visits: SiteVisit[] }>)
+    return body.visits
+  },
+  cameraMoved: async (cameraId: string): Promise<SiteCamera> => {
+    const saved = await request('/api/cameras/moved', { method: 'POST', body: JSON.stringify({ cameraId }) }).then((response) => response.json() as Promise<{ camera: SiteCamera }>)
+    return saved.camera
+  },
   occupantRooms: async (): Promise<OccupantRoom[]> => {
     const body = await request('/api/occupancy/rooms').then((response) => response.json() as Promise<{ rooms: OccupantRoom[] }>)
     return body.rooms

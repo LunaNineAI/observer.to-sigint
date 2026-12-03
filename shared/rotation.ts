@@ -18,6 +18,8 @@ const RANGE_SLACK_M = 8
 
 interface Sample {
   at: number
+  day: string
+  siteId: string | null
   rssi: number
   lat: number | null
   lon: number | null
@@ -70,6 +72,8 @@ function handoff(tracks: Track[], leftIndex: number, rightIndex: number): Edge |
   const head = later.samples[0]
   const gap = head.at - tail.at
   if (gap <= 0 || gap > GAP_MS) return null
+  if (tail.day !== head.day) return null
+  if (tail.siteId && head.siteId && tail.siteId !== head.siteId) return null
   if (!steady(earlier.samples) && !steady(later.samples)) return null
   const rssiDelta = Math.abs(tail.rssi - head.rssi)
   const allowance = gap <= 15_000 ? RSSI_HOLD_DB : gap <= 60_000 ? 6 : 4
@@ -107,6 +111,8 @@ export function findRotatingAddresses(history: ScenePing[]): RotationGroup[] {
       if (!network.bssid || !locallyAdministered(network.bssid)) continue
       remember(tracks, 'wifi', network.bssid, {
         at,
+        day: new Date(at).toISOString().slice(0, 10),
+        siteId: ping.siteId ?? null,
         rssi: network.rssi,
         lat: ping.lat,
         lon: ping.lon,
@@ -117,6 +123,8 @@ export function findRotatingAddresses(history: ScenePing[]): RotationGroup[] {
       if (device.addressType !== 'random' || !device.address) continue
       remember(tracks, 'bluetooth', device.address, {
         at,
+        day: new Date(at).toISOString().slice(0, 10),
+        siteId: ping.siteId ?? null,
         rssi: device.rssi,
         lat: ping.lat,
         lon: ping.lon,

@@ -27,6 +27,7 @@ import { asAccountProfile } from '../../shared/profile.js'
 import { anchorDraft, emptyAnchorOverlay, placedAnchor, rotatingBluetoothAddresses, solveAnchor } from '../../shared/anchor.js'
 import { mergeStationaryFixes } from '../../shared/stationary.js'
 import { requireOperatingAccount } from './access.js'
+import { handleAccountCamera, handleStaffCamera, stampSiteRegion } from './cameraRoutes.js'
 import { createApiToken, handleReadApi } from './readApi.js'
 import { changesFor } from './changes.js'
 import { findingsArchiveFor } from './findingsArchiveData.js'
@@ -244,6 +245,12 @@ function viewerBlocked(pathname: string): boolean {
     '/api/sites',
     '/api/sites/update',
     '/api/sites/delete',
+    '/api/cameras',
+    '/api/cameras/sign',
+    '/api/cameras/clip',
+    '/api/cameras/plate',
+    '/api/cameras/visit',
+    '/api/cameras/moved',
     '/api/occupancy',
     '/api/occupancy/rooms',
     '/api/occupancy/rooms/delete',
@@ -397,6 +404,10 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     const consent = await store.consentFor(user.id)
     if (!consent.accepted) throw new ApiError(403, 'consent required')
   }
+  const staffCamera = url.pathname.startsWith('/api/admin/') || url.pathname === '/api/cameras/aim'
+  const accountStatus = req.method === 'GET' && (url.pathname === '/api/me' || url.pathname === '/api/billing')
+  if (!staffCamera && !accountStatus && await store.isSuspended(user.id)) throw new ApiError(403, 'account is suspended')
+  if (await handleStaffCamera(store, user, req, res, url, readBody, send)) return
   if (req.method === 'GET' && (url.pathname === '/api/me' || url.pathname === '/api/billing')) {
     const consent = await store.consentFor(user.id)
     const alerts = await store.subscriptionFor(user.id)
@@ -427,6 +438,7 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
       owned: await store.ownedConsentFor(user.id),
       profile: profile.profile,
       profileCompleted: profile.completed,
+      suspended: await store.isSuspended(user.id),
     })
     return
   }
@@ -581,8 +593,8 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
   }
   if (req.method === 'POST' && url.pathname === '/api/reset') {
     if (scope.role !== 'owner') throw new ApiError(403, 'only the owner can delete this workspace')
-    await store.wipe(dataUser)
-    send(res, 200, { ok: true })
+    const held = await store.wipe(dataUser)
+    send(res, 200, { ok: true, held })
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/scans/batch') {
@@ -753,16 +765,18 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/sites') {
-    const site = await store.createSite(dataUser, JSON.parse(await readBody(req)) as unknown)
-    if (!site) throw new ApiError(400, 'site is invalid')
+    const created = await store.createSite(dataUser, JSON.parse(await readBody(req)) as unknown)
+    if (!created) throw new ApiError(400, 'site is invalid')
+    const site = await stampSiteRegion(store, dataUser, created.id)
     send(res, 200, { site })
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/sites/update') {
     const body = JSON.parse(await readBody(req)) as { id?: unknown }
     if (typeof body.id !== 'string' || !UUID.test(body.id)) throw new ApiError(400, 'site id is invalid')
-    const site = await store.updateSite(dataUser, body.id, body)
-    if (!site) throw new ApiError(404, 'site not found')
+    const updated = await store.updateSite(dataUser, body.id, body)
+    if (!updated) throw new ApiError(404, 'site not found')
+    const site = await stampSiteRegion(store, dataUser, updated.id)
     send(res, 200, { site })
     return
   }
@@ -773,6 +787,7 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     send(res, 200, { ok: true })
     return
   }
+  if (await handleAccountCamera(store, user.id, dataUser, req, res, url, readBody, send)) return
   if (req.method === 'GET' && url.pathname === '/api/occupancy/rooms') {
     send(res, 200, { rooms: await store.occupantRooms(dataUser) })
     return

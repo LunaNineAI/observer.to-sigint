@@ -1,6 +1,6 @@
 # Observer.to capability map
 
-Observer.to is a place-scoped observer. A Mac or Android scanner records public wireless beacons and the phone or Mac's own position, uploads those scans to an account, and the browser turns them into a map, a site record, and a review. It does not join other people's networks, capture data frames, or read subscriber identity.
+Observer.to is a place-scoped observer. A Mac or Android scanner records public wireless beacons and the phone or Mac's own position, uploads those scans to an account, and the browser turns them into a map, a site record, and a review. After the current terms and a posted recording notice, the same device can record silent video on that site. It does not join other people's networks, capture data frames, record audio, or read subscriber identity.
 
 The four groups below are the capabilities in this checkout: signal intelligence, network mapping, subject mapping, and analysis. Each entry names the relevant files, how the mechanism works, and why it works. Shared hardware and software dependencies are listed once, then called out again where a capability needs something the others do not. A polish ranking is at the end.
 
@@ -327,6 +327,12 @@ Files: `shared/score.ts`, `server/src/scores.ts`, `server/src/score.test.ts`.
 
 Points come from new access points, new cells, distance walked, driven, or flown, a completed site walk, recording a model and firmware, and closing a finding. Daily motion points are capped. Bluetooth is worth zero. Titles run from Observer to Pilot. The score is an incentive to resurvey, not a sensor.
 
+### Silent camera, plate text, and on-site visits
+
+Files: `shared/cameras.ts`, `shared/plates.ts`, `server/src/cameraStore.ts`, `server/src/cameraRoutes.ts`, `macos/addon/camera.mm`, `android/app/src/main/java/com/wifimapping/app/SilentCapture.kt`, `src/views/CameraPanel.tsx`, `site/app/recording/page.tsx`.
+
+A camera is this Mac or this phone. It records silent video only after the current terms are accepted and the site owner confirms a posted recording notice. A one-page sheet at `/recording` can be printed until a permanent sign is up. Clips and the current still are encrypted on that account. Another account cannot read them. Plate text follows the site state the server geocodes: off in Maine, New Hampshire, and Connecticut, 60 days in Arkansas, and 30 days elsewhere it is allowed. There is no registered-owner lookup. A visit stores camera ids and times for one site and one day. It does not store a face template. Operating accounts can open the current still for an aim check, log the look, and block the camera. They can suspend an account and place a preservation hold. A hold skips deletion for the named categories and does not export them. Webhooks, questions, the read API, and the findings archive do not receive this data.
+
 ### Demo, replay, and sessions
 
 Files: `src/demoData.ts`, `src/demo.ts`, `shared/replay.ts`, `src/sessionPresence.ts`, `server/src/sessionSweep.ts`, `server/src/demo.test.ts`.
@@ -365,6 +371,7 @@ Demo mode is a fixed catalog so the UI can be shown with no radio. Replay keeps 
 | Analysis | Dispositions |
 | Analysis | Search |
 | Analysis | Reputation score |
+| Signal intelligence | Silent camera, plate text, and on-site visits |
 | Analysis | Demo, replay, and sessions |
 
 ## Ranked from most polished to least

@@ -71,6 +71,7 @@ export async function updateSite(db: Db, userId: string, siteId: string, value: 
   if (!draft) return null
   const existing = (await listSites(db, userId)).find((site) => site.id === siteId)
   if (!existing) return null
+  const boundaryChanged = JSON.stringify(existing.boundary) !== JSON.stringify(draft.boundary)
   const site: SiteRecord = {
     ...existing,
     name: draft.name,
@@ -79,6 +80,9 @@ export async function updateSite(db: Db, userId: string, siteId: string, value: 
     advertiserClaims: draft.advertiserClaims ?? existing.advertiserClaims,
     walkEveryDays: draft.walkEveryDays ?? existing.walkEveryDays,
     floor: draft.floor ?? existing.floor,
+    recordingSignConfirmedAt: existing.recordingSignConfirmedAt ?? null,
+    countryCode: boundaryChanged ? null : existing.countryCode ?? null,
+    regionCode: boundaryChanged ? null : existing.regionCode ?? null,
   }
   await saveSite(db, userId, site)
   return site

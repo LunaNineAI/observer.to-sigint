@@ -688,6 +688,22 @@ assert.equal(wifiRotated.length, 1)
 assert.equal(wifiRotated[0].kind, 'wifi')
 assert.deepEqual(wifiRotated[0].addresses, ['da:00:00:00:00:01', 'da:00:00:00:00:02'])
 
+const otherSite = findRotatingAddresses([
+  ping({ observedAt: '2026-01-01T00:00:00.000Z', siteId: 'site-a', networks: [{ bssid: 'da:00:00:00:00:11', ssid: 'Phone', rssi: -60 }] }),
+  ping({ observedAt: '2026-01-01T00:00:01.000Z', siteId: 'site-a', networks: [{ bssid: 'da:00:00:00:00:11', ssid: 'Phone', rssi: -61 }] }),
+  ping({ observedAt: '2026-01-01T00:00:02.000Z', siteId: 'site-b', networks: [{ bssid: 'da:00:00:00:00:12', ssid: 'Phone', rssi: -62 }] }),
+  ping({ observedAt: '2026-01-01T00:00:03.000Z', siteId: 'site-b', networks: [{ bssid: 'da:00:00:00:00:12', ssid: 'Phone', rssi: -63 }] }),
+])
+assert.equal(otherSite.length, 0)
+
+const nextDay = findRotatingAddresses([
+  ping({ observedAt: '2026-01-01T23:59:58.000Z', networks: [{ bssid: 'da:00:00:00:00:21', ssid: 'Phone', rssi: -60 }] }),
+  ping({ observedAt: '2026-01-01T23:59:59.000Z', networks: [{ bssid: 'da:00:00:00:00:21', ssid: 'Phone', rssi: -61 }] }),
+  ping({ observedAt: '2026-01-02T00:00:00.000Z', networks: [{ bssid: 'da:00:00:00:00:22', ssid: 'Phone', rssi: -62 }] }),
+  ping({ observedAt: '2026-01-02T00:00:01.000Z', networks: [{ bssid: 'da:00:00:00:00:22', ssid: 'Phone', rssi: -63 }] }),
+])
+assert.equal(nextDay.length, 0)
+
 const jumped = findRotatingAddresses([
   ping({ observedAt: '2026-01-01T00:00:00.000Z', devices: [radio('aa:bb:cc:00:00:21', -50)] }),
   ping({ observedAt: '2026-01-01T00:00:01.000Z', devices: [radio('aa:bb:cc:00:00:21', -51)] }),

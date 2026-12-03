@@ -197,6 +197,7 @@ export function AccountBar({ account: incoming, onErase }: { account: Account; o
         <button type="button" aria-expanded={open} aria-controls="account-panel" onClick={() => setOpen((value) => !value)}>Account</button>
         <button type="button" onClick={() => void signOut()}>Sign out</button>
       </div>
+      {account.suspended && <p className="warn">This account is suspended.</p>}
       {open && (
         <div className="account-panel" id="account-panel">
           <WorkspaceControls account={account} />

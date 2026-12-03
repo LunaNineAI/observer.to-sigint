@@ -372,43 +372,54 @@ export async function askExcerpt(
   return lines(chosen.map((row) => [row.ssid, row.country, row.region ?? row.state, row.locality ?? row.city, row.postal ?? row.zip, row.security, row.channel].filter(Boolean).join(' ')))
 }
 
-export async function wipePersonal(db: Db, userId: string): Promise<void> {
-  await db.query(
-    `UPDATE users
-     SET owned_addresses = false, owned_details = false, anchor_payload = NULL, anchor_nonce = NULL
-     WHERE id = $1`,
-    [userId],
-  )
-  for (const table of [
-    'device_profiles',
-    'lan_hosts',
-    'dns_queries',
-    'wifi_places',
-    'bluetooth_places',
-    'bookmarks',
-    'sites',
-    'finding_events',
-    'dispositions',
-    'reviews',
-    'place_records',
-    'lan_previous',
-    'lan_changes',
-    'lan_saved',
-    'lan_inventories',
-    'critical_alerts',
-    'scans',
-    'scanners',
-    'tombstones',
-    'site_walks',
-    'labels',
-    'questions',
-    'score_events',
-    'observer_scores',
-    'occupant_alerts',
-    'occupant_rooms',
-    'occupant_settings',
-  ]) {
-    await db.query(`DELETE FROM ${table} WHERE user_id = $1`, [userId])
+export async function wipePersonal(db: Db, userId: string, held: ReadonlySet<string> = new Set()): Promise<void> {
+  if (!held.has('radios')) {
+    await db.query(
+      `UPDATE users
+       SET owned_addresses = false, owned_details = false, anchor_payload = NULL, anchor_nonce = NULL
+       WHERE id = $1`,
+      [userId],
+    )
+  }
+  const groups: [string, string[]][] = [
+    ['radios', [
+      'device_profiles',
+      'lan_hosts',
+      'dns_queries',
+      'wifi_places',
+      'bluetooth_places',
+      'bookmarks',
+      'sites',
+      'finding_events',
+      'dispositions',
+      'reviews',
+      'place_records',
+      'lan_previous',
+      'lan_changes',
+      'lan_saved',
+      'lan_inventories',
+      'critical_alerts',
+      'scans',
+      'scanners',
+      'tombstones',
+      'site_walks',
+      'labels',
+      'questions',
+      'score_events',
+      'observer_scores',
+      'occupant_alerts',
+      'occupant_rooms',
+      'occupant_settings',
+    ]],
+    ['video', ['cameras', 'camera_stills', 'camera_clips']],
+    ['plates', ['plate_reads', 'plate_access']],
+    ['visits', ['person_visits']],
+  ]
+  for (const [category, tables] of groups) {
+    if (held.has(category)) continue
+    for (const table of tables) {
+      await db.query(`DELETE FROM ${table} WHERE user_id = $1`, [userId])
+    }
   }
 }
 

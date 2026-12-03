@@ -700,7 +700,10 @@ static Napi::Value JoinedNetwork(const Napi::CallbackInfo &info) {
   return result;
 }
 
+void RegisterCamera(Napi::Env env, Napi::Object exports);
+
 Napi::Object Init(Napi::Env env, Napi::Object exports) {
+  RegisterCamera(env, exports);
   exports.Set("start", Napi::Function::New(env, Start));
   exports.Set("stop", Napi::Function::New(env, Stop));
   exports.Set("setPeriod", Napi::Function::New(env, SetPeriod));
