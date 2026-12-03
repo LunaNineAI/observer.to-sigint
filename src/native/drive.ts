@@ -22,6 +22,7 @@ export interface SilentClip {
 interface WardrivePlugin {
   startDrive(options: { apiUrl: string; token: string }): Promise<void>
   stopDrive(): Promise<void>
+  setSession(options: { token: string }): Promise<void>
   setKeep(options: { keep: boolean; apiUrl: string; token: string }): Promise<{ keep: boolean }>
   keepStatus(): Promise<{ keep: boolean }>
   getStatus(): Promise<DriveStatus>
@@ -59,6 +60,10 @@ class WardriveWeb extends WebPlugin implements WardrivePlugin {
 
   async stopDrive(): Promise<void> {
     this.running = false
+  }
+
+  async setSession(_options: { token: string }): Promise<void> {
+    return undefined
   }
 
   async setKeep(): Promise<{ keep: boolean }> {
@@ -159,6 +164,10 @@ class WardriveMac extends WebPlugin {
 
   stopDrive(): Promise<void> {
     return this.bridge.stopDrive()
+  }
+
+  setSession(_options: { token: string }): Promise<void> {
+    return Promise.resolve()
   }
 
   setKeep(options: { keep: boolean; apiUrl: string; token: string }): Promise<{ keep: boolean }> {

@@ -22,6 +22,10 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.location.Location
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
@@ -49,6 +53,10 @@ class WardriveService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var apiUrl = ""
     private var token = ""
+    private var accountId = ""
+    private var recorderAccount = ""
+    private var authParked = false
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var speedMps: Double? = null
     private var periodMs = 1_000L
     private var throttleUntil = 0L
@@ -75,6 +83,11 @@ class WardriveService : Service() {
     }
 
     private val scanTask = Runnable { requestScan() }
+    private val retryTask = Runnable {
+        if (!authParked && token.isNotBlank() && ::outbox.isInitialized && outbox.countUnuploaded() > 0) {
+            Thread { flush() }.start()
+        }
+    }
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             val updated = intent.getBooleanExtra(WifiManager.EXTRA_RESULTS_UPDATED, false)
@@ -90,13 +103,51 @@ class WardriveService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        apiUrl = intent?.getStringExtra(EXTRA_API_URL) ?: apiUrl
-        token = intent?.getStringExtra(EXTRA_TOKEN) ?: token
+        val saved = DriveCredentials(this).read()
+        if (intent?.action == ACTION_SET_SESSION) {
+            if (!resumeOnRestart && !saved.running) {
+                startForeground(NOTIFICATION_ID, notification(), foregroundTypes())
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            restore(saved)
+            resumeOnRestart = true
+            ensureStarted()
+            applySession(intent.getStringExtra(EXTRA_TOKEN) ?: "")
+            return START_STICKY
+        }
+        apiUrl = textOrSaved(intent?.getStringExtra(EXTRA_API_URL), saved.apiUrl)
+        token = textOrSaved(intent?.getStringExtra(EXTRA_TOKEN), saved.token)
+        accountId = saved.accountId
+        recorderAccount = saved.recorderAccount
+        if (intent == null && !saved.running) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (apiUrl.isBlank() || !apiUrl.startsWith("https://")) {
             stopSelf()
             return START_NOT_STICKY
         }
+        val sub = DriveCredentials.accountIdFromToken(token)
+        if (accountId.isBlank() && sub.isNotBlank()) accountId = sub
+        if (sub.isNotBlank()) recorderAccount = sub
+        authParked = token.isBlank()
+        resumeOnRestart = true
+        persistDrive()
+        ensureStarted()
+        return START_STICKY
+    }
+
+    private fun restore(saved: DriveCredentials.Saved) {
+        if (apiUrl.isBlank()) apiUrl = saved.apiUrl
+        if (token.isBlank()) token = saved.token
+        if (accountId.isBlank()) accountId = saved.accountId
+        if (recorderAccount.isBlank()) recorderAccount = saved.recorderAccount
+    }
+
+    private fun ensureStarted() {
         startForeground(NOTIFICATION_ID, notification(), foregroundTypes())
+        watchNetwork()
         if (!::outbox.isInitialized) {
             driveId = UUID.randomUUID().toString()
             outbox = Outbox(this)
@@ -119,11 +170,69 @@ class WardriveService : Service() {
             updateStatus("Drive is running")
             requestScan()
         }
-        return START_STICKY
+    }
+
+    private fun textOrSaved(extra: String?, saved: String): String {
+        if (extra == null) return saved
+        return extra.trim()
+    }
+
+    private fun persistDrive() {
+        DriveCredentials(this).write(
+            DriveCredentials.Saved(apiUrl, token, accountId, recorderAccount, resumeOnRestart),
+        )
+    }
+
+    private fun applySession(next: String) {
+        if (!running && apiUrl.isBlank()) return
+        if (next.isBlank()) {
+            authParked = true
+            token = ""
+            persistDrive()
+            updateStatus(waitingStatus())
+            return
+        }
+        val sub = DriveCredentials.accountIdFromToken(next)
+        if (sub.isBlank()) return
+        val owner = recorderAccount.ifBlank { accountId }
+        if (owner.isNotBlank() && sub != owner) return
+        token = next
+        if (accountId.isBlank()) accountId = sub
+        if (recorderAccount.isBlank()) recorderAccount = sub
+        authParked = false
+        resumeOnRestart = true
+        persistDrive()
+        handler.removeCallbacks(retryTask)
+        Thread { flush() }.start()
+    }
+
+    private fun watchNetwork() {
+        if (networkCallback != null) return
+        val manager = getSystemService(ConnectivityManager::class.java) ?: return
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .build()
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                if (!authParked && token.isNotBlank()) Thread { flush() }.start()
+            }
+        }
+        networkCallback = callback
+        manager.registerNetworkCallback(request, callback)
+    }
+
+    private fun scheduleRetry() {
+        handler.removeCallbacks(retryTask)
+        handler.postDelayed(retryTask, 15_000L)
     }
 
     override fun onDestroy() {
         handler.removeCallbacks(scanTask)
+        handler.removeCallbacks(retryTask)
+        networkCallback?.let { callback ->
+            getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(callback)
+        }
+        networkCallback = null
         locationCallback?.let {
             LocationServices.getFusedLocationProviderClient(this).removeLocationUpdates(it)
         }
@@ -268,15 +377,18 @@ class WardriveService : Service() {
         body.put("cellOn", radios.second.let { cells ->
             (0 until cells.length()).any { index -> cells.getJSONObject(index).optBoolean("registered") }
         })
+        val owner = recorderAccount.ifBlank { accountId }
+        if (owner.isNotBlank()) body.put("accountId", owner)
         synchronized(Outbox.lock) {
             if (!running || !uploadsOpen || Outbox.generation != generation) return
             outbox.append(body)
         }
         WardrivePlugin.emitScanQueued()
-        if (hearsSaved(networks)) {
+        if (!authParked && token.isNotBlank() && hearsSaved(networks)) {
             Thread { flush() }.start()
         } else {
             updateStatus(waitingStatus())
+            if (!authParked && token.isNotBlank()) scheduleRetry()
         }
     }
 
@@ -300,26 +412,36 @@ class WardriveService : Service() {
         }
         flushActive = true
         var accepted = 0
+        var failed = false
         try {
             var again = true
-            while (again) {
+            while (again && !authParked) {
                 synchronized(this) { flushAgain = false }
                 val generation = Outbox.generation
                 val pending = outbox.unuploaded()
                 val uploadedIds = mutableListOf<String>()
                 val synced = mutableListOf<String>()
-                var failed = false
+                failed = false
                 for (body in pending) {
                     if (!uploadsOpen) {
                         failed = true
                         break
                     }
-                    val response = postScan(body)
-                    if (response == null) {
+                    if (!canUpload(body)) continue
+                    val response = postScan(uploadJson(body))
+                    if (response.status == 401) {
+                        authParked = true
+                        token = ""
+                        persistDrive()
                         failed = true
                         break
                     }
-                    notifyEvilTwins(response)
+                    val saved = response.body
+                    if (saved == null) {
+                        failed = true
+                        break
+                    }
+                    notifyEvilTwins(saved)
                     uploadedIds += body.getString("scanId")
                     val networks = body.optJSONArray("networks")
                     if (networks != null) {
@@ -354,30 +476,49 @@ class WardriveService : Service() {
         } else if (outbox.countUnuploaded() > 0) {
             updateStatus(waitingStatus())
         }
+        if (failed && !authParked && token.isNotBlank()) scheduleRetry()
+    }
+
+    private fun canUpload(body: JSONObject): Boolean {
+        val sub = DriveCredentials.accountIdFromToken(token)
+        if (sub.isBlank()) return false
+        val owner = body.optString("accountId").ifBlank { accountId }
+        return owner.isNotBlank() && owner == sub
+    }
+
+    private fun uploadJson(body: JSONObject): JSONObject {
+        val copy = JSONObject(body.toString())
+        copy.remove("uploaded")
+        copy.remove("accountId")
+        return copy
     }
 
     private fun waitingStatus(): String {
-        val count = outbox.countUnuploaded()
+        val count = if (::outbox.isInitialized) outbox.countUnuploaded() else 0
+        if (count == 0) return if (running) "Drive is running" else message
         val noun = if (count == 1) "scan" else "scans"
         val pronoun = if (count == 1) "It" else "They"
-        return "$count $noun on this device. $pronoun will sync when a saved network is in range."
+        val whenText = if (authParked || token.isBlank()) "this account is signed in" else "the device is online"
+        return "$count $noun on this device. $pronoun will sync when $whenText."
     }
 
-    private fun postScan(body: JSONObject): JSONObject? {
-        if (token.isBlank()) return null
+    private class UploadResult(val body: JSONObject?, val status: Int)
+
+    private fun postScan(body: JSONObject): UploadResult {
+        if (token.isBlank() || authParked) return UploadResult(null, 0)
         val connection = (URL("${apiUrl.trimEnd('/')}/api/scans").openConnection() as HttpsURLConnection)
         return try {
             connection.requestMethod = "POST"
             connection.setRequestProperty("Authorization", "Bearer $token")
             connection.setRequestProperty("Content-Type", "application/json")
             connection.doOutput = true
-            connection.outputStream.use { it.write(body.toString().toByteArray()) }
+            connection.outputStream.use { it.write(uploadJson(body).toString().toByteArray()) }
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            if (code == HttpURLConnection.HTTP_OK) JSONObject(text) else null
+            if (code == HttpURLConnection.HTTP_OK) UploadResult(JSONObject(text), code) else UploadResult(null, code)
         } catch (_: Exception) {
-            null
+            UploadResult(null, 0)
         } finally {
             connection.disconnect()
         }
@@ -481,6 +622,9 @@ class WardriveService : Service() {
     companion object {
         const val EXTRA_API_URL = "apiUrl"
         const val EXTRA_TOKEN = "token"
+        const val ACTION_SET_SESSION = "observer.setSession"
+
+        @Volatile var resumeOnRestart = false
         private const val CHANNEL_ID = "wardrive"
         private const val ALERT_CHANNEL_ID = "site-alerts"
         private const val NOTIFICATION_ID = 41

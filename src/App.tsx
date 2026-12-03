@@ -76,10 +76,6 @@ function syncingNote(text: string): boolean {
   return text.startsWith('Syncing.')
 }
 
-function serverUnreachable(message: string): boolean {
-  return /ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|ETIMEDOUT|ECONNRESET|Failed to fetch|NetworkError|socket hang up|fetch failed|Internal Server Error/i.test(message)
-}
-
 function driveError(reason: unknown): string {
   const raw = reason instanceof Error ? reason.message : 'The drive could not start'
   return raw.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '')
@@ -108,8 +104,6 @@ export function App() {
   const remoteLoaded = useRef(false)
   const searchQueryRef = useRef(searchQuery)
   searchQueryRef.current = searchQuery
-  const [eraseStep, setEraseStep] = useState<0 | 1 | 2>(0)
-  const [erasing, setErasing] = useState(false)
   const [dispositions, setDispositions] = useState<Disposition[]>([])
   const [arrivals, setArrivals] = useState<SiteArrival[]>([])
   const [sites, setSites] = useState<SiteRecord[]>([])
@@ -125,7 +119,7 @@ export function App() {
     { id: 'record', label: 'Record' },
     ...(macApp ? [{ id: 'mac' as const, label: 'This Mac' }] : []),
   ]
-  const { nameFor, nameForGroup, draftFor, rename, clear } = useLabels()
+  const { nameFor, nameForGroup, draftFor, rename } = useLabels()
   const account = useAccount()
   const [anchor, setAnchor] = useState<StoredAnchor | null>(null)
   const [anchorOpen, setAnchorOpen] = useState(false)
@@ -566,66 +560,6 @@ export function App() {
     }
   }
 
-  async function eraseAll() {
-    setErasing(true)
-    setError('')
-    let serverMissed = false
-    let heldRecords = false
-    try {
-      const run = queue.current.then(async () => {
-        const saved = await Wardrive.getLocalCatalog()
-        const status = await Wardrive.getStatus()
-        if (status.running) await Wardrive.stopDrive()
-        await Wardrive.clearLocal()
-        if (!sessionToken()) return true
-        try {
-          const reset = await api.reset()
-          heldRecords = reset.held.length > 0
-          return false
-        } catch (error) {
-          const message = error instanceof Error ? error.message : ''
-          if (serverUnreachable(message)) return true
-          await Wardrive.replaceLocal({
-            catalog: saved.catalog ?? '',
-            journal: saved.journal ?? '[]',
-          }).catch(() => undefined)
-          throw error
-        }
-      })
-      queue.current = run.then(() => undefined, () => undefined)
-      serverMissed = await run
-    } catch (reason: unknown) {
-      setRunning(false)
-      const raw = reason instanceof Error ? reason.message : ''
-      await refresh('pull').catch(() => undefined)
-      setError(raw && !serverUnreachable(raw) ? raw : 'Saved data could not be deleted. Nothing was removed.')
-      return
-    } finally {
-      setErasing(false)
-    }
-    clear()
-    setRunning(false)
-    setFocus(null)
-    setSyncedCount(0)
-    setEraseStep(0)
-    if (!serverMissed && sessionToken()) {
-      anchorAsked.current = false
-      const next = await api.anchor().catch(() => null)
-      if (next) setAnchor(next)
-    }
-    track('account_reset', { server: !serverMissed })
-    setNote(heldRecords
-      ? 'Some records are under a retention hold and were not deleted.'
-      : serverMissed
-        ? sessionToken()
-          ? 'Saved data on this device was deleted. The server was not running, so any copy there is still stored.'
-          : 'Saved data on this device was deleted.'
-        : 'All saved data was deleted.')
-    await refresh(serverMissed ? 'local' : 'pull').catch((reason: unknown) => {
-      setError(reason instanceof Error ? reason.message : 'The catalog is unavailable')
-    })
-  }
-
   async function saveJoinedSite(placed: StoredAnchor, floor: number | null) {
     if (placed.status !== 'placed' || placed.lat == null || placed.lon == null || placed.deviceLat == null || placed.deviceLon == null || !placed.bssid) return
     const bssid = placed.bssid.toLowerCase()
@@ -686,10 +620,7 @@ export function App() {
           <ThemeSelect />
         </div>
         {account && (
-          <AccountBar
-            account={account}
-            onErase={demo || eraseStep > 0 ? undefined : () => setEraseStep(1)}
-          />
+          <AccountBar account={account} />
         )}
         {demo ? (
           <p className="note">This is a sample walk. Drives and deletion are off.</p>
@@ -728,28 +659,6 @@ export function App() {
           </div>
         )}
       </header>}
-      {eraseStep > 0 && (
-        <section className="confirm" role="alertdialog" aria-labelledby="erase-title">
-          <div>
-            <h2 id="erase-title">{eraseStep === 1 ? 'Delete all saved data?' : 'Delete everything permanently?'}</h2>
-            <p>
-              {eraseStep === 1
-                ? 'This removes every saved network, scan, device, cell, and custom name on this device and on the server.'
-                : 'There is no undo. The catalog will be empty, and a running drive will stop.'}
-            </p>
-          </div>
-          <div className="actions">
-            <button type="button" onClick={() => setEraseStep(0)} disabled={erasing}>Cancel</button>
-            {eraseStep === 1 ? (
-              <button type="button" className="danger" onClick={() => setEraseStep(2)}>Continue</button>
-            ) : (
-              <button type="button" className="danger" onClick={() => void eraseAll()} disabled={erasing}>
-                {erasing ? 'Deleting…' : 'Delete everything'}
-              </button>
-            )}
-          </div>
-        </section>
-      )}
       {!embed && <section className="status">
         <span>Speed {range?.speedMps ?? 'unknown'} m/s</span>
         <span>Dwell {range ? range.dwellSeconds.toFixed(1) : '…'} s</span>

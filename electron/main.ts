@@ -8,6 +8,7 @@ import { request as httpsRequest } from 'node:https'
 import { app, BrowserWindow, ipcMain, nativeImage, Notification, powerSaveBlocker } from 'electron'
 import { heardRadios, sweepFromNative } from '../shared/channel.js'
 import { scanPeriodFor } from '../shared/dwell.js'
+import { accountIdFromToken, afterUpload, scansForToken } from '../shared/driveSync.js'
 import { packScanBatches } from '../shared/scanBatch.js'
 import { CatalogStore, type StoredScan } from './catalog'
 import { scanThisMac } from './hostScan'
@@ -86,6 +87,7 @@ let chain = Promise.resolve()
 let serverClose: (() => Promise<void>) | null = null
 let apiAgent: Agent | null = null
 let rendererToken = ''
+let authParked = false
 let drainTimer: ReturnType<typeof setTimeout> | null = null
 let endingSession = false
 let allowQuit = false
@@ -165,11 +167,61 @@ function signedInToken(): string {
 }
 
 function uploadToken(): string {
+  if (authParked) return ''
   return signedInToken() || token.trim()
 }
 
 function uploadOrigin(): string {
   return apiUrl.startsWith('https://') ? apiUrl : apiOrigin()
+}
+
+function ownedPending(): Promise<number> {
+  const auth = uploadToken()
+  return exclusive(() => scansForToken(store.unuploaded(), accountIdFromToken(auth), store.accountId()).length)
+}
+
+async function acceptRendererToken(next: string): Promise<void> {
+  rendererToken = next.trim()
+  if (!rendererToken) {
+    authParked = true
+    clearDrain()
+    const waiting = await exclusive(() => store.unuploaded().length).catch(() => 0)
+    if (waiting > 0 && !permissionNotice(message)) {
+      message = pendingStatus(waiting)
+      window?.webContents.send('wardrive:queued', {})
+    }
+    return
+  }
+  const sub = accountIdFromToken(rendererToken)
+  if (!sub) {
+    authParked = true
+    clearDrain()
+    return
+  }
+  const decision = await exclusive(() => {
+    const owner = store.accountId()
+    return {
+      owner,
+      recorder: store.recorderAccount(),
+      mine: store.unuploaded().some((scan) => (scan.accountId || owner) === sub),
+    }
+  })
+  if (decision.owner && decision.owner !== sub && !decision.mine) {
+    authParked = true
+    clearDrain()
+    return
+  }
+  await exclusive(() => {
+    if (!store.accountId()) store.setAccountId(sub)
+    if (running && (!store.recorderAccount() || store.recorderAccount() === sub)) store.setRecorder(sub)
+  })
+  if (!token || accountIdFromToken(token) === sub) token = rendererToken
+  const prefs = readSensor()
+  if (prefs.keep && (!prefs.token || accountIdFromToken(prefs.token) === sub)) {
+    writeSensor({ keep: true, apiUrl: prefs.apiUrl || apiUrl, token: rendererToken })
+  }
+  authParked = false
+  scheduleDrain()
 }
 
 function clearDrain(): void {
@@ -179,7 +231,7 @@ function clearDrain(): void {
 }
 
 function scheduleDrain(delayMs = 0): void {
-  if (!uploadToken()) {
+  if (authParked || !uploadToken()) {
     clearDrain()
     return
   }
@@ -222,8 +274,11 @@ function beginDrive(nextUrl: string, nextToken: string): void {
   if (!scanner) throw new Error('The Wi-Fi scanner is unavailable')
   apiUrl = nextUrl
   token = nextToken
+  authParked = false
   promptedLocationStatus = null
   running = true
+  const accountId = accountIdFromToken(nextToken)
+  if (accountId) store.setRecorder(accountId)
   driveId = randomUUID()
   lastSpeed = null
   message = 'Scanning nearby networks.'
@@ -597,9 +652,10 @@ function postJson(path: string, body: unknown, timeoutMs: number): Promise<Uploa
   })
 }
 
-function scanBody(scan: StoredScan): Omit<StoredScan, 'uploaded'> {
-  const { uploaded, ...body } = scan
+function scanBody(scan: StoredScan): Omit<StoredScan, 'uploaded' | 'accountId'> {
+  const { uploaded, accountId, ...body } = scan
   void uploaded
+  void accountId
   return body
 }
 
@@ -616,6 +672,12 @@ async function deliverBatches(batches: StoredScan[][], revision: number): Promis
     if (!batch) break
     const result = await postJson('/api/scans/batch', { scans: batch.map(scanBody) }, 60000)
     if (!result.reply) {
+      const followup = afterUpload(result.status)
+      if (followup.parkToken) {
+        authParked = true
+        clearDrain()
+        return { ok: false, accepted }
+      }
       if (retryableStatus(result.status) && batch.length > 1) {
         const mid = Math.ceil(batch.length / 2)
         queue.unshift(batch.slice(0, mid), batch.slice(mid))
@@ -650,6 +712,14 @@ async function deliverBatches(batches: StoredScan[][], revision: number): Promis
 }
 
 async function flush(): Promise<void> {
+  if (authParked) {
+    const waiting = await exclusive(() => store.unuploaded().length)
+    if (waiting > 0 && !permissionNotice(message)) {
+      message = pendingStatus(waiting)
+      window?.webContents.send('wardrive:queued', {})
+    }
+    return
+  }
   if (flushing) {
     flushAgain = true
     return
@@ -658,13 +728,22 @@ async function flush(): Promise<void> {
   let accepted = 0
   try {
     let again = true
-    while (again && !forceQuit) {
+    while (again && !forceQuit && !authParked) {
       flushAgain = false
-      const pending = await exclusive(() => ({ items: store.unuploaded(), revision: store.revision }))
-      if (pending.items.length > 0 && !permissionNotice(message)) {
-        message = syncingStatus(pending.items.length)
+      const pending = await exclusive(() => {
+        const waiting = store.unuploaded()
+        const auth = uploadToken()
+        return {
+          items: scansForToken(waiting, accountIdFromToken(auth), store.accountId()),
+          revision: store.revision,
+          waiting: waiting.length,
+        }
+      })
+      if (pending.waiting > 0 && !permissionNotice(message)) {
+        message = pending.items.length > 0 ? syncingStatus(pending.items.length) : pendingStatus(pending.waiting)
         window?.webContents.send('wardrive:queued', {})
       }
+      if (pending.items.length === 0) break
       const batches = packScanBatches(pending.items, (batch) => JSON.stringify({ scans: batch.map(scanBody) }))
       const result = await deliverBatches(batches, pending.revision)
       accepted += result.accepted
@@ -688,13 +767,14 @@ async function flush(): Promise<void> {
     window?.webContents.send('wardrive:queued', {})
   }
   applyPeriod()
-  if (pending > 0 && !discarding && !quitting && uploadToken()) scheduleDrain(DRAIN_RETRY_MS)
+  const mine = await ownedPending()
+  if (mine > 0 && !discarding && !quitting && !authParked) scheduleDrain(DRAIN_RETRY_MS)
 }
 
 async function drainUntilEmpty(): Promise<void> {
   while (!forceQuit && !discarding && uploadToken()) {
     await flush()
-    const pending = await exclusive(() => store.unuploaded().length)
+    const pending = await ownedPending()
     if (pending === 0 || forceQuit || !uploadToken()) return
     await new Promise((resolve) => setTimeout(resolve, DRAIN_RETRY_MS))
   }
@@ -755,6 +835,8 @@ async function onNativeScan(json: string): Promise<void> {
   const pending = await exclusive(() => {
     if (discarding || (!running && !acceptingFinal)) return 0
     const scan = toScan(payload)
+    const recorder = store.recorderAccount()
+    if (recorder) scan.accountId = recorder
     store.append(scan)
     const count = store.unuploaded().length
     if (!permissionNotice(message)) message = syncingStatus(count)
@@ -799,10 +881,8 @@ function deliverAuth(raw: string): void {
 
 function registerIpc(): void {
   discardRetiredMacFiles()
-  ipcMain.handle('session:set', (_event, options: { token?: string }) => {
-    rendererToken = typeof options?.token === 'string' ? options.token : ''
-    if (signedInToken()) scheduleDrain()
-    else clearDrain()
+  ipcMain.handle('session:set', async (_event, options: { token?: string }) => {
+    await acceptRendererToken(typeof options?.token === 'string' ? options.token : '')
   })
   ipcMain.handle('security:scan', async () => scanThisMac())
   ipcMain.handle('mac-security:read', async () => readMacSecurity())

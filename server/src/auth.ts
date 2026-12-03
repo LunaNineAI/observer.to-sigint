@@ -103,8 +103,8 @@ function linkLimited(email: string): boolean {
 }
 
 function signInBase(client: unknown): string {
-  if (client == null || client === '' || client === 'web') return `${appOrigin()}/auth/verify`
   if (client === 'mac') return 'observer://auth/verify'
+  if (client == null || client === '' || client === 'web' || client === 'android') return `${appOrigin()}/auth/verify`
   throw new ApiError(400, 'invalid client')
 }
 
@@ -116,17 +116,17 @@ export async function requestLogin(store: Store, email: string, client?: unknown
   const base = signInBase(client)
   if (linkLimited(email)) return
   try {
-    await issueLogin(store, email, base)
+    await issueLogin(store, email, base, sessionClient(client))
   } catch (error) {
     recentLinks.delete(email)
     throw error
   }
 }
 
-async function issueLogin(store: Store, email: string, base: string): Promise<void> {
+async function issueLogin(store: Store, email: string, base: string, client: 'web' | 'mac' | 'android'): Promise<void> {
   const user = await store.upsertUser(email)
   const token = loginToken()
-  await store.saveLoginToken(user.id, token.hmac, new Date(Date.now() + LINK_TTL_MS))
+  await store.saveLoginToken(user.id, token.hmac, new Date(Date.now() + LINK_TTL_MS), client)
   const url = `${base}?token=${encodeURIComponent(token.raw)}`
   await sendEmail({
     to: email,
@@ -158,7 +158,7 @@ export async function verifyLogin(store: Store, raw: unknown): Promise<LoginChal
   const totp = await store.totpFor(user.id)
   const step = totp?.confirmedAt ? 'code' : 'enroll'
   const challenge = challengeToken()
-  await store.saveLoginChallenge(challenge.hmac, user.id, step, new Date(Date.now() + CHALLENGE_TTL_MS))
+  await store.saveLoginChallenge(challenge.hmac, user.id, step, new Date(Date.now() + CHALLENGE_TTL_MS), sessionClient(user.client))
   return { challenge: challenge.raw, email: user.email, step }
 }
 
@@ -192,7 +192,8 @@ export async function confirmTotp(
   await store.confirmTotp(user.id, secret)
   const backupCodes = Array.from({ length: 8 }, () => generateBackupCode())
   await store.replaceBackupCodes(user.id, backupCodes.map((item) => backupHmac(item)))
-  return { token: await issueSession(store, user, client, ip), email: user.email, backupCodes }
+  void client
+  return { token: await issueSession(store, user, row.client, ip), email: user.email, backupCodes }
 }
 
 export async function completeTotp(
@@ -208,14 +209,15 @@ export async function completeTotp(
   const totpOk = Boolean(totp?.confirmedAt && totp.secret && totpMatches(base32Decode(totp.secret), entered))
   const user = await store.userById(row.userId)
   if (!user) throw new ApiError(401, 'unauthorized')
+  void client
   if (totpOk) {
     if (!await store.useLoginChallenge(row.hmac)) throw new ApiError(401, 'unauthorized')
-    return { token: await issueSession(store, user, client, ip), email: user.email }
+    return { token: await issueSession(store, user, row.client, ip), email: user.email }
   }
   const backup = backupHmacOrNull(entered)
   if (backup && await store.consumeBackupCode(row.userId, backup)) {
     if (!await store.useLoginChallenge(row.hmac)) throw new ApiError(401, 'unauthorized')
-    return { token: await issueSession(store, user, client, ip), email: user.email }
+    return { token: await issueSession(store, user, row.client, ip), email: user.email }
   }
   return rejectChallenge(store, row.hmac)
 }
@@ -255,6 +257,7 @@ async function requireChallenge(store: Store, raw: unknown, purpose: 'enroll' | 
   hmac: Buffer
   userId: string
   secret: string | null
+  client: string
 }> {
   if (typeof raw !== 'string' || raw.length < 20 || raw.length > 200) throw new ApiError(401, 'unauthorized')
   const hmac = challengeHmac(raw)
@@ -262,7 +265,7 @@ async function requireChallenge(store: Store, raw: unknown, purpose: 'enroll' | 
   if (!row || row.purpose !== purpose || row.usedAt || row.expiresAt.getTime() <= Date.now() || row.attempts >= MAX_CHALLENGE_ATTEMPTS) {
     throw new ApiError(401, 'unauthorized')
   }
-  return { hmac, userId: row.userId, secret: row.secret }
+  return { hmac, userId: row.userId, secret: row.secret, client: row.client }
 }
 
 async function rejectChallenge(store: Store, hmac: Buffer): Promise<never> {

@@ -25,6 +25,7 @@ export interface JournalScan {
   networks: ScanAp[]
   devices?: ScanDevice[]
   cells?: ScanCell[]
+  accountId?: string | null
   uploaded?: boolean
 }
 
@@ -40,6 +41,8 @@ export interface LocalCatalog {
   syncedBssids: string[]
   speedMps: number | null
   rooms: Room[]
+  accountId?: string
+  recorderAccountId?: string
 }
 
 export interface PresentedCatalog {
@@ -267,6 +270,8 @@ export function foldScans(catalog: LocalCatalog, scans: JournalScan[]): LocalCat
     syncedBssids: catalog.syncedBssids,
     speedMps,
     rooms: catalog.rooms ?? [],
+    accountId: catalog.accountId,
+    recorderAccountId: catalog.recorderAccountId,
   }
 }
 
@@ -303,6 +308,8 @@ export function reconcileCatalog(
     syncedBssids: [...synced],
     speedMps: server.snapshot.speedMps,
     rooms: server.snapshot.rooms ?? [],
+    accountId: catalog.accountId,
+    recorderAccountId: catalog.recorderAccountId,
   }
   return foldScans(base, journal.filter((scan) => !scan.uploaded))
 }

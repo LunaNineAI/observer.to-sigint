@@ -1,9 +1,16 @@
+import { Capacitor } from '@capacitor/core'
 import { FormEvent, useState } from 'react'
 import { api } from './api'
 import { observerClient, track } from './analytics'
 
 function macApp(): boolean {
   return typeof window !== 'undefined' && window.wifiMapping != null
+}
+
+function linkClient(): 'mac' | 'android' | undefined {
+  if (macApp()) return 'mac'
+  if (Capacitor.getPlatform() === 'android') return 'android'
+  return undefined
 }
 
 export function SignInForm({ action = 'Start free', onDemo }: { action?: string; onDemo?: () => void }) {
@@ -23,8 +30,9 @@ export function SignInForm({ action = 'Start free', onDemo }: { action?: string;
     setBusy(true)
     setError('')
     try {
-      await api.requestLink(email, macApp() ? 'mac' : undefined)
-      track('magic_link_requested', { client: macApp() ? 'mac' : observerClient() })
+      const client = linkClient()
+      await api.requestLink(email, client)
+      track('magic_link_requested', { client: client ?? observerClient() })
       setSent(true)
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : 'The sign-in email could not be sent')

@@ -294,6 +294,9 @@ CREATE TABLE IF NOT EXISTS login_challenges (
 
 CREATE INDEX IF NOT EXISTS login_challenges_user ON login_challenges (user_id);
 
+ALTER TABLE login_tokens ADD COLUMN IF NOT EXISTS client text NOT NULL DEFAULT 'web';
+ALTER TABLE login_challenges ADD COLUMN IF NOT EXISTS client text NOT NULL DEFAULT 'web';
+
 CREATE TABLE IF NOT EXISTS totp_backup_codes (
   user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   code_hmac bytea NOT NULL,

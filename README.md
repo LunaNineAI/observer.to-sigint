@@ -150,7 +150,7 @@ In a second terminal, start the observer:
 npm run dev
 ```
 
-Open `http://localhost:5173`. This is the local observer. It proxies `/api` to `https://127.0.0.1:9453`. Magic links use `APP_ORIGIN`, which setup sets to this origin. Enter an email and, if `RESEND_API_KEY` is empty, copy the sign-in link from the API log. Read and accept the current Terms and Privacy Policy. You must be 18 or older. **Delete all data** removes that account's networks, scans, devices, cells, imports, and custom names on the device and the server.
+Open `http://localhost:5173`. This is the local observer. It proxies `/api` to `https://127.0.0.1:9453`. Magic links use `APP_ORIGIN`, which setup sets to this origin. Enter an email and, if `RESEND_API_KEY` is empty, copy the sign-in link from the API log. Read and accept the current Terms and Privacy Policy. You must be 18 or older.
 
 The public homepage is a separate Next app. Preview it with:
 

@@ -1,7 +1,7 @@
 # Terms of Service
 
 Last updated: 3 December 2026
-Version: 2026-12-03.2
+Version: 2026-12-03.3
 
 These terms are a contract between you and Observer.to. They cover the Mac app, the Android app, the website, and the account API. If you do not agree, do not create an account, do not use the apps, and do not view stored data.
 
@@ -79,9 +79,7 @@ On a Mac, the This Mac checklist reads security settings on the Mac where the ap
 
 ## 7. Deletion
 
-Delete all data removes that account's scans, names, device details, and local network inventory from the device and from the server when the server can be reached. It does not delete the account itself or the record that you accepted these terms. If the server is offline, the app tells you that the server copy may remain until a later delete succeeds.
-
-You can also delete one drive, one Wi-Fi radio, or one Bluetooth advertiser. Raw scans, site walks, owned-network inventory snapshots, and occupant alerts are kept for 90 days unless you set that window to 7 or 30 days. The finding log and stored reviews are kept for 365 days. Room rosters stay until you delete them or delete the account's data. The raw channel samples used for a body-motion hypothesis stay on the Mac and are not stored on the account.
+You can delete one drive, one Wi-Fi radio, or one Bluetooth advertiser. The app has no control that deletes the whole catalog at once. Raw scans, site walks, owned-network inventory snapshots, and occupant alerts are kept for 90 days unless you set that window to 7 or 30 days. The finding log and stored reviews are kept for 365 days. Room rosters stay until you delete them or the account is removed. The raw channel samples used for a body-motion hypothesis stay on the Mac and are not stored on the account. Deleting one record does not delete the account or the record that you accepted these terms.
 
 An acceptance attempt from someone under 18 deletes the new account and its tokens. Those details are not kept.
 

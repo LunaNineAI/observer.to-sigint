@@ -11,4 +11,14 @@ assert.equal(sessionIsLive({ revokedAt: null, lastSeenAt: new Date(now), pausedA
 assert.equal(sessionIsLive({ revokedAt: null, lastSeenAt: new Date(now), pausedAt: new Date(paused.getTime() - 1) }, now), false)
 assert.equal(sessionIsLive({ revokedAt: new Date(now), lastSeenAt: new Date(now), pausedAt: null }, now), false)
 
+const quietDevice = {
+  revokedAt: null,
+  lastSeenAt: new Date(seen.getTime() - 86_400_000),
+  pausedAt: new Date(paused.getTime() - 86_400_000),
+}
+assert.equal(sessionIsLive({ ...quietDevice, client: 'mac' }, now), true)
+assert.equal(sessionIsLive({ ...quietDevice, client: 'android' }, now), true)
+assert.equal(sessionIsLive({ ...quietDevice, client: 'web' }, now), false)
+assert.equal(sessionIsLive({ ...quietDevice, client: 'mac', revokedAt: new Date(now) }, now), false)
+
 console.log('session liveness checks passed')

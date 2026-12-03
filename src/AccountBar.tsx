@@ -84,7 +84,7 @@ export function UpgradeBanner({ account }: { account: Account | null }) {
   )
 }
 
-export function AccountBar({ account: incoming, onErase }: { account: Account; onErase?: () => void }) {
+export function AccountBar({ account: incoming }: { account: Account }) {
   const [account, setAccount] = useState(incoming)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -228,9 +228,6 @@ export function AccountBar({ account: incoming, onErase }: { account: Account; o
           <button type="button" onClick={() => void revokeAll()}>Sign out everywhere</button>
           {!isDemoMode() && <BackupCodes />}
           {error && <p className="warn">{error}</p>}
-          {onErase && !isDemoMode() && (
-            <button type="button" className="danger" onClick={onErase}>Delete all data</button>
-          )}
         </div>
       )}
       {profileOpen && (

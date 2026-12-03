@@ -22,6 +22,7 @@ export interface StoredScan {
   interfaceNoise?: number | null
   interfaceBand?: string | null
   interfaceChannel?: number | null
+  accountId?: string | null
   uploaded?: boolean
 }
 
@@ -75,9 +76,35 @@ export class CatalogStore {
     const existing = this.catalog()
     incoming.syncedBssids = union(existing.syncedBssids, incoming.syncedBssids)
     incoming.foldedScanIds = union(existing.foldedScanIds, incoming.foldedScanIds)
+    if (!textOf(incoming.accountId)) incoming.accountId = existing.accountId
+    if (!textOf(incoming.recorderAccountId)) incoming.recorderAccountId = existing.recorderAccountId
     this.catalogObject = incoming
     this.catalogDirty = true
     this.compact()
+    this.persist()
+  }
+
+  accountId(): string {
+    return textOf(this.catalog().accountId)
+  }
+
+  recorderAccount(): string {
+    return textOf(this.catalog().recorderAccountId) || this.accountId()
+  }
+
+  setAccountId(accountId: string): void {
+    if (!accountId || this.accountId()) return
+    this.catalog().accountId = accountId
+    this.catalogDirty = true
+    this.persist()
+  }
+
+  setRecorder(accountId: string): void {
+    if (!accountId) return
+    const json = this.catalog()
+    json.recorderAccountId = accountId
+    if (!textOf(json.accountId)) json.accountId = accountId
+    this.catalogDirty = true
     this.persist()
   }
 
@@ -173,6 +200,10 @@ function parseJournal(text: string): StoredScan[] {
   } catch {
     return []
   }
+}
+
+function textOf(value: unknown): string {
+  return typeof value === 'string' ? value : ''
 }
 
 function asStrings(value: unknown): string[] {

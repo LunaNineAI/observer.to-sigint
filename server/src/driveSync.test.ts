@@ -1,0 +1,37 @@
+import assert from 'node:assert/strict'
+import { accountIdFromToken, afterUpload, scansForToken } from '../../shared/driveSync.js'
+
+const header = Buffer.from(JSON.stringify({ alg: 'none' })).toString('base64url')
+const accountA = '11111111-1111-4111-8111-111111111111'
+const accountB = '22222222-2222-4222-8222-222222222222'
+const tokenA = `${header}.${Buffer.from(JSON.stringify({ sub: accountA })).toString('base64url')}.sig`
+
+assert.equal(accountIdFromToken(tokenA), accountA)
+assert.equal(accountIdFromToken('not-a-token'), '')
+assert.equal(accountIdFromToken(''), '')
+
+const rejected = afterUpload(401)
+assert.equal(rejected.keepRecording, true)
+assert.equal(rejected.retry, false)
+assert.equal(rejected.parkToken, true)
+
+const offline = afterUpload('error')
+assert.equal(offline.keepRecording, true)
+assert.equal(offline.retry, true)
+assert.equal(offline.parkToken, false)
+assert.equal(afterUpload('timeout').retry, true)
+assert.equal(afterUpload(503).parkToken, false)
+assert.equal(afterUpload(503).retry, true)
+assert.equal(afterUpload('skipped').retry, false)
+
+const scans = [
+  { scanId: 'a', accountId: accountA },
+  { scanId: 'b', accountId: accountB },
+  { scanId: 'c' },
+]
+assert.deepEqual(scansForToken(scans, accountA, accountA).map((scan) => scan.scanId), ['a', 'c'])
+assert.deepEqual(scansForToken(scans, accountB, accountA).map((scan) => scan.scanId), ['b'])
+assert.deepEqual(scansForToken(scans, '', accountA), [])
+assert.deepEqual(scansForToken(scans, accountA, '').map((scan) => scan.scanId), ['a'])
+
+console.log('drive sync checks passed')

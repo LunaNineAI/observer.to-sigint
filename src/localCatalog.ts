@@ -13,6 +13,7 @@ import {
   type JournalScan,
   type LocalCatalog,
 } from '../shared/catalog'
+import { accountIdFromToken, scansForToken } from '../shared/driveSync'
 import { packScanBatches } from '../shared/scanBatch'
 import { emptyAnchorOverlay, type AnchorOverlay } from '../shared/anchor'
 import { mergeStationaryFixes } from '../shared/stationary'
@@ -51,6 +52,8 @@ export function parseCatalog(text: string): LocalCatalog {
     syncedBssids: normalizeBssids(value.syncedBssids ?? []),
     speedMps: numberOrNull(value.speedMps),
     rooms: roomsOf(value.rooms),
+    accountId: typeof value.accountId === 'string' ? value.accountId : undefined,
+    recorderAccountId: typeof value.recorderAccountId === 'string' ? value.recorderAccountId : undefined,
   }
 }
 
@@ -84,20 +87,28 @@ async function readState(): Promise<{ catalog: LocalCatalog; journal: JournalSca
   }
 }
 
-function uploadBody(batch: JournalScan[]): string {
-  return JSON.stringify({ scans: batch.map((scan) => ({ ...scan, uploaded: undefined })) })
+function uploadScan(scan: JournalScan): JournalScan {
+  const { uploaded, accountId, ...body } = scan
+  void uploaded
+  void accountId
+  return body
 }
 
-async function uploadPending(journal: JournalScan[]): Promise<{ journal: JournalScan[]; bssids: string[]; uploadedCount: number }> {
+function uploadBody(batch: JournalScan[]): string {
+  return JSON.stringify({ scans: batch.map(uploadScan) })
+}
+
+async function uploadPending(journal: JournalScan[], journalAccountId: string): Promise<{ journal: JournalScan[]; bssids: string[]; uploadedCount: number }> {
   const next = journal.map((scan) => ({ ...scan }))
   const uploadedIds: string[] = []
   const bssids: string[] = []
   let applied = false
   let failure: Error | null = null
-  const batches = packScanBatches(next.filter((scan) => !scan.uploaded), uploadBody)
+  const pending = scansForToken(next.filter((scan) => !scan.uploaded), accountIdFromToken(sessionToken()), journalAccountId)
+  const batches = packScanBatches(pending, uploadBody)
   for (const batch of batches) {
     try {
-      const saved = await api.scanBatch(batch.map((scan) => ({ ...scan, uploaded: undefined })))
+      const saved = await api.scanBatch(batch.map(uploadScan))
       if (saved.applied > 0) applied = true
       const ids = new Set(batch.map((scan) => scan.scanId))
       for (const scan of next) {
@@ -205,7 +216,7 @@ export async function loadView(mode: RefreshMode): Promise<LocalView> {
   if (nextMode === 'sync' && (await Wardrive.getStatus()).running) nextMode = 'local'
   if (sessionToken()) {
     if (nextMode === 'sync' && !onMacApp()) {
-      const uploaded = await uploadPending(journal)
+      const uploaded = await uploadPending(journal, first.catalog.accountId || '')
       journal = uploaded.journal
       syncedNow = uploaded.uploadedCount
       catalog = {

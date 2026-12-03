@@ -1,3 +1,6 @@
+import { Capacitor } from '@capacitor/core'
+import { Wardrive } from './native/drive'
+
 const KEY = 'observer.session'
 
 interface SessionBridge {
@@ -16,6 +19,9 @@ export function sessionToken(): string {
 
 export function publishSession(token = sessionToken()): void {
   void sessionBridge()?.set({ token })
+  if (Capacitor.getPlatform() === 'android') {
+    void Wardrive.setSession({ token }).catch(() => undefined)
+  }
 }
 
 export function setSession(token: string): void {

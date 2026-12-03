@@ -264,7 +264,6 @@ function viewerBlocked(pathname: string): boolean {
     '/api/drives/delete',
     '/api/radios/delete',
     '/api/advertisers/delete',
-    '/api/reset',
     '/api/retention',
     '/api/destinations',
     '/api/destinations/delete',
@@ -589,12 +588,6 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     if (typeof body.label !== 'string' || !body.label.trim()) throw new ApiError(400, 'token label is invalid')
     if (!await store.revokeApiToken(dataUser, body.label.trim())) throw new ApiError(404, 'token not found')
     send(res, 200, { ok: true })
-    return
-  }
-  if (req.method === 'POST' && url.pathname === '/api/reset') {
-    if (scope.role !== 'owner') throw new ApiError(403, 'only the owner can delete this workspace')
-    const held = await store.wipe(dataUser)
-    send(res, 200, { ok: true, held })
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/scans/batch') {

@@ -26,7 +26,7 @@ import { addDestination, listDestinations, markDestination, readDestinations, re
 import { sealPlaintextColumns } from './atRest.js'
 import { splitSql } from './schemaSql.js'
 import { bssidHmac, decryptJson, emailHmac, encryptJson } from './crypto.js'
-import { sessionIsLive } from './sessionLife.js'
+import { deviceSession, sessionIsLive } from './sessionLife.js'
 import { ApiError } from './http.js'
 import { deleteOccupantRoom, insertOccupantAlerts, listOccupantAlerts, listOccupantRooms, readOccupantSettings, saveOccupantRoom, saveOccupantSettings } from './occupancyStore.js'
 import { circleFor, snapshotFrom } from '../../shared/range.js'
@@ -996,8 +996,9 @@ export class Store {
       revoked_at: Date | null
       last_seen_at: Date
       paused_at: Date | null
+      client: string
     }>(
-      `SELECT created_at, ip, revoked_at, last_seen_at, paused_at
+      `SELECT created_at, ip, revoked_at, last_seen_at, paused_at, client
        FROM sessions
        WHERE session_id = $1 AND user_id = $2`,
       [sessionId, userId],
@@ -1007,6 +1008,7 @@ export class Store {
       revokedAt: row.revoked_at,
       lastSeenAt: row.last_seen_at,
       pausedAt: row.paused_at,
+      client: row.client,
     })) return 'elsewhere'
     if (!ip) {
       await this.revokeSession(userId, sessionId)
@@ -1018,8 +1020,13 @@ export class Store {
        WHERE user_id = $1
          AND session_id <> $2
          AND revoked_at IS NULL
-         AND last_seen_at >= now() - interval '3 minutes'
-         AND (paused_at IS NULL OR paused_at >= now() - interval '15 seconds')
+         AND (
+           client IN ('mac', 'android')
+           OR (
+             last_seen_at >= now() - interval '3 minutes'
+             AND (paused_at IS NULL OR paused_at >= now() - interval '15 seconds')
+           )
+         )
          AND (created_at > $3 OR (created_at = $3 AND session_id > $2::uuid))
        LIMIT 1`,
       [userId, sessionId, row.created_at],
@@ -1038,6 +1045,13 @@ export class Store {
       [userId, sessionId, row.created_at],
     )
     if (row.ip && row.ip !== ip) {
+      if (deviceSession(row.client)) {
+        await this.db.query(
+          'UPDATE sessions SET ip = $2 WHERE session_id = $1 AND user_id = $3 AND revoked_at IS NULL',
+          [sessionId, ip, userId],
+        )
+        return 'ok'
+      }
       await this.revokeSession(userId, sessionId)
       return 'elsewhere'
     }
@@ -1054,13 +1068,14 @@ export class Store {
     if (!sid) return false
     const result = await this.db.query<{
       user_id: string
+      client: string
       revoked_at: Date | null
       last_seen_at: Date
       paused_at: Date | null
       sessions_valid_after: Date | null
       totp_confirmed_at: Date | null
     }>(
-      `SELECT s.user_id, s.revoked_at, s.last_seen_at, s.paused_at,
+      `SELECT s.user_id, s.client, s.revoked_at, s.last_seen_at, s.paused_at,
               u.sessions_valid_after, u.totp_confirmed_at
        FROM sessions s
        JOIN users u ON u.id = s.user_id
@@ -1075,6 +1090,7 @@ export class Store {
       revokedAt: row.revoked_at,
       lastSeenAt: row.last_seen_at,
       pausedAt: row.paused_at,
+      client: row.client,
     })
   }
 
@@ -1086,8 +1102,13 @@ export class Store {
        WHERE s.user_id = $1
          AND s.revoked_at IS NULL
          AND u.totp_confirmed_at IS NOT NULL
-         AND s.last_seen_at >= now() - interval '3 minutes'
-         AND (s.paused_at IS NULL OR s.paused_at >= now() - interval '15 seconds')
+         AND (
+           s.client IN ('mac', 'android')
+           OR (
+             s.last_seen_at >= now() - interval '3 minutes'
+             AND (s.paused_at IS NULL OR s.paused_at >= now() - interval '15 seconds')
+           )
+         )
        ORDER BY s.created_at DESC`,
       [userId],
     )
@@ -1135,8 +1156,13 @@ export class Store {
          AND s.revoked_at IS NULL
          AND (
            u.totp_confirmed_at IS NULL
-           OR s.last_seen_at < now() - interval '3 minutes'
-           OR (s.paused_at IS NOT NULL AND s.paused_at < now() - interval '15 seconds')
+           OR (
+             s.client NOT IN ('mac', 'android')
+             AND (
+               s.last_seen_at < now() - interval '3 minutes'
+               OR (s.paused_at IS NOT NULL AND s.paused_at < now() - interval '15 seconds')
+             )
+           )
          )`,
     )
   }
@@ -1154,15 +1180,15 @@ export class Store {
     await this.db.query('UPDATE sessions SET revoked_at = now(), ip = NULL WHERE user_id = $1 AND revoked_at IS NULL', [userId])
   }
 
-  async saveLoginToken(userId: string, tokenHmac: Buffer, expiresAt: Date): Promise<void> {
+  async saveLoginToken(userId: string, tokenHmac: Buffer, expiresAt: Date, client = 'web'): Promise<void> {
     await this.db.query(
-      'INSERT INTO login_tokens (token_hmac, user_id, expires_at) VALUES ($1, $2, $3)',
-      [tokenHmac, userId, expiresAt],
+      'INSERT INTO login_tokens (token_hmac, user_id, expires_at, client) VALUES ($1, $2, $3, $4)',
+      [tokenHmac, userId, expiresAt, client],
     )
   }
 
-  async consumeLoginToken(tokenHmac: Buffer): Promise<{ id: string; email: string } | null> {
-    const result = await this.db.query<{ id: string; email_payload: Buffer; email_nonce: Buffer }>(
+  async consumeLoginToken(tokenHmac: Buffer): Promise<{ id: string; email: string; client: string } | null> {
+    const result = await this.db.query<{ id: string; email_payload: Buffer; email_nonce: Buffer; client: string }>(
       `UPDATE login_tokens AS token
        SET used_at = now()
        FROM users
@@ -1170,12 +1196,12 @@ export class Store {
          AND token.user_id = users.id
          AND token.used_at IS NULL
          AND token.expires_at > now()
-       RETURNING users.id, users.email_payload, users.email_nonce`,
+       RETURNING users.id, users.email_payload, users.email_nonce, token.client`,
       [tokenHmac],
     )
     const row = result.rows[0]
     if (!row) return null
-    return { id: row.id, email: decryptJson<string>(row.email_payload, row.email_nonce) }
+    return { id: row.id, email: decryptJson<string>(row.email_payload, row.email_nonce), client: row.client }
   }
 
   async totpFor(userId: string): Promise<{ secret: string; confirmedAt: Date | null } | null> {
@@ -1201,11 +1227,11 @@ export class Store {
     )
   }
 
-  async saveLoginChallenge(hmac: Buffer, userId: string, purpose: 'enroll' | 'code', expiresAt: Date): Promise<void> {
+  async saveLoginChallenge(hmac: Buffer, userId: string, purpose: 'enroll' | 'code', expiresAt: Date, client = 'web'): Promise<void> {
     await this.db.query(
-      `INSERT INTO login_challenges (challenge_hmac, user_id, purpose, expires_at)
-       VALUES ($1, $2, $3, $4)`,
-      [hmac, userId, purpose, expiresAt],
+      `INSERT INTO login_challenges (challenge_hmac, user_id, purpose, expires_at, client)
+       VALUES ($1, $2, $3, $4, $5)`,
+      [hmac, userId, purpose, expiresAt, client],
     )
   }
 
@@ -1216,6 +1242,7 @@ export class Store {
     expiresAt: Date
     attempts: number
     usedAt: Date | null
+    client: string
   } | null> {
     const result = await this.db.query<{
       user_id: string
@@ -1225,8 +1252,9 @@ export class Store {
       expires_at: Date
       attempts: number
       used_at: Date | null
+      client: string
     }>(
-      `SELECT user_id, purpose, payload, nonce, expires_at, attempts, used_at
+      `SELECT user_id, purpose, payload, nonce, expires_at, attempts, used_at, client
        FROM login_challenges WHERE challenge_hmac = $1`,
       [hmac],
     )
@@ -1239,6 +1267,7 @@ export class Store {
       expiresAt: row.expires_at,
       attempts: row.attempts,
       usedAt: row.used_at,
+      client: row.client,
     }
   }
 

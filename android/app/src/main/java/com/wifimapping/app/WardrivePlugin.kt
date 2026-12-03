@@ -119,15 +119,44 @@ class WardrivePlugin : Plugin() {
 
     @PluginMethod
     fun stopDrive(call: PluginCall) {
+        parkDrive(clearToken = true)
         context.stopService(Intent(context, WardriveService::class.java))
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun setSession(call: PluginCall) {
+        val next = call.getString("token") ?: ""
+        val saved = DriveCredentials(context).read()
+        if (WardriveService.running && (WardriveService.resumeOnRestart || saved.running)) {
+            val intent = Intent(context, WardriveService::class.java)
+            intent.action = WardriveService.ACTION_SET_SESSION
+            intent.putExtra(WardriveService.EXTRA_TOKEN, next)
+            ContextCompat.startForegroundService(context, intent)
+        } else {
+            DriveCredentials(context).update { current ->
+                if (!current.running) return@update current
+                if (next.isBlank()) return@update current.copy(token = "")
+                val sub = DriveCredentials.accountIdFromToken(next)
+                val owner = current.recorderAccount.ifBlank { current.accountId }
+                if (sub.isBlank() || (owner.isNotBlank() && sub != owner)) return@update current
+                current.copy(
+                    token = next,
+                    accountId = current.accountId.ifBlank { sub },
+                    recorderAccount = current.recorderAccount.ifBlank { sub },
+                )
+            }
+        }
         call.resolve()
     }
 
     @PluginMethod
     fun clearLocal(call: PluginCall) {
         WardriveService.uploadsOpen = false
+        WardriveService.resumeOnRestart = false
         context.stopService(Intent(context, WardriveService::class.java))
         while (WardriveService.flushActive) Thread.sleep(25)
+        DriveCredentials(context).write(DriveCredentials.Saved())
         Outbox(context).clear()
         call.resolve()
     }
@@ -245,6 +274,13 @@ class WardrivePlugin : Plugin() {
                 data.put("count", count)
                 plugin.notifyListeners("scansSynced", data)
             }
+        }
+    }
+
+    private fun parkDrive(clearToken: Boolean) {
+        WardriveService.resumeOnRestart = false
+        DriveCredentials(context).update { saved ->
+            saved.copy(token = if (clearToken) "" else saved.token, running = false)
         }
     }
 

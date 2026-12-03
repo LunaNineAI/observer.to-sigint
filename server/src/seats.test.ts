@@ -183,7 +183,7 @@ try {
   const firstSession = crypto.randomUUID()
   const secondSession = crypto.randomUUID()
   await store.createSession(owner.id, firstSession, 'web', 'Web', '203.0.113.10', true)
-  await store.createSession(owner.id, secondSession, 'mac', 'Mac', '203.0.113.10', true)
+  await store.createSession(owner.id, secondSession, 'web', 'Web', '203.0.113.10', true)
   const firstClaims = await readSession(`Bearer ${await signSession(owner, '1h', firstSession)}`)
   const secondClaims = await readSession(`Bearer ${await signSession(owner, '1h', secondSession)}`)
   assert.equal(await store.sessionAllowed(owner.id, firstClaims?.sid ?? null, firstClaims?.iat ?? null), false)
@@ -194,6 +194,25 @@ try {
   assert.equal(await store.holdSession(owner.id, secondSession, '198.51.100.20'), 'elsewhere')
   assert.equal((await sessionRow(secondSession)).ip, null)
   assert.equal(await store.sessionAllowed(owner.id, secondSession, secondClaims?.iat ?? null), false)
+
+  const moving = crypto.randomUUID()
+  await store.createSession(owner.id, moving, 'android', 'Android', '203.0.113.10', true)
+  const movingClaims = await readSession(`Bearer ${await signSession(owner, '1h', moving)}`)
+  assert.equal(await store.holdSession(owner.id, moving, '198.51.100.20'), 'ok')
+  assert.equal((await sessionRow(moving)).ip, '198.51.100.20')
+  await pool.query(
+    `UPDATE sessions SET last_seen_at = now() - interval '2 hours', paused_at = now() - interval '1 hour' WHERE session_id = $1`,
+    [moving],
+  )
+  assert.equal(await store.sessionAllowed(owner.id, moving, movingClaims?.iat ?? null), true)
+  const laptop = crypto.randomUUID()
+  await store.createSession(fifth.id, laptop, 'mac', 'Mac', '203.0.113.70', false)
+  await pool.query(
+    `UPDATE sessions SET last_seen_at = now() - interval '2 hours', paused_at = now() - interval '1 hour' WHERE session_id = $1`,
+    [laptop],
+  )
+  const laptopClaims = await readSession(`Bearer ${await signSession(fifth, '1h', laptop)}`)
+  assert.equal(await store.sessionAllowed(fifth.id, laptop, laptopClaims?.iat ?? null), true)
 
   const viewerA = crypto.randomUUID()
   const viewerB = crypto.randomUUID()
@@ -211,9 +230,9 @@ try {
   await new Promise((resolveDelay) => setTimeout(resolveDelay, 5))
   await store.createSession(rejoined.id, newer, 'mac', 'Mac', '203.0.113.40', false)
   assert.equal(await store.holdSession(rejoined.id, older, '203.0.113.40'), 'elsewhere')
-  assert.equal(await store.holdSession(rejoined.id, newer, '203.0.113.40'), 'ok')
+  assert.equal(await store.holdSession(rejoined.id, newer, '198.51.100.41'), 'ok')
   assert.ok((await sessionRow(older)).revoked_at)
-  assert.equal((await sessionRow(newer)).ip, '203.0.113.40')
+  assert.equal((await sessionRow(newer)).ip, '198.51.100.41')
 } finally {
   if (created.length > 0) await pool.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [created])
   await pool.end()

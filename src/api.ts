@@ -164,7 +164,7 @@ export const api = {
     const body = await request('/api/admin/profiles').then((response) => response.json() as Promise<{ profiles: { id: string; email: string; createdAt: string; plan: string; status: string; profile: Account['profile'] }[] }>)
     return body.profiles
   },
-  requestLink: (email: string, client?: 'mac'): Promise<void> =>
+  requestLink: (email: string, client?: 'mac' | 'android'): Promise<void> =>
     request('/api/auth/request', {
       method: 'POST',
       body: JSON.stringify(client ? { email, client } : { email }),
@@ -233,10 +233,6 @@ export const api = {
     request('/api/place', { method: 'POST', body: JSON.stringify(body) }).then((response) => response.json()),
   csv: async (): Promise<Blob> => request('/api/export.csv').then((response) => response.blob()),
   forensics: async (): Promise<Blob> => request('/api/export.md').then((response) => response.blob()),
-  reset: async (): Promise<{ held: string[] }> => {
-    const body = await request('/api/reset', { method: 'POST' }).then((response) => response.json() as Promise<{ held?: string[] }>)
-    return { held: Array.isArray(body.held) ? body.held : [] }
-  },
   legal: async (): Promise<LegalDocuments> => request('/api/legal').then((response) => response.json()),
   acceptLegal: (body: { bornOn: string; tosVersion: string; privacyVersion: string }): Promise<void> =>
     request('/api/legal/accept', { method: 'POST', body: JSON.stringify(body) }).then(() => undefined),
