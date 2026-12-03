@@ -11,6 +11,8 @@ export default function PrivacyPage() {
           Observer.to
         </a>
         {" · "}
+        <a href="/about">About</a>
+        {" · "}
         <a href="/terms">Terms of Service</a>
       </p>
       <article className="legal-copy">{text}</article>

@@ -11,6 +11,8 @@ export default function TermsPage() {
           Observer.to
         </a>
         {" · "}
+        <a href="/about">About</a>
+        {" · "}
         <a href="/privacy">Privacy Policy</a>
       </p>
       <article className="legal-copy">{text}</article>

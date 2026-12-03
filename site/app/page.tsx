@@ -107,9 +107,13 @@ export default function Page() {
           <li>It does not track a person from a hardware address.</li>
           <li>Search and questions stay inside the workspace you are signed into.</li>
           <li>Sign in with your email. The first time, you accept the Terms of Service and the Privacy Policy and confirm you are 18 or older.</li>
+          <li>Observer.to works with organizations and individuals who already take security seriously.</li>
+          <li>There is no Windows app. We choose not to support Windows because of its inherent security flaws. The scanner is the Mac app. An Android phone can still scan.</li>
         </ul>
       </section>
       <p className="note">
+        <a href="/about">About</a>
+        {" · "}
         <a href="/terms">Terms of Service</a>
         {" · "}
         <a href="/privacy">Privacy Policy</a>
