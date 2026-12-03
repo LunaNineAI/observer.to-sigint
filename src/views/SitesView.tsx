@@ -15,6 +15,8 @@ import {
   walkBoundary,
   walkDue,
   walkIntervalDays,
+  type AdvertiserClaim,
+  type HeardAdvertiser,
   type HeardBeacon,
   type SiteEvent,
   type SiteWalk,
@@ -247,6 +249,7 @@ function SiteDetail({
 }) {
   const diff = siteDiff(site)
   const [claims, setClaims] = useState<SiteClaim[]>(site.claims)
+  const [advertiserClaims, setAdvertiserClaims] = useState<AdvertiserClaim[]>(site.advertiserClaims ?? [])
   const [walks, setWalks] = useState<SiteWalk[]>(() => (readOnly && site.lastWalk ? [site.lastWalk] : []))
   const [everyDays, setEveryDays] = useState(String(walkIntervalDays(site)))
   const [floorText, setFloorText] = useState(site.floor == null ? '' : String(site.floor))
@@ -256,6 +259,7 @@ function SiteDetail({
   const due = walkDue(site)
   useEffect(() => {
     setClaims(site.claims)
+    setAdvertiserClaims(site.advertiserClaims ?? [])
     setEveryDays(String(walkIntervalDays(site)))
     setFloorText(site.floor == null ? '' : String(site.floor))
     setShowExpected(false)
@@ -274,7 +278,29 @@ function SiteDetail({
     }
   }, [readOnly, site.id, site.lastWalk])
   const heard = site.lastWalk?.heard ?? []
+  const heardAdvertisers = (site.lastWalk?.heardDevices ?? []).filter((device) => device.name)
   const groups = groupHeard(heard)
+
+  function advertiserClaimed(device: HeardAdvertiser): boolean {
+    const name = device.name?.trim().toLowerCase()
+    return advertiserClaims.some((claim) => claim.name.trim().toLowerCase() === name && claim.address === device.address)
+  }
+
+  function toggleAdvertiser(device: HeardAdvertiser) {
+    const name = device.name?.trim()
+    if (!name) return
+    setAdvertiserClaims((current) => {
+      if (current.some((claim) => claim.address === device.address && claim.name.trim().toLowerCase() === name.toLowerCase())) {
+        return current.filter((claim) => claim.address !== device.address || claim.name.trim().toLowerCase() !== name.toLowerCase())
+      }
+      return [...current, {
+        name,
+        address: device.address,
+        random: device.addressType == null ? null : device.addressType === 'random',
+        serviceUuids: device.serviceUuids ?? [],
+      }]
+    })
+  }
 
   function claimedBssid(bssid: string): boolean {
     return claims.some((claim) => claim.bssid === bssid)
@@ -285,7 +311,10 @@ function SiteDetail({
       if (current.some((claim) => claim.bssid === beacon.bssid)) {
         return current.filter((claim) => claim.bssid !== beacon.bssid)
       }
-      return [...current, { ssid: beacon.ssid, bssid: beacon.bssid, baseline }]
+      const fingerprint = beacon.capabilities == null && beacon.vendorOuis == null
+        ? {}
+        : { capabilities: beacon.capabilities ?? '', vendorOuis: beacon.vendorOuis ?? [] }
+      return [...current, { ssid: beacon.ssid, bssid: beacon.bssid, baseline, ...fingerprint }]
     })
   }
 
@@ -366,7 +395,7 @@ function SiteDetail({
     setBusy(true)
     setError('')
     try {
-      const draft: SiteDraft = { name: site.name, boundary: site.boundary, claims }
+      const draft: SiteDraft = { name: site.name, boundary: site.boundary, claims, advertiserClaims }
       const saved = await api.updateSite(site.id, draft)
       track('site_updated')
       await onChange(saved)
@@ -531,7 +560,7 @@ function SiteDetail({
         )}
       </details>
       <h3>Claims</h3>
-      <p className="owned-help">Claiming a BSSID arms evil-twin and channel checks for that radio.</p>
+      <p className="owned-help">Claiming a BSSID arms evil-twin, channel, and fingerprint checks for that radio. The fingerprint is the security label, capability text, and vendor OUIs heard when you claim it.</p>
       {heard.length === 0 && <p className="empty">Walk this site to hear beacons, then claim the ones you are responsible for.</p>}
       {groups.map((group) => {
         const baseline = baselineFor(claims, group.ssid) ?? strongestSecurity(group.beacons.map((beacon) => beacon.security))
@@ -579,7 +608,36 @@ function SiteDetail({
         )
       })}
       {error && <p className="warn">{error}</p>}
-      {!readOnly && heard.length > 0 && <button type="button" onClick={() => void saveClaims()} disabled={busy}>{busy ? 'Saving…' : 'Save claims'}</button>}
+      {(heardAdvertisers.length > 0 || advertiserClaims.length > 0) && (
+        <>
+          <h3>Advertisers you own</h3>
+          <p className="owned-help">A matching name from another advertiser is a copied name. It is not proof of the device. A rotating address is not compared as identity.</p>
+          <ul className="diff-list">
+            {heardAdvertisers.map((device) => (
+              <li key={`${device.address}:${device.name}`}>
+                <label>
+                  <input type="checkbox" checked={advertiserClaimed(device)} disabled={readOnly} onChange={() => toggleAdvertiser(device)} />
+                  {device.name} · {device.addressType === 'random' ? 'rotating address' : device.addressType === 'public' ? 'public address' : 'address'} {device.address}
+                </label>
+              </li>
+            ))}
+            {advertiserClaims.filter((claim) => !heardAdvertisers.some((device) => device.address === claim.address && device.name?.trim().toLowerCase() === claim.name.trim().toLowerCase())).map((claim) => (
+              <li key={`saved:${claim.address ?? ''}:${claim.name}`}>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked
+                    disabled={readOnly}
+                    onChange={() => setAdvertiserClaims((current) => current.filter((item) => item !== claim))}
+                  />
+                  {claim.name}{claim.address ? ` · ${claim.random ? 'rotating address' : 'address'} ${claim.address}` : ''}
+                </label>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {!readOnly && (heard.length > 0 || heardAdvertisers.length > 0 || advertiserClaims.length > 0) && <button type="button" onClick={() => void saveClaims()} disabled={busy}>{busy ? 'Saving…' : 'Save claims'}</button>}
     </div>
   )
 }

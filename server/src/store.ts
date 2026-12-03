@@ -147,6 +147,9 @@ export interface ScanInput {
   driveId?: string | null
   scannerId?: string | null
   scannerLabel?: string | null
+  interfaceNoiseDbm?: number | null
+  interfaceBand?: string | null
+  interfaceChannel?: number | null
 }
 
 export interface ClaimedEnrichmentJob {

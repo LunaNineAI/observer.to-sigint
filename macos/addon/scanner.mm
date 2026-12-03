@@ -618,6 +618,7 @@ static void ReadElements(CWNetwork *network, NSMutableDictionary *json, NSMutabl
   if (![data isKindOfClass:[NSData class]] || data.length < 7) return;
   const uint8_t *bytes = (const uint8_t *)data.bytes;
   NSUInteger offset = 0;
+  NSMutableArray *ouis = [NSMutableArray array];
   while (offset + 2 <= data.length) {
     uint8_t elementId = bytes[offset];
     uint8_t length = bytes[offset + 1];
@@ -628,9 +629,13 @@ static void ReadElements(CWNetwork *network, NSMutableDictionary *json, NSMutabl
       json[@"stationCount"] = @(stations);
       json[@"channelUtilization"] = @(body[2]);
       json[@"admissionCapacity"] = @((uint16_t)body[3] | ((uint16_t)body[4] << 8));
-    } else if (elementId == 221 && length >= 4) {
+    } else if (elementId == 221 && length >= 3) {
       const uint8_t *body = bytes + offset + 2;
-      if (body[0] == 0xFA && body[1] == 0x0B && body[2] == 0xBC && body[3] == 0x0D) {
+      if (ouis.count < 16) {
+        NSString *oui = [NSString stringWithFormat:@"%02x:%02x:%02x", body[0], body[1], body[2]];
+        if (![ouis containsObject:oui]) [ouis addObject:oui];
+      }
+      if (length >= 4 && body[0] == 0xFA && body[1] == 0x0B && body[2] == 0xBC && body[3] == 0x0D) {
         [remoteHits addObject:@{
           @"band": json[@"band"] ?: @"",
           @"channel": json[@"channel"] ?: @0,
@@ -642,6 +647,7 @@ static void ReadElements(CWNetwork *network, NSMutableDictionary *json, NSMutabl
     }
     offset += 2 + length;
   }
+  if (ouis.count > 0) json[@"vendorOuis"] = ouis;
 }
 
 static void Start(const Napi::CallbackInfo &info) {

@@ -55,6 +55,9 @@ interface NativeScan {
   networks?: { bssid?: string; rssi?: number }[]
   devices?: unknown[]
   cells?: unknown[]
+  interfaceNoise?: number | null
+  interfaceBand?: string | null
+  interfaceChannel?: number | null
 }
 
 interface ScanReply {
@@ -518,6 +521,9 @@ function toScan(payload: NativeScan): StoredScan {
     networks: Array.isArray(payload.networks) ? payload.networks : [],
     devices: Array.isArray(payload.devices) ? payload.devices : [],
     cells: Array.isArray(payload.cells) ? payload.cells : [],
+    interfaceNoise: numberOrNull(payload.interfaceNoise),
+    interfaceBand: payload.interfaceBand === '2.4' || payload.interfaceBand === '5' ? payload.interfaceBand : null,
+    interfaceChannel: numberOrNull(payload.interfaceChannel),
     ...scannerIdentity(),
     driveId,
   }

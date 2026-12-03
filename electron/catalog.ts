@@ -19,6 +19,9 @@ export interface StoredScan {
   driveId?: string | null
   scannerId?: string | null
   scannerLabel?: string | null
+  interfaceNoise?: number | null
+  interfaceBand?: string | null
+  interfaceChannel?: number | null
   uploaded?: boolean
 }
 

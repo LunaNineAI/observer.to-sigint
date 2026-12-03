@@ -115,6 +115,9 @@ function asScan(body: unknown): ScanInput {
     networks: scan.networks.map(asAp),
     devices: asDevices(scan.devices),
     cells: asCells(scan.cells),
+    interfaceNoiseDbm: numberOrNull(scan.interfaceNoiseDbm ?? (scan as { interfaceNoise?: unknown }).interfaceNoise),
+    interfaceBand: scan.interfaceBand === '2.4' || scan.interfaceBand === '5' ? scan.interfaceBand : null,
+    interfaceChannel: numberOrNull(scan.interfaceChannel),
   }
 }
 

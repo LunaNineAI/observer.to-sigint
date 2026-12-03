@@ -76,6 +76,7 @@ export async function updateSite(db: Db, userId: string, siteId: string, value: 
     name: draft.name,
     boundary: draft.boundary,
     claims: draft.claims,
+    advertiserClaims: draft.advertiserClaims ?? existing.advertiserClaims,
     walkEveryDays: draft.walkEveryDays ?? existing.walkEveryDays,
     floor: draft.floor ?? existing.floor,
   }

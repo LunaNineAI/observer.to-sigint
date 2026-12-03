@@ -6,7 +6,9 @@ import {
   arrivalNotice,
   asSiteDraft,
   bssidMayTakePlace,
+  asClaims,
   asStoredSite,
+  interfaceNoise,
   familiarSsid,
   freshSiteEvents,
   observeSite,
@@ -679,6 +681,265 @@ assert.equal(burst.value.events.length, 200)
 assert.equal(burst.events.length, 201)
 assert.equal(burst.value.events.some((event) => event.bssid === loggedBssid(1)), false)
 assert.equal(burst.events.some((event) => event.bssid === loggedBssid(1)), true)
+
+const fingerSite: SiteRecord = {
+  ...office,
+  claims: [{ ssid: 'Office', bssid: 'aa:bb:cc:dd:ee:01', baseline: 'wpa2', capabilities: 'WPA2', vendorOuis: ['aa:bb:cc'] }],
+}
+let finger = observeSite(fingerSite, {
+  at: minutesLater(0),
+  lat: 47.62,
+  lon: -122.35,
+  heard: [{ bssid: 'aa:bb:cc:dd:ee:01', ssid: 'Office', security: 'wpa2', channel: 6, capabilities: 'WPA2', vendorOuis: ['aa:bb:cc'] }],
+  heardDevices: [],
+})
+assert.equal(finger.events.some((event) => event.kind === 'fingerprint'), false)
+finger = observeSite(finger, {
+  at: minutesLater(2),
+  lat: 47.62,
+  lon: -122.35,
+  heard: [{ bssid: 'aa:bb:cc:dd:ee:01', ssid: 'Office', security: 'wpa2', channel: 6, capabilities: 'WPA2 WPA3', vendorOuis: ['aa:bb:cc'] }],
+  heardDevices: [],
+})
+const fingerEvent = finger.events.find((event) => event.kind === 'fingerprint')
+assert.equal(fingerEvent?.severity, 'review')
+assert.match(fingerEvent?.detail ?? '', /stored fingerprint/)
+assert.match(fingerEvent?.detail ?? '', /did not join the radio/)
+assert.match(fingerEvent?.detail ?? '', /did not test the password/)
+assert.equal(reviewSiteEvents(finger, null).some((event) => event.kind === 'fingerprint'), true)
+const fingerHeld = observeSite(finger, {
+  at: minutesLater(4),
+  lat: 47.62,
+  lon: -122.35,
+  heard: [{ bssid: 'aa:bb:cc:dd:ee:01', ssid: 'Office', security: 'wpa2', channel: 6, capabilities: 'WPA2 WPA3', vendorOuis: ['aa:bb:cc'] }],
+  heardDevices: [],
+})
+assert.equal(fingerHeld.events.filter((event) => event.kind === 'fingerprint').length, 1)
+
+let learned = observeSite(office, {
+  at: minutesLater(0),
+  lat: 47.62,
+  lon: -122.35,
+  heard: [{ bssid: 'aa:bb:cc:dd:ee:01', ssid: 'Office', security: 'wpa2', channel: 6, capabilities: 'WPA2', vendorOuis: ['00:11:22'] }],
+  heardDevices: [],
+})
+assert.equal(learned.radios.find((radio) => radio.bssid === 'aa:bb:cc:dd:ee:01')?.fingerprint?.vendorOuis?.[0], '00:11:22')
+learned = observeSite(learned, {
+  at: minutesLater(2),
+  lat: 47.62,
+  lon: -122.35,
+  heard: [{ bssid: 'aa:bb:cc:dd:ee:01', ssid: 'Office', security: 'wpa2', channel: 6, capabilities: 'WPA2', vendorOuis: ['00:11:22'] }],
+  heardDevices: [],
+})
+assert.equal(learned.events.some((event) => event.kind === 'fingerprint'), false)
+learned = observeSite(learned, {
+  at: minutesLater(4),
+  lat: 47.62,
+  lon: -122.35,
+  heard: [{ bssid: 'aa:bb:cc:dd:ee:01', ssid: 'Office', security: 'wpa2', channel: 6, capabilities: 'WPA2', vendorOuis: ['00:11:33'] }],
+  heardDevices: [],
+})
+assert.equal(learned.events.filter((event) => event.kind === 'fingerprint').length, 1)
+
+const lockSite: SiteRecord = {
+  ...office,
+  advertiserClaims: [{ name: 'Lock', address: 'aa:bb:cc:dd:ee:10', random: false, serviceUuids: [] }],
+}
+const copied = observeSite(lockSite, {
+  at: minutesLater(0),
+  lat: 47.62,
+  lon: -122.35,
+  heard: [],
+  heardDevices: [{ address: 'aa:bb:cc:dd:ee:99', name: 'Lock', addressType: 'public' }],
+})
+const copiedEvent = copied.events.find((event) => event.kind === 'copied_name')
+assert.equal(copiedEvent?.severity, 'review')
+assert.match(copiedEvent?.detail ?? '', /copied name/)
+assert.match(copiedEvent?.detail ?? '', /not proof of the device/)
+const ownedOnly = observeSite(lockSite, {
+  at: minutesLater(0),
+  lat: 47.62,
+  lon: -122.35,
+  heard: [],
+  heardDevices: [{ address: 'aa:bb:cc:dd:ee:10', name: 'Lock', addressType: 'public' }],
+})
+assert.equal(ownedOnly.events.some((event) => event.kind === 'copied_name'), false)
+const phoneSite: SiteRecord = {
+  ...office,
+  advertiserClaims: [{ name: 'Phone', address: null, random: true, serviceUuids: [] }],
+}
+const rotating = observeSite(phoneSite, {
+  at: minutesLater(0),
+  lat: 47.62,
+  lon: -122.35,
+  heard: [],
+  heardDevices: [{ address: 'bb:bb:cc:dd:ee:01', name: 'Phone', addressType: 'random' }],
+})
+assert.equal(rotating.events.some((event) => event.kind === 'copied_name'), false)
+const twoNames = observeSite(phoneSite, {
+  at: minutesLater(0),
+  lat: 47.62,
+  lon: -122.35,
+  heard: [],
+  heardDevices: [
+    { address: 'bb:bb:cc:dd:ee:01', name: 'Phone', addressType: 'random' },
+    { address: 'bb:bb:cc:dd:ee:02', name: 'Phone', addressType: 'random' },
+  ],
+})
+assert.match(twoNames.events.find((event) => event.kind === 'copied_name')?.detail ?? '', /more than one advertiser/)
+assert.match(twoNames.events.find((event) => event.kind === 'copied_name')?.detail ?? '', /not proof of the device/)
+
+const loud = (bssid: string, ssid: string) => ({ bssid, ssid, security: 'wpa2' as const, channel: 6, rssi: -40, band: '2.4' })
+const loudNoise = { noiseDbm: -70, band: '2.4' as const, channel: 6 }
+let jammed = observeSite(office, {
+  at: minutesLater(0),
+  lat: 47.62,
+  lon: -122.35,
+  heard: [loud('aa:bb:cc:dd:ee:01', 'Office'), loud('aa:bb:cc:dd:ee:02', 'Office')],
+  heardDevices: [{ address: '11:22:33:44:55:66', name: 'Badge' }],
+  noise: loudNoise,
+})
+assert.equal(jammed.events.some((event) => event.kind === 'jam'), false)
+jammed = observeSite(jammed, {
+  at: minutesLater(2),
+  lat: 47.62,
+  lon: -122.35,
+  heard: [],
+  heardDevices: [],
+  noise: loudNoise,
+})
+const jamEvent = jammed.events.find((event) => event.kind === 'jam')
+assert.equal(jamEvent?.severity, 'review')
+assert.match(jamEvent?.detail ?? '', /Noise -70 dBm/)
+assert.match(jamEvent?.detail ?? '', /microwave/)
+assert.match(jamEvent?.detail ?? '', /Badge/)
+assert.equal((jamEvent?.detail ?? '').includes('jammer'), false)
+assert.equal(jammed.events.some((event) => event.kind === 'interference'), false)
+assert.equal(reviewSiteEvents(jammed, null).some((event) => event.kind === 'jam'), true)
+const jamHeld = observeSite(jammed, {
+  at: minutesLater(4),
+  lat: 47.62,
+  lon: -122.35,
+  heard: [],
+  heardDevices: [],
+  noise: loudNoise,
+})
+assert.equal(jamHeld.events.filter((event) => event.kind === 'jam').length, 1)
+
+let oneDown = observeSite(office, {
+  at: minutesLater(0),
+  lat: 47.62,
+  lon: -122.35,
+  heard: [loud('aa:bb:cc:dd:ee:01', 'Office'), loud('aa:bb:cc:dd:ee:02', 'Office')],
+  heardDevices: [],
+  noise: loudNoise,
+})
+oneDown = observeSite(oneDown, {
+  at: minutesLater(2),
+  lat: 47.62,
+  lon: -122.35,
+  heard: [loud('aa:bb:cc:dd:ee:01', 'Office')],
+  heardDevices: [],
+  noise: loudNoise,
+})
+assert.equal(oneDown.events.some((event) => event.kind === 'jam'), false)
+
+let silent = observeSite(office, {
+  at: minutesLater(0),
+  lat: 47.62,
+  lon: -122.35,
+  heard: [loud('aa:bb:cc:dd:ee:01', 'Office'), loud('aa:bb:cc:dd:ee:02', 'Office')],
+  heardDevices: [],
+})
+silent = observeSite(silent, {
+  at: minutesLater(2),
+  lat: 47.62,
+  lon: -122.35,
+  heard: [],
+  heardDevices: [],
+})
+assert.equal(silent.events.some((event) => event.kind === 'jam'), false)
+
+let otherBand = observeSite(office, {
+  at: minutesLater(0),
+  lat: 47.62,
+  lon: -122.35,
+  heard: [loud('aa:bb:cc:dd:ee:01', 'Office'), loud('aa:bb:cc:dd:ee:02', 'Office')],
+  heardDevices: [{ address: '11:22:33:44:55:66', name: 'Badge' }],
+  noise: { noiseDbm: -70, band: '5', channel: 36 },
+})
+otherBand = observeSite(otherBand, {
+  at: minutesLater(2),
+  lat: 47.62,
+  lon: -122.35,
+  heard: [],
+  heardDevices: [],
+  noise: { noiseDbm: -70, band: '5', channel: 36 },
+})
+assert.equal(otherBand.events.some((event) => event.kind === 'jam'), false)
+
+let quiet = observeSite(office, {
+  at: minutesLater(0),
+  lat: 47.62,
+  lon: -122.35,
+  heard: [loud('aa:bb:cc:dd:ee:01', 'Office'), loud('aa:bb:cc:dd:ee:02', 'Office')],
+  heardDevices: [],
+  noise: { noiseDbm: -95, band: '2.4', channel: 6 },
+})
+assert.equal(quiet.walkNoiseDbm, -95)
+quiet = observeSite(quiet, {
+  at: minutesLater(31),
+  lat: 47.62,
+  lon: -122.35,
+  heard: [loud('aa:bb:cc:dd:ee:01', 'Office'), loud('aa:bb:cc:dd:ee:02', 'Office')],
+  heardDevices: [],
+  noise: { noiseDbm: -91, band: '2.4', channel: 6 },
+})
+assert.equal(quiet.noiseBaselineDbm, -95)
+assert.equal(quiet.events.some((event) => event.kind === 'jam'), false)
+quiet = observeSite(quiet, {
+  at: minutesLater(33),
+  lat: 47.62,
+  lon: -122.35,
+  heard: [],
+  heardDevices: [],
+  noise: { noiseDbm: -91, band: '2.4', channel: 6 },
+})
+assert.equal(quiet.events.some((event) => event.kind === 'jam'), false)
+
+assert.equal(interfaceNoise({ interfaceNoise: -70, interfaceBand: '2.4', interfaceChannel: 6 })?.channel, 6)
+assert.equal(interfaceNoise({ interfaceNoise: 0, interfaceBand: '2.4', interfaceChannel: 6 }), null)
+assert.equal(interfaceNoise({ interfaceNoise: -70, interfaceBand: '6', interfaceChannel: 1 }), null)
+assert.equal(asClaims([{ ssid: 'Office', bssid: 'aa:bb:cc:dd:ee:01', baseline: 'wpa2', vendorOuis: ['nope'] }]), null)
+assert.deepEqual(asClaims([{ ssid: 'Office', bssid: 'aa:bb:cc:dd:ee:01', baseline: 'wpa2', capabilities: 'WPA2', vendorOuis: ['AABBCC'] }])?.[0]?.vendorOuis, ['aa:bb:cc'])
+assert.equal(asSiteDraft({
+  name: 'Lab',
+  boundary: office.boundary,
+  claims: [],
+  advertiserClaims: [{ name: 'Lock', address: 'aa:bb:cc:dd:ee:10', random: false, serviceUuids: ['not-a-uuid'] }],
+}), null)
+assert.equal(asSiteDraft({
+  name: 'Lab',
+  boundary: office.boundary,
+  claims: [],
+  advertiserClaims: [{ name: 'Lock', address: 'AA:BB:CC:DD:EE:10', random: false, serviceUuids: [] }],
+})?.advertiserClaims?.[0]?.address, 'aa:bb:cc:dd:ee:10')
+assert.equal(asSiteDraft({ name: 'Lab', boundary: office.boundary, claims: [] })?.advertiserClaims, undefined)
+const storedNoise = asStoredSite('site-9', {
+  name: 'Office',
+  boundary: office.boundary,
+  claims: office.claims,
+  advertiserClaims: [{ name: 'Lock', address: 'aa:bb:cc:dd:ee:10', random: false, serviceUuids: [] }],
+  noiseBaselineDbm: -95,
+  jamStreak: 2,
+  jamBand: '2.4',
+  jamNoted: true,
+  lastWalk: null,
+})
+assert.equal(storedNoise?.advertiserClaims?.[0]?.name, 'Lock')
+assert.equal(storedNoise?.noiseBaselineDbm, -95)
+assert.equal(storedNoise?.jamStreak, 2)
+assert.equal(storedNoise?.jamNoted, true)
 
 function loggedBssid(index: number): string {
   const hex = index.toString(16).padStart(4, '0')

@@ -58,6 +58,16 @@ Modules pass these records. Names are conceptual. A language may use structs, do
 
 A drive is a sequence of sweeps from one scanner. The scanner keeps a local journal and uploads sweeps in batches. The catalog is updated by folding each new sweep into the previous catalog. The same fold can run on the device, so the observer can show a journal that has not been uploaded yet.
 
+## Account cryptography
+
+Stored account records use AES-256-GCM under a 32-byte `DATA_KEY`. Each value has a fresh 12-byte nonce, and the 16-byte tag is appended to the ciphertext. That key is an environment variable. It is not wrapped in RSA or elliptic-curve encryption. The payload has no version byte while this is the only algorithm. A version byte belongs to a later format change, not to this record.
+
+Address and email indexes are HMAC-SHA256 under `HMAC_KEY`. Sessions are HMAC JWTs (`HS256`), short-lived, and bound to the network address where they started. Those sessions stay symmetric. If a signature is ever required, it is ML-DSA, not RSA or elliptic curve.
+
+AES-256 and HMAC-SHA256 are the symmetric algorithms the current NIST and NSA selections keep. FIPS 203 (ML-KEM), FIPS 204 (ML-DSA), and FIPS 205 (SLH-DSA) replace public-key key establishment and signatures. Production runs Node 22, whose OpenSSL does not negotiate the hybrid ML-KEM handshake. Moving the public HTTPS service to a hybrid group, while still allowing a classical group for older clients, is a platform bump to a Node build that ships OpenSSL 3.5. It is not a cipher implemented in this application. Postgres, Key Value, Resend, Stripe, and DeepSeek terminate their own TLS.
+
+WPA3 and LE Secure Connections are elliptic-curve. A Wi-Fi or Bluetooth link this observer hears is not post-quantum, and the product does not describe it as quantum-resistant.
+
 ## M1. Sweep clock
 
 **Category.** Signal intelligence.
@@ -94,7 +104,7 @@ A drive is a sequence of sweeps from one scanner. The scanner keeps a local jour
 
 **Inputs.** The device Wi-Fi radio's view of beacon frames. No association.
 
-**How it works.** For each visible beacon, record the network name, the radio address, received power, channel, band, channel width, security capability bits, Wi-Fi generation, vendor prefixes, multi-link fields when present, and congestion fields when present. A hidden name is stored as hidden, not invented. Collapse duplicate radios inside one sweep to a single reading.
+**How it works.** For each visible beacon, record the network name, the radio address, received power, channel, band, channel width, security capability bits, Wi-Fi generation, vendor prefixes, multi-link fields when present, and congestion fields when present. Vendor prefixes come from the beacon's vendor information elements, capped at the first 16 unique values. When the Mac radio reports it, the sweep also keeps the tuned channel, its band, and the interface noise floor in dBm. Android does not report that noise floor. A hidden name is stored as hidden, not invented. Collapse duplicate radios inside one sweep to a single reading.
 
 **Output.** A list of Wi-Fi readings on the sweep.
 
@@ -112,7 +122,7 @@ A drive is a sequence of sweeps from one scanner. The scanner keeps a local jour
 
 **Output.** A list of Bluetooth readings on the sweep.
 
-**Boundaries.** Do not read connection contents. Names and service identifiers may later be sent for enrichment. Full addresses stay in the account record. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#bluetooth-advertisement-survey).
+**Boundaries.** Do not read connection contents. Names and service identifiers may later be sent for enrichment. Full addresses stay in the account record. An advertised name is not a device identity, and a rotating address is not followed across sweeps. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#bluetooth-advertisement-survey).
 
 ## M5. Handset cell survey
 
@@ -260,9 +270,9 @@ A drive is a sequence of sweeps from one scanner. The scanner keeps a local jour
 
 **Populates.** The place record that rogue-radio detection, walks, and review all read.
 
-**Inputs.** A name, a boundary, claimed network names and optional radio addresses with a baseline security label, and fixes from sweeps that fall inside the boundary.
+**Inputs.** A name, a boundary, claimed network names and optional radio addresses with a baseline security label, optional capability text and vendor prefixes for those radios, optional advertiser claims, and fixes from sweeps that fall inside the boundary.
 
-**How it works.** A boundary is either a circle or a corridor walked by the observer. The default circle is a city block. The operator may tighten it, including to a building outline from M11. A claim is the allowlist: a name, the radios that are allowed to advertise it, and the security those radios should meet. A walk is the path of fixes inside the boundary, retained at a limited point count. The operator sets how often a walk is due. Radios heard inside the boundary are remembered, including arrival, departure, and a small area for an unclaimed radio once several separated samples exist. The activity list filter, critical, review, or all, stays on this browser.
+**How it works.** A boundary is either a circle or a corridor walked by the observer. The default circle is a city block. The operator may tighten it, including to a building outline from M11. A Wi-Fi claim is the allowlist: a name, the radios that are allowed to advertise it, the security those radios should meet, and, when the operator saves them, the capability text and vendor prefixes heard at that moment. An advertiser claim is a name the account owns, an optional address, whether that address rotates, and service identifiers. A walk is the path of fixes inside the boundary, retained at a limited point count. The operator sets how often a walk is due. Radios heard inside the boundary are remembered, including arrival, departure, and a small area for an unclaimed radio once several separated samples exist. The activity list filter, critical, review, or all, stays on this browser.
 
 **Output.** The site, its claims, its walks, its heard radios, and a due time for the next walk.
 
@@ -274,13 +284,21 @@ A drive is a sequence of sweeps from one scanner. The scanner keeps a local jour
 
 **Populates.** Site events and the arrival notices a review can send.
 
-**Inputs.** A site from M15, a beacon from M3, and the router identity from M9.
+**Inputs.** A site from M15, a beacon from M3, an advertisement from M4, the router identity from M9, and, when the scanner reports it, the tuned-channel noise floor.
 
-**How it works.** A beacon is an evil twin when its name is claimed and its radio address is neither a claimed address nor a sibling of one. A claimed radio that changes channel, or that is heard open or as WEP against a stronger baseline, is a finding. An unclaimed open network inside the boundary is its own finding. Each finding has a severity and a time. A critical stranger, downgrade, unclaimed name, or unexpected open network waits until that address is heard on a second sweep in the same walk. One channel change stays the channel finding. A second channel change in that walk, including a return to the baseline channel, is an unstable finding. When a walk closes, a claimed radio that is the only catalog entry on its channel can still be marked departed after two missed walks. When another catalog radio uses that channel, the walk heard other channels, and nobody was heard on the claimed channel, the miss is skipped and one interference finding records that the channel was quiet. Later quiet walks stay quiet in the log until a beacon is heard on that channel again. An empty walk still counts toward departure. The weekly review includes these findings. A critical finding can still be emailed once it is recorded.
+**How it works.** A beacon is an evil twin when its name is claimed and its radio address is neither a claimed address nor a sibling of one. A claimed radio that changes channel, or that is heard open or as WEP against a stronger baseline, is a finding. An unclaimed open network inside the boundary is its own finding. Each finding has a severity and a time. A critical stranger, downgrade, unclaimed name, or unexpected open network waits until that address is heard on a second sweep in the same walk. One channel change stays the channel finding. A second channel change in that walk, including a return to the baseline channel, is an unstable finding.
+
+A claimed address has a fingerprint of security label, capability text, and vendor prefixes. The stored fingerprint is the one on the claim when the operator saved those fields. Otherwise it is the first hearing of that address. A difference on a later sweep of the same walk is a review. The finding says the observer did not join the radio and did not test the password. The sweep that first records a learned fingerprint is not a finding. A field the beacon omits is not a change.
+
+A stable advertiser claim is a copied name when a different advertiser in the boundary uses that name. The review says the name was copied and that this is not proof of the device. A rotating claim, or a claim with no address, raises that review only when one sweep hears the name from more than one advertiser. Two records of the same public address in one sweep are a copied address on the same review. Rotating addresses are not compared as one device.
+
+The noise-floor review is separate from the quiet-channel interference finding. It needs a noise reading. The Mac interface can supply one. Android cannot, and a sweep without one does not raise the finding. The noise stays above the gate on two sweeps of the same walk, on the same tuned channel, while the observer is still inside the site. The gate is louder than -90 dBm until a quiet walk has been recorded, then 6 dB louder than that walk's highest noise. At least two claimed radios on that band are missing, or their received power is within 4 dB of the noise, and each of those radios was already heard at -70 dBm or louder in the walk. One missing radio stays a departure or the quiet-channel note. The detail names the channel, the noise, and the radios, and it says a microwave, a crowded channel, or powered-off radios can look the same. It does not name a transmitter or a person. On 2.4 GHz only, advertisers present earlier in the walk and quiet now can be named on that same finding. Bluetooth has no noise floor. A 5 GHz noise rise does not mention Bluetooth. High channel utilization with a normal noise floor and beacons still heard is congestion.
+
+When a walk closes, a claimed radio that is the only catalog entry on its channel can still be marked departed after two missed walks. When another catalog radio uses that channel, the walk heard other channels, and nobody was heard on the claimed channel, the miss is skipped and one interference finding records that the channel was quiet. Later quiet walks stay quiet in the log until a beacon is heard on that channel again. An empty walk still counts toward departure. The weekly review includes these findings, including fingerprint, copied name, noise floor, and interference. A critical finding can still be emailed once it is recorded.
 
 **Output.** Events attached to the site, and immediate notices for the severe arrivals.
 
-**Boundaries.** The name is not the identity. The radio address is. Do not associate, and do not test whether the radio would accept a password. A site with no claims cannot raise an evil twin. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#rogue-radio-evil-twin-channel-open-wep).
+**Boundaries.** The name is not the identity. The radio address is. Do not associate, do not test a password, and do not transmit, jam, or answer a probe. A site with no Wi-Fi claims cannot raise an evil twin or a fingerprint finding. A site with no advertiser claims cannot raise a copied name, except the same public address heard twice in one sweep. A sweep with no noise reading cannot raise the noise-floor finding. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#rogue-radio-evil-twin-channel-open-wep).
 
 ## M17. Owned-network inventory
 

@@ -56,6 +56,21 @@ export interface SiteClaim {
   bssid: string | null
   baseline: SecurityLabel
   closureClass?: 'vendor_update' | 'isolate' | 'mac_setting'
+  capabilities?: string
+  vendorOuis?: string[]
+}
+
+export interface AdvertiserClaim {
+  name: string
+  address: string | null
+  random: boolean | null
+  serviceUuids: string[]
+}
+
+export interface BeaconFingerprint {
+  security: SecurityLabel
+  capabilities: string | null
+  vendorOuis: string[] | null
 }
 
 export interface HeardBeacon {
@@ -64,11 +79,15 @@ export interface HeardBeacon {
   security: SecurityLabel
   channel?: number | null
   rssi?: number | null
+  capabilities?: string | null
+  vendorOuis?: string[] | null
+  band?: string | null
 }
 
-export type SiteEventKind = 'arrived' | 'departed' | 'evil_twin' | 'channel' | 'open' | 'wep' | 'unclaimed' | 'open_network' | 'interference' | 'unstable'
+export type SiteEventKind = 'arrived' | 'departed' | 'evil_twin' | 'channel' | 'open' | 'wep' | 'unclaimed' | 'open_network' | 'interference' | 'unstable' | 'fingerprint' | 'copied_name' | 'jam'
 export type SiteSeverity = 'critical' | 'review'
-export type SiteAlertKind = 'evil_twin' | 'channel' | 'open' | 'wep' | 'open_network' | 'unstable'
+export type SiteAlertKind = 'evil_twin' | 'channel' | 'open' | 'wep' | 'open_network' | 'unstable' | 'fingerprint'
+export type RadioBand = '2.4' | '5'
 
 export interface SiteAlert {
   kind: SiteAlertKind
@@ -106,6 +125,10 @@ export interface SiteRadio {
   walkChannel?: number | null
   walkChannelChanges?: number
   channelQuiet?: boolean
+  band?: RadioBand | null
+  lastRssi?: number | null
+  walkLoud?: boolean
+  fingerprint?: BeaconFingerprint | null
 }
 
 export interface SiteEvent {
@@ -129,6 +152,14 @@ export interface EvilTwinNotice {
 export interface HeardAdvertiser {
   address: string
   name: string | null
+  addressType?: 'public' | 'random' | null
+  serviceUuids?: string[]
+}
+
+export interface InterfaceNoise {
+  noiseDbm: number
+  band: RadioBand
+  channel: number | null
 }
 
 export interface SiteWalk {
@@ -143,17 +174,26 @@ export interface SiteRecord {
   name: string
   boundary: SiteBoundary
   claims: SiteClaim[]
+  advertiserClaims?: AdvertiserClaim[]
   floor?: number
   walkEveryDays?: number
   lastWalk: SiteWalk | null
   radios: SiteRadio[]
   events: SiteEvent[]
+  noiseBaselineDbm?: number | null
+  walkNoiseDbm?: number | null
+  walkNoiseHigh?: boolean
+  jamStreak?: number
+  jamBand?: RadioBand | null
+  jamChannel?: number | null
+  jamNoted?: boolean
 }
 
 export interface SiteDraft {
   name: string
   boundary: SiteBoundary
   claims: SiteClaim[]
+  advertiserClaims?: AdvertiserClaim[]
   floor?: number
   walkEveryDays?: number
 }
@@ -176,6 +216,7 @@ export interface SiteSighting {
   lon: number | null
   heard: HeardBeacon[]
   heardDevices: HeardAdvertiser[]
+  noise?: InterfaceNoise | null
 }
 
 export interface SiteFinding {
@@ -307,8 +348,19 @@ export function boundaryLabel(boundary: SiteBoundary): string {
 }
 
 const BSSID = /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/i
-const ALERT_KINDS = new Set<SiteAlertKind>(['evil_twin', 'channel', 'open', 'wep', 'open_network', 'unstable'])
-const EVENT_KINDS = new Set<SiteEventKind>(['arrived', 'departed', 'evil_twin', 'channel', 'open', 'wep', 'unclaimed', 'open_network', 'interference', 'unstable'])
+const EVENT_ADDRESS = /^[0-9a-z][0-9a-z:._-]{0,79}$/i
+const SERVICE_UUID = /^[0-9a-f]{4,8}$|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const NOISE_QUIET_DBM = -90
+const NOISE_BASELINE_MARGIN_DB = 6
+const LOUD_RSSI_DBM = -70
+const SNR_COLLAPSE_DB = 4
+const MAX_CAPABILITIES = 400
+const MAX_OUIS = 16
+const MAX_ADVERTISER_CLAIMS = 100
+const MAX_SERVICE_UUIDS = 8
+const ALERT_KINDS = new Set<SiteAlertKind>(['evil_twin', 'channel', 'open', 'wep', 'open_network', 'unstable', 'fingerprint'])
+const EVENT_KINDS = new Set<SiteEventKind>(['arrived', 'departed', 'evil_twin', 'channel', 'open', 'wep', 'unclaimed', 'open_network', 'interference', 'unstable', 'fingerprint', 'copied_name', 'jam'])
+const REVIEW_KINDS = new Set<SiteEventKind>(['channel', 'interference', 'fingerprint', 'copied_name', 'jam'])
 
 export function estimateArea(samples: RadioSample[]): RadioArea | null {
   if (samples.length < 2) return null
@@ -409,7 +461,17 @@ export function observeSite(
   const gap = !previous || at.getTime() - Date.parse(previous.walkedAt) > SITE_WALK_GAP_MS
   let radios = site.radios ?? []
   let events = site.events ?? []
+  let noiseBaseline = site.noiseBaselineDbm ?? null
+  let walkNoiseDbm = gap ? null : site.walkNoiseDbm ?? null
+  let walkNoiseHigh = gap ? false : site.walkNoiseHigh === true
+  let jamStreak = gap ? 0 : site.jamStreak ?? 0
+  let jamBand: RadioBand | null = gap ? null : site.jamBand ?? null
+  let jamChannel: number | null = gap ? null : site.jamChannel ?? null
+  let jamNoted = gap ? false : site.jamNoted === true
   if (gap && previous) {
+    if (site.walkNoiseHigh !== true && site.walkNoiseDbm != null && site.walkNoiseDbm <= NOISE_QUIET_DBM) {
+      noiseBaseline = site.walkNoiseDbm
+    }
     const closed = closeWalk(radios, events, previous, atIso, site.claims)
     radios = closed.radios
     events = closed.events
@@ -419,15 +481,70 @@ export function observeSite(
     radios = applied.radios
     events = applied.events
   }
+  const noise = sighting.noise ?? null
+  if (noise && noiseIsHigh(noise.noiseDbm, noiseBaseline)) {
+    walkNoiseHigh = true
+    const sameTune = jamBand === noise.band && jamChannel === noise.channel
+    if (sameTune) jamStreak += 1
+    else {
+      jamStreak = 1
+      jamBand = noise.band
+      jamChannel = noise.channel
+      jamNoted = false
+    }
+  } else if (noise) {
+    jamStreak = 0
+    jamBand = null
+    jamChannel = null
+    jamNoted = false
+  } else {
+    jamStreak = 0
+    jamBand = null
+    jamChannel = null
+  }
+  if (noise) walkNoiseDbm = walkNoiseDbm == null ? noise.noiseDbm : Math.max(walkNoiseDbm, noise.noiseDbm)
+  if (noise && jamStreak >= 2 && !jamNoted) {
+    const affected = jammedRadios(radios, site.claims, sighting.heard, noise)
+    if (affected.length >= 2) {
+      const earlier = gap ? [] : previous?.heardDevices ?? []
+      const quietAdvertisers = noise.band === '2.4' ? quietNames(earlier, sighting.heardDevices) : []
+      const lead = affected[0]
+      events = pushEvent(events, {
+        kind: 'jam',
+        severity: 'review',
+        at: atIso,
+        bssid: lead.bssid,
+        ssid: lead.ssid,
+        channel: noise.channel,
+        detail: jamDetail(noise, affected, quietAdvertisers),
+        episode: atIso,
+      })
+      jamNoted = true
+    }
+  }
+  const walkStarted = gap || !previous ? atIso : previous.startedAt
+  events = noteCopiedNames(events, site.advertiserClaims ?? [], sighting.heardDevices, atIso, walkStarted)
   const heard = gap ? mergeBeacons([], sighting.heard) : mergeBeacons(previous.heard, sighting.heard)
   const heardDevices = gap ? mergeAdvertisers([], sighting.heardDevices) : mergeAdvertisers(previous.heardDevices, sighting.heardDevices)
   const lastWalk: SiteWalk = {
-    startedAt: gap || !previous ? atIso : previous.startedAt,
+    startedAt: walkStarted,
     walkedAt: atIso,
     heard,
     heardDevices,
   }
-  return { ...site, lastWalk, radios, events }
+  return {
+    ...site,
+    lastWalk,
+    radios,
+    events,
+    noiseBaselineDbm: noiseBaseline,
+    walkNoiseDbm,
+    walkNoiseHigh,
+    jamStreak,
+    jamBand,
+    jamChannel,
+    jamNoted,
+  }
 }
 
 export function reviewSiteEvents(site: SiteRecord, since: string | null): SiteEvent[] {
@@ -436,7 +553,7 @@ export function reviewSiteEvents(site: SiteRecord, since: string | null): SiteEv
   return (site.events ?? []).filter((event) => {
     if (Number.isFinite(sinceMs) && Date.parse(event.at) <= sinceMs) return false
     if (event.severity === 'critical') return true
-    if (event.kind === 'channel' || event.kind === 'interference') return true
+    if (REVIEW_KINDS.has(event.kind)) return true
     if (event.kind === 'arrived') {
       const radio = (site.radios ?? []).find((item) => item.bssid === event.bssid)
       const first = !radio || radio.firstSeen === event.at
@@ -509,6 +626,7 @@ function resetWalk(radio: SiteRadio, patch: Partial<SiteRadio> = {}): SiteRadio 
     walkSeenAt: null,
     walkChannel: null,
     walkChannelChanges: 0,
+    walkLoud: false,
     alerts: withoutUnstable(patch.alerts ?? radio.alerts),
   }
 }
@@ -670,6 +788,7 @@ function applyBeacon(
       ...tracked,
     }
   }
+  radio = noteHearing(radio, beacon)
   const ssidClaimed = Boolean(ssid) && claims.some((claim) => ssidKey(claim.ssid) === ssidKey(ssid))
   if (
     (radio.walkHits ?? 0) >= 2
@@ -773,7 +892,212 @@ function syncCritical(
   const openName = rawName || 'Hidden network'
   const openAppeared = !suppressOpenNetwork && !claimed && baseline == null && (beacon.security === 'open' || beacon.security === 'owe') && !familiarSsid(priorWalks, rawName)
   next = syncAlert(next.radio, next.events, 'open_network', confirmed && openAppeared, at, channel, `${openName} appeared as an open network inside this site`)
+  return noteFingerprint(next.radio, next.events, claims, beacon, channel, at, confirmed)
+}
+
+function noteHearing(radio: SiteRadio, beacon: HeardBeacon): SiteRadio {
+  const band = asBand(beacon.band) ?? radio.band ?? bandFromChannel(asChannel(beacon.channel) ?? radio.channel)
+  const rssi = finiteRssi(beacon.rssi)
+  const loud = radio.walkLoud === true || (rssi != null && rssi >= LOUD_RSSI_DBM)
+  return {
+    ...radio,
+    ...(band ? { band } : {}),
+    ...(rssi != null ? { lastRssi: rssi } : {}),
+    walkLoud: loud,
+  }
+}
+
+function noteFingerprint(
+  radio: SiteRadio,
+  events: SiteEvent[],
+  claims: SiteClaim[],
+  beacon: HeardBeacon,
+  channel: number | null,
+  at: string,
+  confirmed: boolean,
+): { radio: SiteRadio; events: SiteEvent[] } {
+  const claim = claims.find((item) => item.bssid === radio.bssid)
+  if (!claim) return { radio, events }
+  const heard = heardFingerprint(beacon)
+  const claimPrint = explicitClaimFingerprint(claim)
+  const stored = claimPrint ?? radio.fingerprint ?? null
+  const mismatch = confirmed && stored != null && fingerprintDiffers(stored, heard)
+  const name = cleanLabel(radio.ssid.trim() || 'Claimed radio', 80)
+  const synced = syncAlert(
+    radio,
+    events,
+    'fingerprint',
+    mismatch,
+    at,
+    channel,
+    `${name} no longer matches the stored fingerprint. The observer did not join the radio and did not test the password.`,
+    'review',
+  )
+  if (claimPrint) return synced
+  return { radio: { ...synced.radio, fingerprint: mergeLearned(radio.fingerprint ?? null, heard) }, events: synced.events }
+}
+
+function heardFingerprint(beacon: HeardBeacon): BeaconFingerprint {
+  return {
+    security: beacon.security,
+    capabilities: beacon.capabilities == null ? null : normalizeCapabilities(beacon.capabilities),
+    vendorOuis: beacon.vendorOuis == null ? null : normalizeOuis(beacon.vendorOuis),
+  }
+}
+
+function explicitClaimFingerprint(claim: SiteClaim): BeaconFingerprint | null {
+  if (claim.capabilities == null && claim.vendorOuis == null) return null
+  return {
+    security: claim.baseline,
+    capabilities: normalizeCapabilities(claim.capabilities ?? ''),
+    vendorOuis: normalizeOuis(claim.vendorOuis ?? []),
+  }
+}
+
+function mergeLearned(stored: BeaconFingerprint | null, heard: BeaconFingerprint): BeaconFingerprint {
+  return {
+    security: stored?.security ?? heard.security,
+    capabilities: stored?.capabilities ?? heard.capabilities,
+    vendorOuis: stored?.vendorOuis ?? heard.vendorOuis,
+  }
+}
+
+function fingerprintDiffers(stored: BeaconFingerprint, heard: BeaconFingerprint): boolean {
+  if (heard.security !== stored.security) return true
+  if (heard.capabilities != null && stored.capabilities != null && heard.capabilities !== stored.capabilities) return true
+  if (heard.vendorOuis != null && stored.vendorOuis != null && !sameOuis(stored.vendorOuis, heard.vendorOuis)) return true
+  return false
+}
+
+function sameOuis(left: readonly string[], right: readonly string[]): boolean {
+  if (left.length !== right.length) return false
+  const other = new Set(right)
+  return left.every((item) => other.has(item))
+}
+
+function noiseIsHigh(noiseDbm: number, baseline: number | null): boolean {
+  if (baseline == null || !Number.isFinite(baseline)) return noiseDbm > NOISE_QUIET_DBM
+  return noiseDbm > baseline + NOISE_BASELINE_MARGIN_DB
+}
+
+function jammedRadios(radios: readonly SiteRadio[], claims: readonly SiteClaim[], heard: readonly HeardBeacon[], noise: InterfaceNoise): SiteRadio[] {
+  const claimed = new Set(claims.flatMap((claim) => claim.bssid ? [claim.bssid] : []))
+  const byId = new Map(heard.map((beacon) => [beacon.bssid.trim().toLowerCase(), beacon]))
+  return radios.filter((radio) => {
+    if (radio.departedAt || !claimed.has(radio.bssid) || radio.walkLoud !== true) return false
+    const band = radio.band ?? bandFromChannel(radio.channel)
+    if (band !== noise.band) return false
+    const beacon = byId.get(radio.bssid)
+    if (!beacon) return true
+    const rssi = finiteRssi(beacon.rssi)
+    return rssi != null && rssi <= noise.noiseDbm + SNR_COLLAPSE_DB
+  })
+}
+
+function quietNames(earlier: readonly HeardAdvertiser[], current: readonly HeardAdvertiser[]): string[] {
+  const now = new Set(current.map((device) => device.address.trim().toLowerCase()))
+  const names: string[] = []
+  const seen = new Set<string>()
+  for (const device of earlier) {
+    const address = device.address.trim().toLowerCase()
+    if (!address || now.has(address) || seen.has(address)) continue
+    seen.add(address)
+    const name = cleanLabel(device.name ?? '', 40)
+    if (!name) continue
+    names.push(name)
+    if (names.length >= 5) break
+  }
+  return names
+}
+
+function jamDetail(noise: InterfaceNoise, radios: readonly SiteRadio[], quietAdvertisers: readonly string[]): string {
+  const names = radios.map((radio) => cleanLabel(radio.ssid.trim() || radio.bssid, 40)).slice(0, 4).join(', ')
+  const where = noise.channel == null ? 'the tuned channel' : `channel ${noise.channel}`
+  let text = `Noise ${Math.round(noise.noiseDbm)} dBm on ${where}. ${names} dropped. A microwave, a crowded channel, or powered-off radios can look the same.`
+  if (quietAdvertisers.length > 0) {
+    text += ` Advertisers quiet since earlier in this walk: ${quietAdvertisers.join(', ')}.`
+  }
+  return text.slice(0, 400)
+}
+
+function noteCopiedNames(
+  events: SiteEvent[],
+  claims: readonly AdvertiserClaim[],
+  incoming: readonly HeardAdvertiser[],
+  at: string,
+  walkStarted: string,
+): SiteEvent[] {
+  let next = events
+  const counts = new Map<string, { count: number; random: boolean }>()
+  for (const device of incoming) {
+    const address = device.address.trim().toLowerCase()
+    if (!address) continue
+    const prior = counts.get(address) ?? { count: 0, random: true }
+    counts.set(address, { count: prior.count + 1, random: prior.random && device.addressType !== 'public' })
+  }
+  for (const [address, seen] of counts) {
+    if (seen.count < 2 || seen.random) continue
+    const id = eventAddress(address)
+    if (!id || copiedAlready(next, id, '', walkStarted)) continue
+    next = pushEvent(next, {
+      kind: 'copied_name',
+      severity: 'review',
+      at,
+      bssid: id,
+      ssid: '',
+      channel: null,
+      detail: `Public address ${id} was advertised more than once in this sweep. This is a copied address, not proof of a device.`,
+      episode: at,
+    })
+  }
+  for (const claim of claims) {
+    const name = cleanLabel(claim.name, 80)
+    const key = ssidKey(name)
+    if (!key) continue
+    const matches = incoming.filter((device) => ssidKey(device.name ?? '') === key)
+    if (claim.random === false && claim.address) {
+      const owned = claim.address.trim().toLowerCase()
+      const other = matches.find((device) => device.address.trim().toLowerCase() !== owned)
+      if (!other) continue
+      const id = eventAddress(other.address) ?? eventAddress(owned)
+      if (!id || copiedAlready(next, id, name, walkStarted)) continue
+      next = pushEvent(next, {
+        kind: 'copied_name',
+        severity: 'review',
+        at,
+        bssid: id,
+        ssid: name,
+        channel: null,
+        detail: `${name} was heard from another advertiser. This is a copied name, not proof of the device.`.slice(0, 400),
+        episode: at,
+      })
+      continue
+    }
+    const addresses = new Set(matches.map((device) => device.address.trim().toLowerCase()).filter((address) => address.length > 0))
+    if (addresses.size < 2) continue
+    const id = eventAddress([...addresses][0] ?? '')
+    if (!id || copiedAlready(next, id, name, walkStarted)) continue
+    next = pushEvent(next, {
+      kind: 'copied_name',
+      severity: 'review',
+      at,
+      bssid: id,
+      ssid: name,
+      channel: null,
+      detail: `${name} was heard from more than one advertiser in this sweep. This is a copied name, not proof of the device.`.slice(0, 400),
+      episode: at,
+    })
+  }
   return next
+}
+
+function copiedAlready(events: readonly SiteEvent[], bssid: string, ssid: string, walkStarted: string): boolean {
+  const start = Date.parse(walkStarted)
+  return events.some((event) => {
+    if (event.kind !== 'copied_name' || event.bssid !== bssid || event.ssid !== ssid) return false
+    const at = Date.parse(event.at)
+    return Number.isFinite(start) && Number.isFinite(at) && at >= start
+  })
 }
 
 function claimedBssids(claims: SiteClaim[], ssid: string): string[] | null {
@@ -870,6 +1194,10 @@ function mergeBeacons(current: HeardBeacon[], incoming: HeardBeacon[]): HeardBea
       ssid: beacon.ssid.trim() || previous.ssid,
       security: securityRank(beacon.security) < securityRank(previous.security) ? beacon.security : previous.security,
       channel: asChannel(beacon.channel) ?? previous.channel ?? null,
+      rssi: finiteRssi(beacon.rssi) ?? previous.rssi ?? null,
+      capabilities: beacon.capabilities == null ? previous.capabilities ?? null : normalizeCapabilities(beacon.capabilities),
+      vendorOuis: beacon.vendorOuis == null ? previous.vendorOuis ?? null : normalizeOuis(beacon.vendorOuis),
+      band: asBand(beacon.band) ?? previous.band ?? null,
     })
   }
   return [...byBssid.values()]
@@ -881,6 +1209,10 @@ function normalizeBeacon(beacon: HeardBeacon): HeardBeacon {
     ssid: beacon.ssid.trim(),
     security: beacon.security,
     channel: asChannel(beacon.channel),
+    rssi: finiteRssi(beacon.rssi),
+    capabilities: beacon.capabilities == null ? null : normalizeCapabilities(beacon.capabilities),
+    vendorOuis: beacon.vendorOuis == null ? null : normalizeOuis(beacon.vendorOuis),
+    band: asBand(beacon.band),
   }
 }
 
@@ -889,9 +1221,12 @@ function mergeAdvertisers(current: HeardAdvertiser[], incoming: HeardAdvertiser[
   for (const device of incoming) {
     if (!device.address) continue
     const previous = byAddress.get(device.address)
+    const serviceUuids = device.serviceUuids ?? previous?.serviceUuids
     byAddress.set(device.address, {
       address: device.address,
       name: device.name?.trim() || previous?.name || null,
+      addressType: device.addressType ?? previous?.addressType ?? null,
+      ...(serviceUuids && serviceUuids.length > 0 ? { serviceUuids } : {}),
     })
   }
   return [...byAddress.values()]
@@ -906,6 +1241,93 @@ function asChannel(value: unknown): number | null {
   const parsed = finite(value)
   if (parsed == null || !Number.isInteger(parsed) || parsed < 1 || parsed > 233) return null
   return parsed
+}
+
+function finiteRssi(value: unknown): number | null {
+  const parsed = finite(value)
+  if (parsed == null || parsed < -120 || parsed > 0) return null
+  return parsed
+}
+
+function asBand(value: unknown): RadioBand | null {
+  if (value === '2.4' || value === '2.4GHz') return '2.4'
+  if (value === '5' || value === '5GHz') return '5'
+  return null
+}
+
+function bandFromChannel(channel: number | null): RadioBand | null {
+  if (channel == null) return null
+  if (channel >= 1 && channel <= 14) return '2.4'
+  if (channel >= 32) return '5'
+  return null
+}
+
+export function interfaceNoise(value: { interfaceNoise?: unknown; interfaceBand?: unknown; interfaceChannel?: unknown } | null | undefined): InterfaceNoise | null {
+  if (!value) return null
+  const noiseDbm = finite(value.interfaceNoise)
+  const band = asBand(value.interfaceBand)
+  if (noiseDbm == null || noiseDbm < -120 || noiseDbm > -5 || !band) return null
+  return { noiseDbm, band, channel: asChannel(value.interfaceChannel) }
+}
+
+function cleanLabel(value: string, max: number): string {
+  return value.slice(0, max).replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, max)
+}
+
+function normalizeCapabilities(value: string): string {
+  return cleanLabel(value, MAX_CAPABILITIES).replace(/\s+/g, ' ')
+}
+
+function strictOuis(value: unknown): string[] | null {
+  if (!Array.isArray(value) || value.length > MAX_OUIS) return null
+  const ouis = normalizeOuis(value)
+  if (ouis.length !== value.length) return null
+  return ouis
+}
+
+function normalizeOuis(values: readonly unknown[]): string[] {
+  const ouis: string[] = []
+  const seen = new Set<string>()
+  for (const value of values) {
+    if (typeof value !== 'string' || value.length > 32) continue
+    const hex = value.trim().toLowerCase().replace(/[^0-9a-f]/g, '')
+    if (hex.length !== 6) continue
+    const oui = `${hex.slice(0, 2)}:${hex.slice(2, 4)}:${hex.slice(4, 6)}`
+    if (seen.has(oui)) continue
+    seen.add(oui)
+    ouis.push(oui)
+    if (ouis.length >= MAX_OUIS) break
+  }
+  return ouis
+}
+
+function eventAddress(value: string): string | null {
+  if (value.length > 80) return null
+  const text = value.trim().toLowerCase()
+  if (!text || !EVENT_ADDRESS.test(text)) return null
+  return text
+}
+
+function heardServiceUuids(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  const uuids: string[] = []
+  for (const item of value) {
+    if (typeof item !== 'string' || item.length > 40 || !SERVICE_UUID.test(item.trim())) continue
+    uuids.push(item.trim().toLowerCase())
+    if (uuids.length >= MAX_SERVICE_UUIDS) break
+  }
+  return uuids
+}
+
+function asServiceUuids(value: unknown): string[] | null {
+  if (value == null) return []
+  if (!Array.isArray(value) || value.length > MAX_SERVICE_UUIDS) return null
+  const uuids: string[] = []
+  for (const item of value) {
+    if (typeof item !== 'string' || item.length > 40 || !SERVICE_UUID.test(item.trim())) return null
+    uuids.push(item.trim().toLowerCase())
+  }
+  return uuids
 }
 
 function asPoint(value: unknown): SitePoint | null {
@@ -962,13 +1384,13 @@ export function asClaims(value: unknown): SiteClaim[] | null {
 
 function asClaim(value: unknown): SiteClaim | null {
   if (!value || typeof value !== 'object') return null
-  const record = value as { ssid?: unknown; bssid?: unknown; baseline?: unknown; closureClass?: unknown }
+  const record = value as { ssid?: unknown; bssid?: unknown; baseline?: unknown; closureClass?: unknown; capabilities?: unknown; vendorOuis?: unknown }
   if (typeof record.ssid !== 'string' || record.ssid.trim().length > 200) return null
   if (typeof record.baseline !== 'string' || !SECURITY.has(record.baseline as SecurityLabel)) return null
-  const ssid = record.ssid.trim()
+  const ssid = cleanLabel(record.ssid, 200)
   let bssid: string | null = null
   if (record.bssid != null) {
-    if (typeof record.bssid !== 'string' || !/^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/i.test(record.bssid.trim())) return null
+    if (typeof record.bssid !== 'string' || !BSSID.test(record.bssid.trim())) return null
     bssid = record.bssid.trim().toLowerCase()
   }
   if (!ssid && !bssid) return null
@@ -978,11 +1400,17 @@ function asClaim(value: unknown): SiteClaim | null {
       ? record.closureClass
       : undefined
   if (closureClass === undefined) return null
+  if (record.capabilities != null && (typeof record.capabilities !== 'string' || record.capabilities.length > MAX_CAPABILITIES)) return null
+  const vendorOuis = record.vendorOuis == null ? null : strictOuis(record.vendorOuis)
+  if (record.vendorOuis != null && !vendorOuis) return null
+  const capabilities = typeof record.capabilities === 'string' ? normalizeCapabilities(record.capabilities) : null
   return {
     ssid,
     bssid,
     baseline: record.baseline as SecurityLabel,
     ...(closureClass ? { closureClass } : {}),
+    ...(capabilities != null ? { capabilities } : {}),
+    ...(vendorOuis ? { vendorOuis } : {}),
   }
 }
 
@@ -991,15 +1419,21 @@ function asHeard(value: unknown): HeardBeacon[] | null {
   const heard: HeardBeacon[] = []
   for (const item of value) {
     if (!item || typeof item !== 'object') return null
-    const beacon = item as { bssid?: unknown; ssid?: unknown; security?: unknown }
-    if (typeof beacon.bssid !== 'string' || !/^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/i.test(beacon.bssid.trim())) return null
+    const beacon = item as { bssid?: unknown; ssid?: unknown; security?: unknown; channel?: unknown; rssi?: unknown; capabilities?: unknown; vendorOuis?: unknown; band?: unknown }
+    if (typeof beacon.bssid !== 'string' || !BSSID.test(beacon.bssid.trim())) return null
     if (typeof beacon.ssid !== 'string' || beacon.ssid.length > 200) return null
     if (typeof beacon.security !== 'string' || !SECURITY.has(beacon.security as SecurityLabel)) return null
+    const capabilities = typeof beacon.capabilities === 'string' ? normalizeCapabilities(beacon.capabilities) : null
+    const vendorOuis = Array.isArray(beacon.vendorOuis) ? normalizeOuis(beacon.vendorOuis) : null
     heard.push({
       bssid: beacon.bssid.trim().toLowerCase(),
       ssid: beacon.ssid.trim(),
       security: beacon.security as SecurityLabel,
-      channel: asChannel((beacon as { channel?: unknown }).channel),
+      channel: asChannel(beacon.channel),
+      rssi: finiteRssi(beacon.rssi),
+      capabilities,
+      vendorOuis,
+      band: asBand(beacon.band),
     })
   }
   return heard
@@ -1011,12 +1445,19 @@ function asAdvertisers(value: unknown): HeardAdvertiser[] | null {
   const devices: HeardAdvertiser[] = []
   for (const item of value) {
     if (!item || typeof item !== 'object') return null
-    const device = item as { address?: unknown; name?: unknown }
-    if (typeof device.address !== 'string' || !device.address.trim() || device.address.length > 80) return null
+    const device = item as { address?: unknown; name?: unknown; addressType?: unknown; serviceUuids?: unknown }
+    if (typeof device.address !== 'string') return null
+    const address = eventAddress(device.address)
+    if (!address) continue
     if (device.name != null && typeof device.name !== 'string') return null
+    const serviceUuids = heardServiceUuids(device.serviceUuids)
+    const addressType = device.addressType === 'public' || device.addressType === 'random' ? device.addressType : null
+    const name = typeof device.name === 'string' ? cleanLabel(device.name, 120) : ''
     devices.push({
-      address: device.address.trim().toLowerCase(),
-      name: typeof device.name === 'string' && device.name.trim() ? device.name.trim().slice(0, 120) : null,
+      address,
+      name: name || null,
+      addressType,
+      ...(serviceUuids.length > 0 ? { serviceUuids } : {}),
     })
   }
   return devices
@@ -1105,7 +1546,7 @@ export function bssidMayTakePlace(
 
 export function asSiteDraft(value: unknown, options?: { requireFloor?: boolean }): SiteDraft | null {
   if (!value || typeof value !== 'object') return null
-  const record = value as { name?: unknown; boundary?: unknown; claims?: unknown; walkEveryDays?: unknown; floor?: unknown }
+  const record = value as { name?: unknown; boundary?: unknown; claims?: unknown; advertiserClaims?: unknown; walkEveryDays?: unknown; floor?: unknown }
   if (typeof record.name !== 'string') return null
   const name = record.name.trim()
   if (!name || name.length > MAX_SITE_NAME) return null
@@ -1115,10 +1556,49 @@ export function asSiteDraft(value: unknown, options?: { requireFloor?: boolean }
   const floor = draftFloor(record.floor, options?.requireFloor === true)
   if (floor === null) return null
   const draft: SiteDraft = floor === undefined ? { name, boundary, claims } : { name, boundary, claims, floor }
+  if (Object.prototype.hasOwnProperty.call(record, 'advertiserClaims')) {
+    const advertiserClaims = asAdvertiserClaims(record.advertiserClaims)
+    if (!advertiserClaims) return null
+    draft.advertiserClaims = advertiserClaims
+  }
   if (record.walkEveryDays == null || record.walkEveryDays === '') return draft
   const every = walkEveryDays(record.walkEveryDays)
   if (every == null) return null
   return { ...draft, walkEveryDays: every }
+}
+
+function asAdvertiserClaims(value: unknown): AdvertiserClaim[] | null {
+  if (value == null) return []
+  if (!Array.isArray(value) || value.length > MAX_ADVERTISER_CLAIMS) return null
+  const claims: AdvertiserClaim[] = []
+  const seen = new Set<string>()
+  for (const item of value) {
+    const claim = asAdvertiserClaim(item)
+    if (!claim) return null
+    const key = `${ssidKey(claim.name)}:${claim.address ?? ''}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    claims.push(claim)
+  }
+  return claims
+}
+
+function asAdvertiserClaim(value: unknown): AdvertiserClaim | null {
+  if (!value || typeof value !== 'object') return null
+  const record = value as { name?: unknown; address?: unknown; random?: unknown; serviceUuids?: unknown }
+  if (typeof record.name !== 'string' || record.name.length > 120) return null
+  const name = cleanLabel(record.name, 120)
+  if (!name) return null
+  let address: string | null = null
+  if (record.address != null) {
+    if (typeof record.address !== 'string') return null
+    address = eventAddress(record.address)
+    if (!address) return null
+  }
+  if (record.random != null && typeof record.random !== 'boolean') return null
+  const serviceUuids = asServiceUuids(record.serviceUuids)
+  if (!serviceUuids) return null
+  return { name, address, random: typeof record.random === 'boolean' ? record.random : null, serviceUuids }
 }
 
 function draftFloor(value: unknown, required: boolean): number | undefined | null {
@@ -1164,7 +1644,22 @@ function asRadio(value: unknown): SiteRadio | null {
     walkChannel: asChannel(radio.walkChannel),
     walkChannelChanges: typeof radio.walkChannelChanges === 'number' && radio.walkChannelChanges > 0 ? Math.min(100000, Math.floor(radio.walkChannelChanges)) : 0,
     channelQuiet: radio.channelQuiet === true,
+    band: asBand(radio.band),
+    lastRssi: finiteRssi(radio.lastRssi),
+    walkLoud: radio.walkLoud === true,
+    fingerprint: asFingerprint(radio.fingerprint),
   }
+}
+
+function asFingerprint(value: unknown): BeaconFingerprint | null {
+  if (!value || typeof value !== 'object') return null
+  const print = value as Partial<BeaconFingerprint>
+  if (typeof print.security !== 'string' || !SECURITY.has(print.security as SecurityLabel)) return null
+  const capabilities = print.capabilities == null ? null : typeof print.capabilities === 'string' ? normalizeCapabilities(print.capabilities) : null
+  if (print.capabilities != null && capabilities == null) return null
+  const vendorOuis = print.vendorOuis == null ? null : strictOuis(print.vendorOuis)
+  if (print.vendorOuis != null && !vendorOuis) return null
+  return { security: print.security as SecurityLabel, capabilities, vendorOuis }
 }
 
 function asSamples(value: unknown): RadioSample[] {
@@ -1219,7 +1714,8 @@ function asEvent(value: unknown): SiteEvent | null {
   if (typeof event.kind !== 'string' || !EVENT_KINDS.has(event.kind as SiteEventKind)) return null
   if (event.severity !== 'critical' && event.severity !== 'review') return null
   if (typeof event.at !== 'string' || Number.isNaN(Date.parse(event.at))) return null
-  if (typeof event.bssid !== 'string' || !BSSID.test(event.bssid.trim())) return null
+  const address = typeof event.bssid === 'string' ? eventAddress(event.bssid) : null
+  if (!address || (event.kind !== 'copied_name' && !BSSID.test(address))) return null
   if (typeof event.ssid !== 'string' || event.ssid.length > 200) return null
   if (typeof event.detail !== 'string' || event.detail.length > 400) return null
   if (typeof event.episode !== 'string' || !event.episode || event.episode.length > 80) return null
@@ -1227,7 +1723,7 @@ function asEvent(value: unknown): SiteEvent | null {
     kind: event.kind as SiteEventKind,
     severity: event.severity,
     at: event.at,
-    bssid: event.bssid.trim().toLowerCase(),
+    bssid: address,
     ssid: event.ssid.trim(),
     channel: asChannel(event.channel),
     detail: event.detail,
@@ -1237,18 +1733,21 @@ function asEvent(value: unknown): SiteEvent | null {
 
 export function asStoredSite(id: string, value: unknown): SiteRecord | null {
   if (!value || typeof value !== 'object') return null
-  const record = value as { name?: unknown; boundary?: unknown; claims?: unknown; walkEveryDays?: unknown; floor?: unknown; lastWalk?: unknown; radios?: unknown; events?: unknown }
-  const draft = asSiteDraft({
+  const record = value as { name?: unknown; boundary?: unknown; claims?: unknown; advertiserClaims?: unknown; walkEveryDays?: unknown; floor?: unknown; lastWalk?: unknown; radios?: unknown; events?: unknown }
+  const draftInput: { name?: unknown; boundary?: unknown; claims?: unknown; advertiserClaims?: unknown; walkEveryDays?: unknown; floor?: unknown } = {
     name: record.name,
     boundary: record.boundary,
     claims: record.claims,
     walkEveryDays: record.walkEveryDays,
     floor: record.floor,
-  })
+  }
+  if (Object.prototype.hasOwnProperty.call(value, 'advertiserClaims')) draftInput.advertiserClaims = record.advertiserClaims
+  const draft = asSiteDraft(draftInput)
   if (!draft) return null
   const radios = asRadios(record.radios)
   const events = asEvents(record.events)
-  if (record.lastWalk == null) return { id, ...draft, lastWalk: null, radios, events }
+  const noise = storedNoise(value)
+  if (record.lastWalk == null) return { id, ...draft, ...noise, lastWalk: null, radios, events }
   if (!record.lastWalk || typeof record.lastWalk !== 'object') return null
   const walk = record.lastWalk as { startedAt?: unknown; walkedAt?: unknown; heard?: unknown; heardDevices?: unknown }
   if (typeof walk.startedAt !== 'string' || typeof walk.walkedAt !== 'string') return null
@@ -1259,8 +1758,33 @@ export function asStoredSite(id: string, value: unknown): SiteRecord | null {
   return {
     id,
     ...draft,
+    ...noise,
     radios,
     events,
     lastWalk: { startedAt: walk.startedAt, walkedAt: walk.walkedAt, heard, heardDevices },
   }
+}
+
+function storedNoise(value: object): Pick<SiteRecord, 'noiseBaselineDbm' | 'walkNoiseDbm' | 'walkNoiseHigh' | 'jamStreak' | 'jamBand' | 'jamChannel' | 'jamNoted'> {
+  const record = value as Partial<SiteRecord>
+  const baseline = boundedNoise(record.noiseBaselineDbm)
+  const walkNoise = boundedNoise(record.walkNoiseDbm)
+  const streak = typeof record.jamStreak === 'number' && Number.isFinite(record.jamStreak) && record.jamStreak > 0
+    ? Math.min(1000, Math.floor(record.jamStreak))
+    : 0
+  return {
+    noiseBaselineDbm: baseline,
+    walkNoiseDbm: walkNoise,
+    walkNoiseHigh: record.walkNoiseHigh === true,
+    jamStreak: streak,
+    jamBand: asBand(record.jamBand),
+    jamChannel: asChannel(record.jamChannel),
+    jamNoted: record.jamNoted === true,
+  }
+}
+
+function boundedNoise(value: unknown): number | null {
+  const noise = finite(value)
+  if (noise == null || noise < -120 || noise > -5) return null
+  return noise
 }

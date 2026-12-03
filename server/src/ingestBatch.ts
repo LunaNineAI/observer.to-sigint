@@ -7,6 +7,7 @@ import { pingFrom, trimHistory } from '../../shared/scene.js'
 import { scoreStep, walkAlreadyEarned, walkAward, type ScoreAward, type ScoreState } from '../../shared/score.js'
 import {
   evilTwinNotices,
+  interfaceNoise,
   observeSite,
   takePushedEvents,
   bssidMayTakePlace,
@@ -326,8 +327,21 @@ export async function applyScanBatch(
         security: network.security,
         channel: network.channel,
         rssi: network.lastRssi,
+        capabilities: network.capabilities,
+        vendorOuis: network.vendorOuis,
+        band: network.band,
       })),
-      heardDevices: observedDevices.map((device) => ({ address: device.address, name: device.name })),
+      heardDevices: observedDevices.map((device) => ({
+        address: device.address,
+        name: device.name,
+        addressType: device.addressType,
+        serviceUuids: device.serviceUuids,
+      })),
+      noise: interfaceNoise({
+        interfaceNoise: source.interfaceNoiseDbm,
+        interfaceBand: source.interfaceBand,
+        interfaceChannel: source.interfaceChannel,
+      }),
     }, awards, loggedFindings)
     const siteAwards = awards.slice(awardCount)
     if (siteAwards.length > 0) {
