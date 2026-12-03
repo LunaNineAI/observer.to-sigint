@@ -225,6 +225,39 @@ export async function handleAccountCamera(
     send(res, 200, bytes, 'video/mp4')
     return true
   }
+  if (req.method === 'POST' && url.pathname === '/api/cameras/clip/delete') {
+    const body = JSON.parse(await readBody(req)) as Record<string, unknown>
+    assertAllowedKeys(body, ['clipId'])
+    if (typeof body.clipId !== 'string' || !UUID.test(body.clipId)) throw new ApiError(400, 'clip is invalid')
+    const result = await store.deleteClip(dataUser, body.clipId)
+    if (result === 'missing') throw new ApiError(404, 'clip not found')
+    if (result === 'held') throw new ApiError(403, 'a preservation hold keeps this clip')
+    send(res, 200, { ok: true })
+    return true
+  }
+  if (req.method === 'POST' && url.pathname === '/api/cameras/clips/present') {
+    const body = JSON.parse(await readBody(req)) as Record<string, unknown>
+    assertAllowedKeys(body, ['ids'])
+    if (!Array.isArray(body.ids) || body.ids.length > 500) throw new ApiError(400, 'clips are invalid')
+    const ids: string[] = []
+    for (const item of body.ids) {
+      if (typeof item !== 'string' || !UUID.test(item)) throw new ApiError(400, 'clip is invalid')
+      ids.push(item)
+    }
+    const present = new Set(await store.presentClipIds(dataUser, ids))
+    send(res, 200, { missing: ids.filter((id) => !present.has(id)) })
+    return true
+  }
+  if (req.method === 'POST' && url.pathname === '/api/cameras/mode') {
+    const body = JSON.parse(await readBody(req)) as Record<string, unknown>
+    assertAllowedKeys(body, ['cameraId', 'recordMode'])
+    if (typeof body.cameraId !== 'string' || !UUID.test(body.cameraId)) throw new ApiError(400, 'camera is invalid')
+    if (body.recordMode !== 'auto' && body.recordMode !== 'manual') throw new ApiError(400, 'mode is invalid')
+    const camera = await store.setRecordMode(dataUser, body.cameraId, body.recordMode)
+    if (!camera) throw new ApiError(404, 'camera not found')
+    send(res, 200, { camera })
+    return true
+  }
   if (req.method === 'POST' && url.pathname === '/api/cameras/plate') {
     const body = JSON.parse(await readBody(req)) as Record<string, unknown>
     assertAllowedKeys(body, ['cameraId', 'text', 'observedAt'])

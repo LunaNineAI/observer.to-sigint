@@ -1071,6 +1071,15 @@ th, td { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--bord
   font: inherit;
 }
 .site-detail { display: grid; gap: 8px; margin-top: 12px; }
+.site-launch { display: grid; gap: 12px; max-width: 40rem; }
+.site-launch select, .site-launch input {
+  background: var(--background);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 8px;
+  font: inherit;
+}
 .location-prompt { margin: 12px 0; }
 .location-prompt h3 { margin: 0; font-size: 16px; font-weight: 650; }
 .ask button {

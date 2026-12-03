@@ -26,6 +26,8 @@ export interface JournalScan {
   devices?: ScanDevice[]
   cells?: ScanCell[]
   accountId?: string | null
+  siteId?: string | null
+  orgId?: string | null
   uploaded?: boolean
 }
 

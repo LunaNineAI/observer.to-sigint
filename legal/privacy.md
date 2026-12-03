@@ -1,7 +1,7 @@
 # Privacy Policy
 
 Last updated: 3 December 2026
-Version: 2026-12-03.3
+Version: 2026-12-03.4
 
 This policy explains what Observer.to stores, who can see it, and how to delete it. It covers the Mac app, the Android app, the website, and the account API. Read it with the Terms of Service. You must accept the current version of both before an app opens your data or the website shows stored data.
 
@@ -69,7 +69,7 @@ A passive beacon address or Bluetooth advertisement address is stored on your ac
 
 ## 5a. Silent video, person paths, and plate text
 
-When a camera on your account is allowed to run, Observer.to stores silent video for that site on the device that recorded it and, when you upload a clip, on that account. The clip has no audio track. A current still of that camera is stored so an aim check can see where it points. A person path stores the cameras and times of one visit on that site. It does not store a face-geometry template, a faceprint, a landmark, or an appearance vector. Plate text, when the site's state allows it, is stored on that account with the time and the camera. Maine, New Hampshire, and Connecticut accounts do not store plate text. Other states keep it for the retention period in the terms, and then it is deleted. Observer.to does not look up a registered owner.
+When a camera on your account is allowed to run, Observer.to stores silent video for that site on the device that recorded it and, when you upload a clip, on that account. The clip has no audio track. Auto record stays off until you turn that camera on. While it is on, a change in the scene starts one silent clip, and the frames used to notice that change are not stored. A current still of that camera is stored so an aim check can see where it points. A person path stores the cameras and times of one visit on that site. It does not store a face-geometry template, a faceprint, a landmark, or an appearance vector. Plate text, when the site's state allows it, is stored on that account with the time and the camera. Maine, New Hampshire, and Connecticut accounts do not store plate text. Other states keep it for the retention period in the terms, and then it is deleted. Observer.to does not look up a registered owner.
 
 Another account cannot open these records. A destination you configure, such as Slack, Microsoft Teams, PagerDuty, or a signed webhook, does not receive clips, stills, plate text, or person paths. Neither do questions to the assistant, the read API, or the findings archive. Company staff do not browse the archive. An aim check opens the current still only, and that look is logged with the person, the time, and the site.
 

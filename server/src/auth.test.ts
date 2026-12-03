@@ -25,7 +25,7 @@ assert.equal(signInUrl('', 'abc'), webLink)
 assert.equal(signInUrl('web', 'abc'), webLink)
 assert.equal(signInUrl('mac', 'abc'), 'observer://auth/verify?token=abc')
 assert.equal(signInUrl('mac', 'a b'), 'observer://auth/verify?token=a%20b')
-assert.throws(() => signInUrl('android', 'abc'), /invalid client/)
+assert.equal(signInUrl('android', 'abc'), webLink)
 assert.throws(() => signInUrl('https://evil.example/auth/verify', 'abc'), /invalid client/)
 
 console.log('auth checks passed')

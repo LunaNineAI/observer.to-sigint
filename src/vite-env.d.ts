@@ -7,6 +7,8 @@ interface ImportMetaEnv {
 }
 
 interface MacWardriveBridge {
+  armSite(options: { orgId?: string; siteId?: string; viewer?: boolean }): Promise<void>
+  disarmSite(): Promise<void>
   startDrive(options: { apiUrl: string; token: string }): Promise<void>
   stopDrive(): Promise<void>
   setKeep(options: { keep: boolean; apiUrl: string; token: string }): Promise<{ keep: boolean }>
@@ -43,15 +45,23 @@ interface MacOccupancyBridge {
   addListener(eventName: 'node' | 'sweep', listener: (payload: unknown) => void): Promise<{ remove: () => Promise<void> }>
 }
 
+interface MacSilentClip {
+  seconds: number
+  videoBase64: string
+  stillBase64: string
+  seenAtMs: number[]
+  plateText: string[]
+  localPath: string
+}
+
 interface MacCameraBridge {
-  capture(options: { seconds: number }): Promise<{
-    seconds: number
-    videoBase64: string
-    stillBase64: string
-    seenAtMs: number[]
-    plateText: string[]
-    localPath: string
-  }>
+  capture(options: { seconds: number }): Promise<MacSilentClip>
+  watch(options: { seconds: number }): Promise<MacSilentClip>
+  stop(): Promise<void>
+  remember(options: { workspaceId: string; clipId: string }): Promise<void>
+  forget(options: { workspaceId: string; clipId: string }): Promise<void>
+  discardPending(): Promise<void>
+  localIds(workspaceId: string): Promise<{ ids: string[] }>
 }
 
 interface Window {

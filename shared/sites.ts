@@ -220,6 +220,7 @@ export interface SiteSighting {
   heard: HeardBeacon[]
   heardDevices: HeardAdvertiser[]
   noise?: InterfaceNoise | null
+  siteId?: string | null
 }
 
 export interface SiteFinding {
@@ -267,6 +268,23 @@ export function pointInSite(lat: number, lon: number, boundary: SiteBoundary): b
     return haversineMeters(lat, lon, boundary.lat, boundary.lon) <= boundary.radiusM
   }
   return boundary.points.some((point) => haversineMeters(lat, lon, point.lat, point.lon) <= boundary.corridorM)
+}
+
+export function sitesForSighting<T extends { id: string; boundary: SiteBoundary }>(
+  sites: readonly T[],
+  sighting: { lat: number | null; lon: number | null; siteId?: string | null },
+): T[] {
+  if (sighting.lat == null || sighting.lon == null) return []
+  const declared = typeof sighting.siteId === 'string' ? sighting.siteId.trim() : ''
+  if (declared) {
+    const site = sites.find((item) => item.id === declared)
+    if (!site || !pointInSite(sighting.lat, sighting.lon, site.boundary)) return []
+    return [site]
+  }
+  if (sites.length !== 1) return []
+  const only = sites[0]
+  if (!only || !pointInSite(sighting.lat, sighting.lon, only.boundary)) return []
+  return [only]
 }
 
 export function thinWalk(points: SitePoint[]): SitePoint[] {

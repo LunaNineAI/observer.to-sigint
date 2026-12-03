@@ -20,6 +20,8 @@ export interface SilentClip {
 }
 
 interface WardrivePlugin {
+  armSite(options: { orgId?: string; siteId?: string; viewer?: boolean }): Promise<void>
+  disarmSite(): Promise<void>
   startDrive(options: { apiUrl: string; token: string }): Promise<void>
   stopDrive(): Promise<void>
   setSession(options: { token: string }): Promise<void>
@@ -35,6 +37,12 @@ interface WardrivePlugin {
   apiOrigin(): Promise<string>
   joinedNetwork(): Promise<{ ssid?: string; bssid?: string } | null>
   captureSilent(options: { seconds: number }): Promise<SilentClip>
+  watchSilent(options: { seconds: number }): Promise<SilentClip>
+  stopWatch(): Promise<void>
+  rememberClip(options: { workspaceId: string; clipId: string }): Promise<void>
+  forgetClip(options: { workspaceId: string; clipId: string }): Promise<void>
+  discardPendingClip(): Promise<void>
+  localClipIds(options: { workspaceId: string }): Promise<{ ids: string[] }>
   addListener(eventName: 'scanQueued', listenerFunc: () => void): Promise<PluginListenerHandle>
   addListener(eventName: 'scansSynced', listenerFunc: (event: { count: number }) => void): Promise<PluginListenerHandle>
 }
@@ -48,10 +56,42 @@ class WardriveWeb extends WebPlugin implements WardrivePlugin {
     throw new Error('camera capture is available on the Mac and Android apps')
   }
 
+  async watchSilent(_options: { seconds: number }): Promise<SilentClip> {
+    throw new Error('camera capture is available on the Mac and Android apps')
+  }
+
+  async stopWatch(): Promise<void> {
+    return undefined
+  }
+
+  async rememberClip(_options: { workspaceId: string; clipId: string }): Promise<void> {
+    return undefined
+  }
+
+  async forgetClip(_options: { workspaceId: string; clipId: string }): Promise<void> {
+    return undefined
+  }
+
+  async discardPendingClip(): Promise<void> {
+    return undefined
+  }
+
+  async localClipIds(_options: { workspaceId: string }): Promise<{ ids: string[] }> {
+    return { ids: [] }
+  }
+
   async apiOrigin(): Promise<string> {
     const configured = import.meta.env.VITE_DEVICE_API_URL
     if (configured?.startsWith('https://')) return configured
     return import.meta.env.DEV ? 'https://127.0.0.1:9453' : 'https://observer.to'
+  }
+
+  async armSite(): Promise<void> {
+    return undefined
+  }
+
+  async disarmSite(): Promise<void> {
+    return undefined
   }
 
   async startDrive(): Promise<void> {
@@ -136,6 +176,8 @@ function foldedIds(catalog: string): string[] {
 }
 
 interface MacBridge {
+  armSite(options: { orgId?: string; siteId?: string; viewer?: boolean }): Promise<void>
+  disarmSite(): Promise<void>
   startDrive(options: { apiUrl: string; token: string }): Promise<void>
   stopDrive(): Promise<void>
   setKeep(options: { keep: boolean; apiUrl: string; token: string }): Promise<{ keep: boolean }>
@@ -156,6 +198,14 @@ interface MacBridge {
 class WardriveMac extends WebPlugin {
   constructor(private readonly bridge: MacBridge) {
     super()
+  }
+
+  armSite(options: { orgId?: string; siteId?: string; viewer?: boolean }): Promise<void> {
+    return this.bridge.armSite(options)
+  }
+
+  disarmSite(): Promise<void> {
+    return this.bridge.disarmSite()
   }
 
   startDrive(options: { apiUrl: string; token: string }): Promise<void> {
@@ -218,6 +268,42 @@ class WardriveMac extends WebPlugin {
     const camera = window.wifiMapping?.camera
     if (!camera) return Promise.reject(new Error('camera capture is unavailable'))
     return camera.capture(options)
+  }
+
+  watchSilent(options: { seconds: number }): Promise<SilentClip> {
+    const camera = window.wifiMapping?.camera
+    if (!camera) return Promise.reject(new Error('camera capture is unavailable'))
+    return camera.watch(options)
+  }
+
+  stopWatch(): Promise<void> {
+    const camera = window.wifiMapping?.camera
+    if (!camera) return Promise.resolve()
+    return camera.stop()
+  }
+
+  rememberClip(options: { workspaceId: string; clipId: string }): Promise<void> {
+    const camera = window.wifiMapping?.camera
+    if (!camera) return Promise.reject(new Error('camera capture is unavailable'))
+    return camera.remember(options)
+  }
+
+  forgetClip(options: { workspaceId: string; clipId: string }): Promise<void> {
+    const camera = window.wifiMapping?.camera
+    if (!camera) return Promise.reject(new Error('camera capture is unavailable'))
+    return camera.forget(options)
+  }
+
+  discardPendingClip(): Promise<void> {
+    const camera = window.wifiMapping?.camera
+    if (!camera) return Promise.resolve()
+    return camera.discardPending()
+  }
+
+  localClipIds(options: { workspaceId: string }): Promise<{ ids: string[] }> {
+    const camera = window.wifiMapping?.camera
+    if (!camera) return Promise.resolve({ ids: [] })
+    return camera.localIds(options.workspaceId)
   }
 
   addListener(eventName: 'scanQueued' | 'scansSynced', listenerFunc: (event?: { count?: number }) => void): Promise<PluginListenerHandle> {

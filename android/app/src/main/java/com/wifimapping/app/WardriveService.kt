@@ -72,6 +72,8 @@ class WardriveService : Service() {
     private var relativeM: Double? = null
     private lateinit var outbox: Outbox
     private var driveId: String? = null
+    private var siteId = ""
+    private var orgId = ""
     private lateinit var wifiManager: WifiManager
     private var bleScanner: BluetoothLeScanner? = null
     private val adverts = LinkedHashMap<String, org.json.JSONObject>()
@@ -105,7 +107,7 @@ class WardriveService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val saved = DriveCredentials(this).read()
         if (intent?.action == ACTION_SET_SESSION) {
-            if (!resumeOnRestart && !saved.running) {
+            if ((!resumeOnRestart && !saved.running) || (saved.siteId.isBlank() && !saved.viewer)) {
                 startForeground(NOTIFICATION_ID, notification(), foregroundTypes())
                 stopSelf()
                 return START_NOT_STICKY
@@ -120,7 +122,15 @@ class WardriveService : Service() {
         token = textOrSaved(intent?.getStringExtra(EXTRA_TOKEN), saved.token)
         accountId = saved.accountId
         recorderAccount = saved.recorderAccount
+        siteId = saved.siteId
+        orgId = saved.orgId
         if (intent == null && !saved.running) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (siteId.isBlank() && !saved.viewer) {
+            startForeground(NOTIFICATION_ID, notification(), foregroundTypes())
+            DriveCredentials(this).update { it.copy(running = false) }
             stopSelf()
             return START_NOT_STICKY
         }
@@ -143,6 +153,8 @@ class WardriveService : Service() {
         if (token.isBlank()) token = saved.token
         if (accountId.isBlank()) accountId = saved.accountId
         if (recorderAccount.isBlank()) recorderAccount = saved.recorderAccount
+        if (siteId.isBlank()) siteId = saved.siteId
+        if (orgId.isBlank()) orgId = saved.orgId
     }
 
     private fun ensureStarted() {
@@ -178,9 +190,15 @@ class WardriveService : Service() {
     }
 
     private fun persistDrive() {
-        DriveCredentials(this).write(
-            DriveCredentials.Saved(apiUrl, token, accountId, recorderAccount, resumeOnRestart),
-        )
+        DriveCredentials(this).update { current ->
+            current.copy(
+                apiUrl = apiUrl,
+                token = token,
+                accountId = accountId,
+                recorderAccount = recorderAccount,
+                running = resumeOnRestart,
+            )
+        }
     }
 
     private fun applySession(next: String) {
@@ -379,6 +397,8 @@ class WardriveService : Service() {
         })
         val owner = recorderAccount.ifBlank { accountId }
         if (owner.isNotBlank()) body.put("accountId", owner)
+        if (siteId.isNotBlank()) body.put("siteId", siteId)
+        if (orgId.isNotBlank()) body.put("orgId", orgId)
         synchronized(Outbox.lock) {
             if (!running || !uploadsOpen || Outbox.generation != generation) return
             outbox.append(body)
@@ -511,6 +531,8 @@ class WardriveService : Service() {
             connection.requestMethod = "POST"
             connection.setRequestProperty("Authorization", "Bearer $token")
             connection.setRequestProperty("Content-Type", "application/json")
+            val workspace = body.optString("orgId")
+            if (workspace.isNotBlank()) connection.setRequestProperty("X-Observer-Org", workspace)
             connection.doOutput = true
             connection.outputStream.use { it.write(uploadJson(body).toString().toByteArray()) }
             val code = connection.responseCode

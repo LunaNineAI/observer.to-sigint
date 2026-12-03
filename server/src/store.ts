@@ -111,12 +111,14 @@ import {
   closeHolds,
   countSiteRows,
   createCamera,
+  deleteClip,
   deleteSiteMedia,
   isSuspended,
   listCameras,
   listClips,
   listPlates,
   listVisits,
+  presentClipIds,
   logPlateAccess,
   openHold,
   openHoldCategories,
@@ -125,6 +127,7 @@ import {
   saveStill,
   saveVisit,
   setAimBlocked,
+  setRecordMode,
   setRecordingSign,
   stillBytes,
   suspendAccount,
@@ -180,6 +183,8 @@ export interface ScanInput {
   interfaceNoiseDbm?: number | null
   interfaceBand?: string | null
   interfaceChannel?: number | null
+  siteId?: string | null
+  orgId?: string | null
 }
 
 export interface ClaimedEnrichmentJob {
@@ -1780,6 +1785,10 @@ export class Store {
     return setAimBlocked(this.db, userId, cameraId, blocked)
   }
 
+  async setRecordMode(userId: string, cameraId: string, mode: CameraRecord['recordMode']) {
+    return setRecordMode(this.db, userId, cameraId, mode)
+  }
+
   async saveClip(userId: string, clip: ClipMeta, video: Uint8Array) {
     await saveClip(this.db, userId, clip, video)
   }
@@ -1790,6 +1799,14 @@ export class Store {
 
   async clipBytes(userId: string, clipId: string) {
     return clipBytes(this.db, userId, clipId)
+  }
+
+  async deleteClip(userId: string, clipId: string) {
+    return deleteClip(this.db, userId, clipId)
+  }
+
+  async presentClipIds(userId: string, ids: string[]) {
+    return presentClipIds(this.db, userId, ids)
   }
 
   async saveStill(userId: string, cameraId: string, jpeg: Uint8Array) {

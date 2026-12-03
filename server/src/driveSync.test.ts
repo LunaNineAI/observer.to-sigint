@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { accountIdFromToken, afterUpload, scansForToken } from '../../shared/driveSync.js'
+import { accountIdFromToken, afterUpload, groupScansByOrg, scansForToken } from '../../shared/driveSync.js'
 
 const header = Buffer.from(JSON.stringify({ alg: 'none' })).toString('base64url')
 const accountA = '11111111-1111-4111-8111-111111111111'
@@ -33,5 +33,16 @@ assert.deepEqual(scansForToken(scans, accountA, accountA).map((scan) => scan.sca
 assert.deepEqual(scansForToken(scans, accountB, accountA).map((scan) => scan.scanId), ['b'])
 assert.deepEqual(scansForToken(scans, '', accountA), [])
 assert.deepEqual(scansForToken(scans, accountA, '').map((scan) => scan.scanId), ['a'])
+
+const grouped = groupScansByOrg([
+  { scanId: 'a', orgId: accountA },
+  { scanId: 'b', orgId: accountB },
+  { scanId: 'c', orgId: accountA },
+  { scanId: 'd' },
+])
+assert.deepEqual(grouped.map((group) => group.orgId), [accountA, accountB, ''])
+assert.deepEqual(grouped[0]?.scans.map((scan) => scan.scanId), ['a', 'c'])
+assert.deepEqual(grouped[1]?.scans.map((scan) => scan.scanId), ['b'])
+assert.deepEqual(grouped[2]?.scans.map((scan) => scan.scanId), ['d'])
 
 console.log('drive sync checks passed')

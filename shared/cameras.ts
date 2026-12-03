@@ -2,6 +2,32 @@ export const CLIP_MAX_BYTES = 8 * 1024 * 1024
 export const CLIP_MAX_SECONDS = 15
 export const STILL_MAX_BYTES = 1_500_000
 export const VISIT_GAP_MS = 2 * 60 * 1000
+export const AUTO_CLIP_SECONDS = 8
+export const MOTION_COOLDOWN_MS = 60_000
+export const MOTION_SAMPLE_GAP_MS = 500
+export const MOTION_CHANGE_LEVEL = 24
+export const MOTION_CHANGE_RATIO = 0.08
+
+export type RecordMode = 'auto' | 'manual'
+
+export function recordModeOf(value: unknown): RecordMode {
+  return value === 'manual' ? 'manual' : 'auto'
+}
+
+export function motionTriggered(previous: ArrayLike<number>, next: ArrayLike<number>, gapMs: number): boolean {
+  if (!Number.isFinite(gapMs) || gapMs < MOTION_SAMPLE_GAP_MS) return false
+  if (previous.length === 0 || previous.length !== next.length) return false
+  let changed = 0
+  for (let i = 0; i < previous.length; i++) {
+    if (Math.abs(previous[i] - next[i]) > MOTION_CHANGE_LEVEL) changed += 1
+  }
+  return changed / previous.length > MOTION_CHANGE_RATIO
+}
+
+export function clipOwnerPath(workspaceId: string, clipId: string): string | null {
+  if (!UUID.test(workspaceId) || !UUID.test(clipId)) return null
+  return `${workspaceId}/${clipId}.mp4`
+}
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const AUDIO_SAMPLE = new Set(['mp4a', 'aac ', 'alac', 'Opus', 'sowt', 'twos', 'lpcm', 'samr', 'sawb', '.mp3'])

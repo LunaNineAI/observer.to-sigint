@@ -265,13 +265,13 @@ function siteForRange(
   lat: number | null,
   lon: number | null,
 ): SiteRecord | null {
-  if (anchorBssid) {
-    const claimed = siteClaimingBssid(sites, anchorBssid)
-    if (claimed) return claimed
-  }
   if (preferredSiteId) {
     const preferred = sites.find((site) => site.id === preferredSiteId)
     if (preferred) return preferred
+  }
+  if (anchorBssid) {
+    const claimed = siteClaimingBssid(sites, anchorBssid)
+    if (claimed) return claimed
   }
   if (lat != null && lon != null) return sites.find((site) => pointInSite(lat, lon, site.boundary)) ?? null
   return null

@@ -30,6 +30,8 @@ import org.json.JSONArray
     ],
 )
 class WardrivePlugin : Plugin() {
+    private var silent: SilentCapture? = null
+
     override fun load() {
         instance = this
         super.load()
@@ -38,6 +40,44 @@ class WardrivePlugin : Plugin() {
     override fun handleOnDestroy() {
         if (instance === this) instance = null
         super.handleOnDestroy()
+    }
+
+    @PluginMethod
+    fun armSite(call: PluginCall) {
+        val viewer = call.getBoolean("viewer") == true
+        val siteId = call.getString("siteId") ?: ""
+        val orgId = call.getString("orgId") ?: ""
+        if (!viewer && !SITE_ID.matches(siteId)) {
+            call.reject("Choose a site before sensing")
+            return
+        }
+        if (orgId.isNotBlank() && !SITE_ID.matches(orgId)) {
+            call.reject("Choose a workspace before sensing")
+            return
+        }
+        if (WardriveService.running) {
+            parkDrive(clearToken = false)
+            context.stopService(Intent(context, WardriveService::class.java))
+        }
+        DriveCredentials(context).update { current ->
+            current.copy(
+                siteId = if (viewer) "" else siteId,
+                orgId = if (viewer) "" else orgId,
+                viewer = viewer,
+                running = false,
+            )
+        }
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun disarmSite(call: PluginCall) {
+        parkDrive(clearToken = false)
+        context.stopService(Intent(context, WardriveService::class.java))
+        DriveCredentials(context).update { current ->
+            current.copy(siteId = "", orgId = "", viewer = false, running = false)
+        }
+        call.resolve()
     }
 
     @PluginMethod
@@ -95,26 +135,101 @@ class WardrivePlugin : Plugin() {
         startCapture(call)
     }
 
+    @PluginMethod
+    fun watchSilent(call: PluginCall) {
+        if (getPermissionState("camera") != PermissionState.GRANTED) {
+            requestPermissionForAlias("camera", call, "watchPermitted")
+            return
+        }
+        beginWatch(call)
+    }
+
+    @PermissionCallback
+    fun watchPermitted(call: PluginCall) {
+        if (getPermissionState("camera") != PermissionState.GRANTED) {
+            call.reject("Camera permission is required. Audio is not recorded.")
+            return
+        }
+        beginWatch(call)
+    }
+
+    @PluginMethod
+    fun stopWatch(call: PluginCall) {
+        silent?.stop()
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun rememberClip(call: PluginCall) {
+        if (!LocalClips.remember(context, call.getString("workspaceId") ?: "", call.getString("clipId") ?: "")) {
+            call.reject("clip could not be kept")
+            return
+        }
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun forgetClip(call: PluginCall) {
+        if (!LocalClips.forget(context, call.getString("workspaceId") ?: "", call.getString("clipId") ?: "")) {
+            call.reject("clip is invalid")
+            return
+        }
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun discardPendingClip(call: PluginCall) {
+        LocalClips.discard()
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun localClipIds(call: PluginCall) {
+        val ids = JSObject()
+        val listed = org.json.JSONArray()
+        for (id in LocalClips.list(context, call.getString("workspaceId") ?: "")) listed.put(id)
+        ids.put("ids", listed)
+        call.resolve(ids)
+    }
+
     private fun startCapture(call: PluginCall) {
         val activity = activity
         if (activity !is androidx.activity.ComponentActivity) {
             call.reject("camera capture is unavailable")
             return
         }
+        silent?.stop()
         val seconds = call.getInt("seconds", 8) ?: 8
-        SilentCapture(activity).start(seconds) { result, error ->
-            if (error != null) {
-                call.reject(error)
-                return@start
-            }
-            val data = JSObject()
-            data.put("seconds", result?.optInt("seconds") ?: seconds)
-            data.put("videoBase64", result?.optString("videoBase64") ?: "")
-            data.put("stillBase64", result?.optString("stillBase64") ?: "")
-            data.put("seenAtMs", result?.optJSONArray("seenAtMs") ?: org.json.JSONArray())
-            data.put("plateText", result?.optJSONArray("plateText") ?: org.json.JSONArray())
-            call.resolve(data)
+        val capture = SilentCapture(activity)
+        silent = capture
+        capture.start(seconds) { result, error -> resolveClip(call, result, error, seconds) }
+    }
+
+    private fun beginWatch(call: PluginCall) {
+        val activity = activity
+        if (activity !is androidx.activity.ComponentActivity) {
+            call.reject("camera capture is unavailable")
+            return
         }
+        silent?.stop()
+        val seconds = call.getInt("seconds", 8) ?: 8
+        val capture = SilentCapture(activity)
+        silent = capture
+        capture.watch(seconds) { result, error -> resolveClip(call, result, error, seconds) }
+    }
+
+    private fun resolveClip(call: PluginCall, result: org.json.JSONObject?, error: String?, seconds: Int) {
+        if (error != null) {
+            call.reject(error)
+            return
+        }
+        val data = JSObject()
+        data.put("seconds", result?.optInt("seconds") ?: seconds)
+        data.put("videoBase64", result?.optString("videoBase64") ?: "")
+        data.put("stillBase64", result?.optString("stillBase64") ?: "")
+        data.put("seenAtMs", result?.optJSONArray("seenAtMs") ?: org.json.JSONArray())
+        data.put("plateText", result?.optJSONArray("plateText") ?: org.json.JSONArray())
+        call.resolve(data)
     }
 
     @PluginMethod
@@ -257,6 +372,8 @@ class WardrivePlugin : Plugin() {
     }
 
     companion object {
+        private val SITE_ID = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$")
+
         @Volatile
         private var instance: WardrivePlugin? = null
 
@@ -289,6 +406,11 @@ class WardrivePlugin : Plugin() {
         val token = call.getString("token")
         if (apiUrl.isNullOrBlank() || !apiUrl.startsWith("https://")) {
             call.reject("apiUrl must be https")
+            return
+        }
+        val saved = DriveCredentials(context).read()
+        if (saved.siteId.isBlank() && !saved.viewer) {
+            call.reject("Choose a site before sensing")
             return
         }
         WardriveService.uploadsOpen = true

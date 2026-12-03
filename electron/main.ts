@@ -1,14 +1,15 @@
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { Agent } from 'node:https'
 import { hostname } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join, resolve, sep } from 'node:path'
 import { request as httpsRequest } from 'node:https'
 import { app, BrowserWindow, ipcMain, nativeImage, Notification, powerSaveBlocker } from 'electron'
+import { clipOwnerPath } from '../shared/cameras.js'
 import { heardRadios, sweepFromNative } from '../shared/channel.js'
 import { scanPeriodFor } from '../shared/dwell.js'
-import { accountIdFromToken, afterUpload, scansForToken } from '../shared/driveSync.js'
+import { accountIdFromToken, afterUpload, groupScansByOrg, scansForToken } from '../shared/driveSync.js'
 import { packScanBatches } from '../shared/scanBatch.js'
 import { CatalogStore, type StoredScan } from './catalog'
 import { scanThisMac } from './hostScan'
@@ -40,6 +41,8 @@ interface ScannerModule {
   locationStatus(): string
   joinedNetwork?: () => { ssid?: string; bssid?: string } | null
   captureSilent?: (seconds: number, callback: (json: string) => void) => void
+  watchSilent?: (seconds: number, callback: (json: string) => void) => void
+  stopWatch?: () => void
 }
 
 interface NativeScan {
@@ -83,6 +86,7 @@ let lastSpeed: number | null = null
 let flushing = false
 let flushAgain = false
 let discarding = false
+let pendingClipPath: string | null = null
 let chain = Promise.resolve()
 let serverClose: (() => Promise<void>) | null = null
 let apiAgent: Agent | null = null
@@ -97,6 +101,17 @@ let trailingAppend: Promise<void> = Promise.resolve()
 let resolveScanIdle: (() => void) | null = null
 let promptedLocationStatus: string | null = null
 let driveId: string | null = null
+let armedSiteId = ''
+let armedOrgId = ''
+let viewerPass = false
+let armChain = Promise.resolve()
+const SITE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+
+function queueArm(fn: () => Promise<void>): Promise<void> {
+  const run = armChain.then(fn, fn)
+  armChain = run.then(() => undefined, () => undefined)
+  return run
+}
 
 interface SensorPrefs {
   keep: boolean
@@ -270,6 +285,7 @@ async function finishQuit(tokens: string[]): Promise<void> {
 }
 
 function beginDrive(nextUrl: string, nextToken: string): void {
+  if (!armedSiteId && !viewerPass) throw new Error('Choose a site before sensing')
   if (!nextUrl.startsWith('https://')) throw new Error('apiUrl must be https')
   if (!scanner) throw new Error('The Wi-Fi scanner is unavailable')
   apiUrl = nextUrl
@@ -495,6 +511,75 @@ function readJoinedNetwork(): { ssid: string; bssid: string } | null {
   }
 }
 
+interface NativeClip {
+  error?: string
+  stopped?: boolean
+  seconds?: number
+  videoBase64?: string
+  stillBase64?: string
+  seenAtMs?: number[]
+  plateText?: string[]
+}
+
+function silentRoot(): string {
+  return resolve(join(app.getPath('userData'), 'silent-video'))
+}
+
+function insideSilent(file: string): boolean {
+  const resolved = resolve(file)
+  const root = silentRoot()
+  return resolved === root || resolved.startsWith(root + sep)
+}
+
+function ownedClipFile(workspaceId: string, clipId: string): string | null {
+  const relative = clipOwnerPath(workspaceId, clipId)
+  if (!relative) return null
+  const file = resolve(silentRoot(), relative)
+  if (!insideSilent(file)) return null
+  return file
+}
+
+function discardPendingFile(): void {
+  if (!pendingClipPath) return
+  const file = pendingClipPath
+  pendingClipPath = null
+  if (insideSilent(file)) rmSync(file, { force: true })
+}
+
+function storePending(videoBase64: string): string {
+  discardPendingFile()
+  const dir = silentRoot()
+  mkdirSync(dir, { recursive: true })
+  const localPath = join(dir, `${randomUUID()}.mp4`)
+  writeFileSync(localPath, Buffer.from(videoBase64, 'base64'))
+  pendingClipPath = localPath
+  return localPath
+}
+
+function clipPayload(parsed: NativeClip, seconds: number) {
+  if (parsed.stopped) throw new Error('camera stopped')
+  if (parsed.error) throw new Error(parsed.error)
+  if (!parsed.videoBase64) throw new Error('clip could not be opened')
+  return {
+    seconds: parsed.seconds ?? seconds,
+    videoBase64: parsed.videoBase64,
+    stillBase64: parsed.stillBase64 ?? '',
+    seenAtMs: Array.isArray(parsed.seenAtMs) ? parsed.seenAtMs : [],
+    plateText: Array.isArray(parsed.plateText) ? parsed.plateText : [],
+    localPath: storePending(parsed.videoBase64),
+  }
+}
+
+function listLocalClips(workspaceId: string): string[] {
+  if (!clipOwnerPath(workspaceId, workspaceId)) return []
+  const dir = resolve(silentRoot(), workspaceId)
+  if (!insideSilent(dir) || !existsSync(dir)) return []
+  return readdirSync(dir).flatMap((name) => {
+    const id = name.endsWith('.mp4') ? name.slice(0, -4) : ''
+    return clipOwnerPath(workspaceId, id) ? [id] : []
+  })
+}
+
 function loadScanner(): ScannerModule | null {
   try {
     return require(scannerPath()) as ScannerModule
@@ -582,6 +667,8 @@ function toScan(payload: NativeScan): StoredScan {
     interfaceChannel: numberOrNull(payload.interfaceChannel),
     ...scannerIdentity(),
     driveId,
+    ...(armedSiteId ? { siteId: armedSiteId } : {}),
+    ...(armedOrgId ? { orgId: armedOrgId } : {}),
   }
 }
 
@@ -590,7 +677,7 @@ interface UploadResult {
   status: number | 'timeout' | 'error' | 'skipped'
 }
 
-function postJson(path: string, body: unknown, timeoutMs: number): Promise<UploadResult> {
+function postJson(path: string, body: unknown, timeoutMs: number, orgId = ''): Promise<UploadResult> {
   return new Promise((resolve) => {
     let settled = false
     const finish = (result: UploadResult) => {
@@ -623,6 +710,7 @@ function postJson(path: string, body: unknown, timeoutMs: number): Promise<Uploa
         Authorization: `Bearer ${auth}`,
         'Content-Type': 'application/json',
         'Content-Length': payload.length,
+        ...(orgId ? { 'X-Observer-Org': orgId } : {}),
       },
       rejectUnauthorized: true,
       ...(localHost(target.hostname) ? { servername: 'localhost' } : {}),
@@ -663,14 +751,14 @@ function retryableStatus(status: UploadResult['status']): boolean {
   return status === 'timeout' || status === 'error' || (typeof status === 'number' && status >= 500)
 }
 
-async function deliverBatches(batches: StoredScan[][], revision: number): Promise<{ ok: boolean; accepted: number }> {
+async function deliverBatches(batches: StoredScan[][], revision: number, orgId: string): Promise<{ ok: boolean; accepted: number }> {
   let accepted = 0
   const queue = [...batches]
   while (queue.length) {
     if (discarding || forceQuit) return { ok: false, accepted }
     const batch = queue.shift()
     if (!batch) break
-    const result = await postJson('/api/scans/batch', { scans: batch.map(scanBody) }, 60000)
+    const result = await postJson('/api/scans/batch', { scans: batch.map(scanBody) }, 60000, orgId)
     if (!result.reply) {
       const followup = afterUpload(result.status)
       if (followup.parkToken) {
@@ -744,10 +832,17 @@ async function flush(): Promise<void> {
         window?.webContents.send('wardrive:queued', {})
       }
       if (pending.items.length === 0) break
-      const batches = packScanBatches(pending.items, (batch) => JSON.stringify({ scans: batch.map(scanBody) }))
-      const result = await deliverBatches(batches, pending.revision)
-      accepted += result.accepted
-      if (!result.ok) break
+      let failed = false
+      for (const group of groupScansByOrg(pending.items)) {
+        const batches = packScanBatches(group.scans, (batch) => JSON.stringify({ scans: batch.map(scanBody) }))
+        const result = await deliverBatches(batches, pending.revision, group.orgId)
+        accepted += result.accepted
+        if (!result.ok) {
+          failed = true
+          break
+        }
+      }
+      if (failed) break
       again = flushAgain
     }
   } finally {
@@ -802,6 +897,7 @@ async function endDrive(): Promise<void> {
 async function shutdown(): Promise<void> {
   occupancyOn = false
   csi.stop()
+  scanner?.stopWatch?.()
   const tokens = [...new Set([rendererToken, token, readSensor().token].filter((value) => value.length > 20))]
   holdAwake(true)
   try {
@@ -888,6 +984,33 @@ function registerIpc(): void {
   ipcMain.handle('mac-security:read', async () => readMacSecurity())
   ipcMain.handle('mac-security:apply', async () => applyMacSecurity())
   ipcMain.handle('owned-lan:catalog', async () => catalogThisLan())
+  ipcMain.handle('wardrive:arm', async (_event, options: { orgId?: unknown; siteId?: unknown; viewer?: unknown }) => {
+    await queueArm(async () => {
+      if (options?.viewer === true) {
+        if (running) await endDrive()
+        viewerPass = true
+        armedSiteId = ''
+        armedOrgId = ''
+        return
+      }
+      const siteId = typeof options?.siteId === 'string' ? options.siteId.trim() : ''
+      const orgId = typeof options?.orgId === 'string' ? options.orgId.trim() : ''
+      if (!SITE_ID.test(siteId)) throw new Error('Choose a site before sensing')
+      if (orgId && !SITE_ID.test(orgId)) throw new Error('Choose a workspace before sensing')
+      if (running && (armedSiteId !== siteId || armedOrgId !== orgId)) await endDrive()
+      viewerPass = false
+      armedSiteId = siteId
+      armedOrgId = orgId
+    })
+  })
+  ipcMain.handle('wardrive:disarm', async () => {
+    await queueArm(async () => {
+      if (running) await endDrive()
+      viewerPass = false
+      armedSiteId = ''
+      armedOrgId = ''
+    })
+  })
   ipcMain.handle('wardrive:start', async (_event, options: { apiUrl?: string; token?: string }) => {
     beginDrive(options?.apiUrl ?? '', options?.token ?? '')
   })
@@ -982,29 +1105,46 @@ function registerIpc(): void {
     const json = await new Promise<string>((resolve) => {
       current.captureSilent!(seconds, resolve)
     })
-    const parsed = JSON.parse(json) as {
-      error?: string
-      seconds?: number
-      videoBase64?: string
-      stillBase64?: string
-      seenAtMs?: number[]
-      plateText?: string[]
-    }
-    if (parsed.error) throw new Error(parsed.error)
-    if (!parsed.videoBase64) throw new Error('clip could not be opened')
-    const dir = join(app.getPath('userData'), 'silent-video')
-    mkdirSync(dir, { recursive: true })
-    const localPath = join(dir, `${randomUUID()}.mp4`)
-    writeFileSync(localPath, Buffer.from(parsed.videoBase64, 'base64'))
-    return {
-      seconds: parsed.seconds ?? seconds,
-      videoBase64: parsed.videoBase64,
-      stillBase64: parsed.stillBase64 ?? '',
-      seenAtMs: Array.isArray(parsed.seenAtMs) ? parsed.seenAtMs : [],
-      plateText: Array.isArray(parsed.plateText) ? parsed.plateText : [],
-      localPath,
-    }
+    return clipPayload(JSON.parse(json) as NativeClip, seconds)
   })
+  ipcMain.handle('camera:watch', async (_event, options: { seconds?: number }) => {
+    const current = loadScanner()
+    if (!current?.watchSilent) throw new Error('camera capture is unavailable')
+    const seconds = Math.min(15, Math.max(1, Math.round(options?.seconds ?? 8)))
+    const json = await new Promise<string>((resolve) => {
+      current.watchSilent!(seconds, resolve)
+    })
+    return clipPayload(JSON.parse(json) as NativeClip, seconds)
+  })
+  ipcMain.handle('camera:stop', () => {
+    loadScanner()?.stopWatch?.()
+    return { ok: true }
+  })
+  ipcMain.handle('camera:remember', (_event, options: { workspaceId?: unknown; clipId?: unknown }) => {
+    const workspaceId = typeof options?.workspaceId === 'string' ? options.workspaceId : ''
+    const clipId = typeof options?.clipId === 'string' ? options.clipId : ''
+    const file = ownedClipFile(workspaceId, clipId)
+    if (!file || !pendingClipPath || !insideSilent(pendingClipPath)) throw new Error('clip could not be kept')
+    mkdirSync(resolve(silentRoot(), workspaceId), { recursive: true })
+    renameSync(pendingClipPath, file)
+    pendingClipPath = null
+    return { ok: true }
+  })
+  ipcMain.handle('camera:forget', (_event, options: { workspaceId?: unknown; clipId?: unknown }) => {
+    const workspaceId = typeof options?.workspaceId === 'string' ? options.workspaceId : ''
+    const clipId = typeof options?.clipId === 'string' ? options.clipId : ''
+    const file = ownedClipFile(workspaceId, clipId)
+    if (!file) throw new Error('clip is invalid')
+    rmSync(file, { force: true })
+    return { ok: true }
+  })
+  ipcMain.handle('camera:discard', () => {
+    discardPendingFile()
+    return { ok: true }
+  })
+  ipcMain.handle('camera:local-ids', (_event, workspaceId: unknown) => ({
+    ids: listLocalClips(typeof workspaceId === 'string' ? workspaceId : ''),
+  }))
   ipcMain.handle('wardrive:api-origin', () => apiOrigin())
   ipcMain.handle('wardrive:clear', async () => {
     running = false
@@ -1081,14 +1221,6 @@ async function openWindow(): Promise<void> {
   await window.loadURL(token
     ? `http://127.0.0.1:${ui.port}/auth/verify?token=${encodeURIComponent(token)}`
     : `http://127.0.0.1:${ui.port}/`)
-  const sensing = readSensor()
-  if (sensing.keep && sensing.apiUrl && sensing.token) {
-    try {
-      beginDrive(sensing.apiUrl, sensing.token)
-    } catch (error) {
-      console.error(error instanceof Error ? error.message : error)
-    }
-  }
 }
 
 registerObserverProtocol()

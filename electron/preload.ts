@@ -13,6 +13,8 @@ contextBridge.exposeInMainWorld('wifiMapping', {
     catalog: () => ipcRenderer.invoke('owned-lan:catalog'),
   },
   wardrive: {
+    armSite: (options: { orgId?: string; siteId?: string; viewer?: boolean }) => ipcRenderer.invoke('wardrive:arm', options),
+    disarmSite: () => ipcRenderer.invoke('wardrive:disarm'),
     startDrive: (options: { apiUrl: string; token: string }) => ipcRenderer.invoke('wardrive:start', options),
     stopDrive: () => ipcRenderer.invoke('wardrive:stop'),
     setKeep: (options: { keep: boolean; apiUrl: string; token: string }) => ipcRenderer.invoke('wardrive:keep-set', options),
@@ -41,6 +43,12 @@ contextBridge.exposeInMainWorld('wifiMapping', {
   },
   camera: {
     capture: (options: { seconds: number }) => ipcRenderer.invoke('camera:capture', options),
+    watch: (options: { seconds: number }) => ipcRenderer.invoke('camera:watch', options),
+    stop: () => ipcRenderer.invoke('camera:stop'),
+    remember: (options: { workspaceId: string; clipId: string }) => ipcRenderer.invoke('camera:remember', options),
+    forget: (options: { workspaceId: string; clipId: string }) => ipcRenderer.invoke('camera:forget', options),
+    discardPending: () => ipcRenderer.invoke('camera:discard'),
+    localIds: (workspaceId: string) => ipcRenderer.invoke('camera:local-ids', workspaceId),
   },
   occupancy: {
     start: (options: { allow: string[] }) => ipcRenderer.invoke('occupancy:start', options),

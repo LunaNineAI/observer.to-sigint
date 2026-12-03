@@ -11,7 +11,7 @@ import {
   observeSite,
   takePushedEvents,
   bssidMayTakePlace,
-  pointInSite,
+  sitesForSighting,
   walksBeforeSighting,
   type EvilTwinNotice,
   type SiteRecord,
@@ -342,6 +342,7 @@ export async function applyScanBatch(
         interfaceBand: source.interfaceBand,
         interfaceChannel: source.interfaceChannel,
       }),
+      siteId: source.siteId,
     }, awards, loggedFindings)
     const siteAwards = awards.slice(awardCount)
     if (siteAwards.length > 0) {
@@ -545,8 +546,8 @@ function foldSites(
 ): EvilTwinNotice[] {
   if (sighting.lat == null || sighting.lon == null) return []
   const notices: EvilTwinNotice[] = []
-  for (const [siteId, site] of state.sites) {
-    if (!pointInSite(sighting.lat, sighting.lon, site.boundary)) continue
+  for (const site of sitesForSighting([...state.sites.values()], sighting)) {
+    const siteId = site.id
     const stored = state.walks.get(siteId) ?? []
     const prior = walksBeforeSighting(site, sighting.at, stored)
     const taken = takePushedEvents(() => observeSite(site, sighting, prior))

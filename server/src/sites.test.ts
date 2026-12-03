@@ -18,6 +18,7 @@ import {
   siteDiff,
   siteFindings,
   siteRadiusFromBuilding,
+  sitesForSighting,
   thinWalk,
   walkBoundary,
   walksBeforeSighting,
@@ -940,6 +941,18 @@ assert.equal(storedNoise?.advertiserClaims?.[0]?.name, 'Lock')
 assert.equal(storedNoise?.noiseBaselineDbm, -95)
 assert.equal(storedNoise?.jamStreak, 2)
 assert.equal(storedNoise?.jamNoted, true)
+
+const west = { id: '11111111-1111-4111-8111-111111111111', boundary: office.boundary }
+const east = { id: '22222222-2222-4222-8222-222222222222', boundary: { kind: 'radius' as const, lat: 47.62, lon: -122.35, radiusM: 500 } }
+const here = { lat: 47.6201, lon: -122.3501 }
+assert.deepEqual(sitesForSighting([west, east], { ...here, siteId: west.id }).map((site) => site.id), [west.id])
+assert.deepEqual(sitesForSighting([west, east], { lat: 0, lon: 0, siteId: west.id }), [])
+const elsewhere = { id: '33333333-3333-4333-8333-333333333333', boundary: { kind: 'radius' as const, lat: 10, lon: 10, radiusM: 100 } }
+assert.deepEqual(sitesForSighting([west, elsewhere], { ...here, siteId: elsewhere.id }), [])
+assert.deepEqual(sitesForSighting([west, east], { ...here, siteId: '33333333-3333-4333-8333-333333333333' }), [])
+assert.deepEqual(sitesForSighting([west, east], here), [])
+assert.deepEqual(sitesForSighting([west], here).map((site) => site.id), [west.id])
+assert.deepEqual(sitesForSighting([west], { lat: 0, lon: 0 }), [])
 
 function loggedBssid(index: number): string {
   const hex = index.toString(16).padStart(4, '0')

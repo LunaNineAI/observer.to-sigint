@@ -7,7 +7,10 @@ import {
   assessStill,
   assessVisit,
   cameraStartAllowed,
+  clipOwnerPath,
   decodeBase64,
+  motionTriggered,
+  recordModeOf,
   rejectSensitiveFields,
 } from '../../shared/cameras.js'
 import { normalizePlate, plateDecision, plateExpiresAt } from '../../shared/plates.js'
@@ -71,6 +74,25 @@ assert.equal(cameraStartAllowed({ consentAccepted: true, signConfirmedAt: '2026-
 assert.equal(cameraStartAllowed({ consentAccepted: true, signConfirmedAt: '2026-12-03T00:00:00Z', aimBlocked: false, suspended: true }).ok, false)
 assert.equal(cameraStartAllowed({ consentAccepted: true, signConfirmedAt: '2026-12-03T00:00:00Z', aimBlocked: false, suspended: false }).ok, true)
 
+assert.equal(recordModeOf(undefined), 'auto')
+assert.equal(recordModeOf('manual'), 'manual')
+assert.equal(recordModeOf('other'), 'auto')
+const stillGrid = Uint8Array.from({ length: 100 }, () => 0)
+const level24 = Uint8Array.from(stillGrid)
+for (let i = 0; i < 9; i++) level24[i] = 24
+assert.equal(motionTriggered(stillGrid, level24, 500), false)
+const eight = Uint8Array.from(stillGrid)
+for (let i = 0; i < 8; i++) eight[i] = 25
+assert.equal(motionTriggered(stillGrid, eight, 500), false)
+const nine = Uint8Array.from(stillGrid)
+for (let i = 0; i < 9; i++) nine[i] = 25
+assert.equal(motionTriggered(stillGrid, nine, 500), true)
+assert.equal(motionTriggered(stillGrid, nine, 499), false)
+assert.equal(motionTriggered(stillGrid, Uint8Array.from({ length: 4 }, () => 255), 500), false)
+assert.equal(clipOwnerPath('11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'), '11111111-1111-4111-8111-111111111111/22222222-2222-4222-8222-222222222222.mp4')
+assert.equal(clipOwnerPath('../etc', '22222222-2222-4222-8222-222222222222'), null)
+assert.equal(clipOwnerPath('11111111-1111-4111-8111-111111111111', 'not-a-clip'), null)
+
 assert.equal(rejectSensitiveFields({ note: 'driveway' }), null)
 assert.equal(rejectSensitiveFields({ faceTemplate: [1, 2, 3] }), 'that field is not stored')
 assert.equal(rejectSensitiveFields({ ownerName: 'Ada' }), 'that field is not stored')
@@ -123,6 +145,15 @@ const routes = readFileSync(new URL('./cameraRoutes.ts', import.meta.url), 'utf8
 const clipGet = routes.slice(routes.indexOf("if (req.method === 'GET' && url.pathname === '/api/cameras/clip')"))
 assert.match(clipGet.slice(0, 500), /Cache-Control', 'private, no-store'/)
 assert.match(clipGet.slice(0, 500), /X-Content-Type-Options', 'nosniff'/)
+const clipDelete = routes.slice(routes.indexOf("'/api/cameras/clip/delete'"))
+assert.match(clipDelete, /a preservation hold keeps this clip/)
+assert.match(clipDelete, /clip not found/)
+assert.match(routes, /\/api\/cameras\/mode/)
+assert.match(routes, /\/api\/cameras\/clips\/present/)
+const index = readFileSync(new URL('./index.ts', import.meta.url), 'utf8')
+for (const path of ['/api/cameras/clip/delete', '/api/cameras/clips/present', '/api/cameras/mode']) {
+  assert.match(index, new RegExp(path.replaceAll('/', '\\/')))
+}
 
 const storeSource = readFileSync(new URL('./cameraStore.ts', import.meta.url), 'utf8')
 assert.equal(storeSource.includes('sendMail'), false)

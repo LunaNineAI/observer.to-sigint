@@ -4,7 +4,7 @@ import { chooseLanSite } from '../../shared/lanSite.js'
 import { diffOwnedInventory, type OwnedChange } from '../../shared/ownedDiff.js'
 import { asDispositionDraft, isDispositionKind, type Disposition } from '../../shared/disposition.js'
 import type { WeeklyReview } from '../../shared/review.js'
-import { asStoredSite, asSiteDraft, evilTwinNotices, observeSite, pointInSite, walksBeforeSighting, type EvilTwinNotice, type SiteRecord, type SiteSighting, type SiteWalk } from '../../shared/sites.js'
+import { asStoredSite, asSiteDraft, evilTwinNotices, observeSite, sitesForSighting, walksBeforeSighting, type EvilTwinNotice, type SiteRecord, type SiteSighting, type SiteWalk } from '../../shared/sites.js'
 import type { SubnetHost } from '../../shared/ownedNetwork.js'
 import { closeAward, firmwareAward, walkAlreadyEarned, walkAward, type ScoreAward } from '../../shared/score.js'
 import { bssidHmac, decryptJson, encryptJson } from './crypto.js'
@@ -95,11 +95,10 @@ export async function deleteSite(db: Db, userId: string, siteId: string): Promis
 
 export async function touchSites(db: Db, userId: string, sighting: SiteSighting): Promise<EvilTwinNotice[]> {
   if (sighting.lat == null || sighting.lon == null) return []
-  const sites = await listSites(db, userId)
+  const sites = sitesForSighting(await listSites(db, userId), sighting)
   const notices: EvilTwinNotice[] = []
   const awards: ScoreAward[] = []
   for (const site of sites) {
-    if (!pointInSite(sighting.lat, sighting.lon, site.boundary)) continue
     const stored = (await listWalks(db, userId, site.id)).filter((walk): walk is SiteWalk => (
       walk != null && typeof walk.startedAt === 'string' && Array.isArray(walk.heard)
     ))

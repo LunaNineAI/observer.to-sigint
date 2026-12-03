@@ -61,6 +61,12 @@ try {
   const signed = await store.setRecordingSign(userA.id, created.id, true)
   assert.ok(signed?.recordingSignConfirmedAt)
   const camera = await store.createCamera(userA.id, created.id, 'Driveway', 'mac')
+  assert.equal(camera.recordMode, 'auto')
+  assert.equal((await store.cameras(userA.id, created.id))[0]?.recordMode, 'auto')
+  const manual = await store.setRecordMode(userA.id, camera.id, 'manual')
+  assert.equal(manual?.recordMode, 'manual')
+  assert.equal((await store.cameras(userA.id, created.id))[0]?.recordMode, 'manual')
+  assert.equal((await store.setRecordMode(userA.id, camera.id, 'auto'))?.recordMode, 'auto')
   const video = silentClip()
   assert.equal(assessClip(video, 5).ok, true)
   const clipId = crypto.randomUUID()
@@ -75,6 +81,21 @@ try {
   await store.saveStill(userA.id, camera.id, still)
   assert.ok(await store.clipBytes(userA.id, clipId))
   assert.equal(await store.clipBytes(userB.id, clipId), null)
+  const extraId = crypto.randomUUID()
+  await store.saveClip(userA.id, {
+    id: extraId,
+    siteId: created.id,
+    cameraId: camera.id,
+    observedAt: new Date().toISOString(),
+    seconds: 5,
+  }, video)
+  assert.equal(await store.deleteClip(userB.id, extraId), 'missing')
+  assert.ok(await store.clipBytes(userA.id, extraId))
+  assert.equal(await store.deleteClip(userA.id, extraId), 'deleted')
+  assert.equal(await store.clipBytes(userA.id, extraId), null)
+  assert.ok(await store.clipBytes(userA.id, clipId))
+  assert.deepEqual(await store.presentClipIds(userA.id, [clipId, extraId]), [clipId])
+  assert.deepEqual(await store.presentClipIds(userB.id, [clipId]), [])
   assert.equal((await store.clips(userB.id, created.id)).length, 0)
   const plate = {
     id: crypto.randomUUID(),
@@ -97,6 +118,10 @@ try {
   await store.saveVisit(userA.id, visit)
   assert.equal((await store.visits(userB.id, created.id)).length, 0)
   await store.openHold(userA.id, ['video'])
+  assert.equal(await store.deleteClip(userA.id, clipId), 'held')
+  assert.ok(await store.clipBytes(userA.id, clipId))
+  assert.ok(await store.stillBytes(userA.id, camera.id))
+  assert.equal((await store.plates(userA.id, created.id, userA.id))[0]?.text, 'ABC1234')
   const held = await store.wipe(userA.id)
   assert.deepEqual(held, ['video'])
   assert.ok(await store.clipBytes(userA.id, clipId))

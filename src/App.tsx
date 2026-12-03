@@ -28,6 +28,8 @@ import { OpenList } from './views/OpenList'
 import { SitesView } from './views/SitesView'
 import { ChangesView } from './views/ChangesView'
 import { RecordView } from './views/RecordView'
+import { SiteLaunch } from './views/SiteLaunch'
+import { isViewerOnly } from './workspace'
 import { HostScan } from './views/HostScan'
 import { MacSecurity } from './views/MacSecurity'
 import { AnchorPrompt } from './AnchorPrompt'
@@ -110,6 +112,8 @@ export function App() {
   const [building, setBuilding] = useState<BuildingFootprint | null>(null)
   const tightenedSite = useRef<string | null>(null)
   const [preferredSiteId, setPreferredSiteId] = useState<string | null>(null)
+  const [sessionSite, setSessionSite] = useState<SiteRecord | null>(null)
+  const sessionSiteRef = useRef<SiteRecord | null>(null)
   const [sitesReady, setSitesReady] = useState(false)
   const [walksBySite, setWalksBySite] = useState<Map<string, SiteWalk[]>>(new Map())
   const knownPresence = useRef<Set<string> | null>(null)
@@ -183,6 +187,25 @@ export function App() {
   )
   const focusId = searchFocus?.tab === tab ? searchFocus.id : null
   const demo = isDemoMode()
+  const viewerOnly = account ? isViewerOnly(account.workspaces) : false
+  const gateOpen = onDevice() && !demo && !embed && Boolean(account) && !viewerOnly && sessionSite == null
+  useEffect(() => {
+    if (!onDevice() || demo || embed) return
+    if (sessionToken() && !account) return
+    if (account && !viewerOnly) return
+    void Wardrive.armSite({ viewer: true }).catch(() => undefined)
+  }, [account, demo, embed, viewerOnly])
+  useEffect(() => {
+    if (!gateOpen) return
+    let cancel = false
+    void (async () => {
+      await Wardrive.disarmSite().catch(() => undefined)
+      if (!cancel) setRunning(false)
+    })()
+    return () => {
+      cancel = true
+    }
+  }, [gateOpen])
   const anchorAsked = useRef(false)
   const anchorOffer = useMemo(() => scanOffer(range?.history ?? []), [range])
   useEffect(() => {
@@ -518,6 +541,26 @@ export function App() {
     }
   }
 
+  async function changeSite() {
+    setError('')
+    sessionSiteRef.current = null
+    setSessionSite(null)
+    setPreferredSiteId(null)
+    await Wardrive.disarmSite().catch(() => undefined)
+    setRunning(false)
+    setNote('Choose the site for this launch.')
+  }
+
+  async function confirmSite(site: SiteRecord, orgId: string) {
+    await Wardrive.armSite({ orgId, siteId: site.id })
+    sessionSiteRef.current = site
+    setSessionSite(site)
+    setPreferredSiteId(site.id)
+    setSites((list) => [site, ...list.filter((item) => item.id !== site.id)])
+    setNote(`${site.name} is the site for this launch.`)
+    if (keepSensing && macApp) await startDrive()
+  }
+
   async function toggleDrive() {
     setError('')
     if (running) {
@@ -527,6 +570,19 @@ export function App() {
       const status = await Wardrive.getStatus()
       setNote(status.message || 'Drive stopped.')
       await refresh('sync')
+      return
+    }
+    await startDrive()
+  }
+
+  async function startDrive() {
+    setError('')
+    if (onDevice() && sessionToken() && !account) {
+      setError('Choose a site before sensing.')
+      return
+    }
+    if (onDevice() && !sessionSiteRef.current && account && !isViewerOnly(account.workspaces)) {
+      setError('Choose a site before sensing.')
       return
     }
     const token = sessionToken()
@@ -575,6 +631,10 @@ export function App() {
     if (!draft || floor == null) return
     const current = await api.sites()
     const existing = siteClaimingBssid(current, bssid)
+    if (sessionSiteRef.current && (!existing || existing.id !== sessionSiteRef.current.id)) {
+      setNote('This launch stays on the site you confirmed. Change site before saving another place.')
+      return
+    }
     const boundary = existing && existing.boundary.kind !== 'radius' ? existing.boundary : draft.boundary
     const next = asSiteDraft({
       name: existing?.name ?? draft.name,
@@ -627,7 +687,10 @@ export function App() {
         ) : (
           <div className="actions">
             {onDevice() && (
-              <button type="button" onClick={() => void toggleDrive()}>{running ? 'Stop drive' : 'Start drive'}</button>
+              <button type="button" disabled={(gateOpen || (Boolean(sessionToken()) && !account)) && !running} onClick={() => void toggleDrive()}>{running ? 'Stop drive' : 'Start drive'}</button>
+            )}
+            {sessionSite && (
+              <button type="button" onClick={() => void changeSite()}>Change site · {sessionSite.name}</button>
             )}
             {sessionToken() && (
               <button type="button" onClick={() => void downloadArchive()} disabled={archiveBusy}>
@@ -721,6 +784,9 @@ export function App() {
           </button>
         ))}
       </nav>}
+      {gateOpen && account ? (
+        <SiteLaunch account={account} onConfirmed={confirmSite} />
+      ) : (
       <div className="workspace">
       {!embed && arrivals.length > 0 && (
         <div className="prompt presence-dialog" role="status" aria-labelledby="presence-title">
@@ -824,6 +890,7 @@ export function App() {
           dispositions={dispositions}
           onDisposition={saveDisposition}
           paid={paidAccount(account)}
+          recordingSiteId={sessionSite?.id ?? null}
         />
       )}
       {tab === 'mac' && (
@@ -847,10 +914,12 @@ export function App() {
           sites={isDemoMode() ? [demoSite()] : sites}
           macApp={macApp}
           onOpenMac={() => setTab('mac')}
+          lockedSiteId={sessionSite?.id ?? null}
         />
       )}
       </div>
       </div>
+      )}
     </main>
   )
 }

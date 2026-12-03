@@ -58,6 +58,7 @@ export interface SiteCamera {
   label: string
   device: 'mac' | 'android'
   aimBlocked: boolean
+  recordMode: 'auto' | 'manual'
   createdAt: string
 }
 
@@ -284,6 +285,16 @@ export const api = {
   siteClips: async (siteId: string): Promise<SiteClip[]> => {
     const body = await request(`/api/cameras/clips?siteId=${encodeURIComponent(siteId)}`).then((response) => response.json() as Promise<{ clips: SiteClip[] }>)
     return body.clips
+  },
+  deleteClip: (clipId: string): Promise<void> =>
+    request('/api/cameras/clip/delete', { method: 'POST', body: JSON.stringify({ clipId }) }).then(() => undefined),
+  missingClips: async (ids: string[]): Promise<string[]> => {
+    const body = await request('/api/cameras/clips/present', { method: 'POST', body: JSON.stringify({ ids }) }).then((response) => response.json() as Promise<{ missing: string[] }>)
+    return body.missing
+  },
+  setCameraMode: async (cameraId: string, recordMode: 'auto' | 'manual'): Promise<SiteCamera> => {
+    const saved = await request('/api/cameras/mode', { method: 'POST', body: JSON.stringify({ cameraId, recordMode }) }).then((response) => response.json() as Promise<{ camera: SiteCamera }>)
+    return saved.camera
   },
   clipVideo: async (id: string): Promise<Blob> => {
     const response = await request(`/api/cameras/clip?id=${encodeURIComponent(id)}`, { cache: 'no-store' })

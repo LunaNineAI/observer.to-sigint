@@ -238,7 +238,7 @@ try {
   const origin = Date.now() - 3_600_000
   const scans: ScanInput[] = []
   for (let index = 1; index <= 201; index += 1) {
-    scans.push(logScan(loggedMac(index), new Date(origin + index * 1000).toISOString(), `Guest ${index}`))
+    scans.push({ ...logScan(loggedMac(index), new Date(origin + index * 1000).toISOString(), `Guest ${index}`), siteId: logSite.id })
   }
   for (let offset = 0; offset < scans.length; offset += 100) {
     const applied = await store.ingestMany(userA.id, scans.slice(offset, offset + 100))
@@ -264,6 +264,7 @@ try {
   const wideMac = loggedMac(500)
   const wide = await store.ingest(userA.id, {
     ...logScan(wideMac, new Date(origin + 250_000).toISOString(), 'Wide'),
+    siteId: logSite.id,
     networks: Array.from({ length: 201 }, (_, index) => logScan(index === 0 ? wideMac : loggedMac(1000 + index), new Date().toISOString(), 'Wide').networks[0]),
     cells: [{ radio: 'lte', registered: true, mcc: '310', mnc: '260', area: '4321', cellId: '77', pci: 3, rssi: -70, timingAdvanceM: null }],
   })

@@ -341,7 +341,9 @@ function WorkspaceControls({ account }: { account: Account }) {
     }
   }, [account, current, owner])
 
-  function choose(id: string) {
+  async function choose(id: string) {
+    await Wardrive.disarmSite().catch(() => undefined)
+    await Wardrive.stopDrive().catch(() => undefined)
     if (id === account.id) localStorage.removeItem('observer.org')
     else localStorage.setItem('observer.org', id)
     window.location.reload()
@@ -423,7 +425,7 @@ function WorkspaceControls({ account }: { account: Account }) {
       {workspaces.length > 1 && (
         <label>
           Workspace
-          <select aria-label="Workspace" value={current?.id ?? ''} onChange={(event) => choose(event.target.value)}>
+          <select aria-label="Workspace" value={current?.id ?? ''} onChange={(event) => void choose(event.target.value)}>
             {workspaces.map((workspace) => (
               <option key={workspace.id} value={workspace.id}>{workspace.name} ({workspace.role})</option>
             ))}

@@ -24,6 +24,22 @@ export function accountIdFromToken(token: string): string {
   }
 }
 
+export function groupScansByOrg<T extends { orgId?: string | null }>(scans: T[]): { orgId: string; scans: T[] }[] {
+  const order: string[] = []
+  const groups = new Map<string, T[]>()
+  for (const scan of scans) {
+    const orgId = typeof scan.orgId === 'string' ? scan.orgId.trim() : ''
+    const existing = groups.get(orgId)
+    if (existing) {
+      existing.push(scan)
+      continue
+    }
+    order.push(orgId)
+    groups.set(orgId, [scan])
+  }
+  return order.map((orgId) => ({ orgId, scans: groups.get(orgId) ?? [] }))
+}
+
 export function scansForToken<T extends { accountId?: string | null }>(
   scans: T[],
   tokenAccountId: string,

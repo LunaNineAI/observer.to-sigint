@@ -14,12 +14,14 @@ export function RecordView({
   sites,
   macApp,
   onOpenMac,
+  lockedSiteId = null,
 }: {
   account: Account | null
   paid: boolean
   sites: SiteRecord[]
   macApp: boolean
   onOpenMac: () => void
+  lockedSiteId?: string | null
 }) {
   const demo = isDemoMode()
   const [records, setRecords] = useState<PlaceRecordRun[]>(() => (demo ? [] : readCache(account?.id ?? '')))
@@ -139,13 +141,13 @@ export function RecordView({
           <button type="button" onClick={() => void write()} disabled={busy}>{busy ? 'Writing…' : 'Write the record'}</button>
         </div>
       )}
-      {macApp && <OwnedLan account={account} sites={sites} />}
+      {macApp && <OwnedLan account={account} sites={sites} lockedSiteId={lockedSiteId} />}
       {error && <p className="warn">{error}</p>}
     </section>
   )
 }
 
-function OwnedLan({ account, sites }: { account: Account | null; sites: SiteRecord[] }) {
+function OwnedLan({ account, sites, lockedSiteId = null }: { account: Account | null; sites: SiteRecord[]; lockedSiteId?: string | null }) {
   const [catalog, setCatalog] = useState<SubnetCatalog | null>(null)
   const [joined, setJoined] = useState<{ ssid?: string; bssid?: string } | null>(null)
   const [note, setNote] = useState('')
@@ -182,9 +184,15 @@ function OwnedLan({ account, sites }: { account: Account | null; sites: SiteReco
 
   async function save() {
     if (!catalog) return
-    const site = joined ? sites.find((row) => joinedNetworkIsOwned(joined, row.claims)) : null
+    const site = lockedSiteId
+      ? sites.find((row) => row.id === lockedSiteId) ?? null
+      : (joined ? sites.find((row) => joinedNetworkIsOwned(joined, row.claims)) : null)
+    if (lockedSiteId && site && joined && !joinedNetworkIsOwned(joined, site.claims)) {
+      setNote('Join a network claimed on the site you confirmed for this launch.')
+      return
+    }
     if (!site) {
-      setNote('Name a place before saving the inventory.')
+      setNote(lockedSiteId ? 'Choose the site for this launch before saving the inventory.' : 'Name a place before saving the inventory.')
       return
     }
     setBusy(true)

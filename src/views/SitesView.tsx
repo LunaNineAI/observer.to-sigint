@@ -46,6 +46,7 @@ export function SitesView({
   dispositions,
   onDisposition,
   paid = false,
+  recordingSiteId = null,
 }: {
   focusId?: string | null
   selectedId?: string | null
@@ -54,6 +55,7 @@ export function SitesView({
   dispositions: Disposition[]
   onDisposition: (kind: DispositionKind, id: string, status: DispositionStatus | null, note: string) => Promise<void>
   paid?: boolean
+  recordingSiteId?: string | null
 }) {
   const demo = isDemoMode()
   const [sites, setSites] = useState<SiteRecord[]>(() => (demo ? [demoSite()] : []))
@@ -216,6 +218,7 @@ export function SitesView({
           onChange={async (next) => {
             setSites((current) => current.map((item) => item.id === next.id ? next : item))
           }}
+          recordingSiteId={recordingSiteId}
           onDelete={async () => {
             await api.deleteSite(site.id)
             track('site_deleted')
@@ -237,6 +240,7 @@ function SiteDetail({
   onDisposition,
   onChange,
   onDelete,
+  recordingSiteId = null,
 }: {
   focusId?: string | null
   site: SiteRecord
@@ -247,6 +251,7 @@ function SiteDetail({
   onDisposition: (kind: DispositionKind, id: string, status: DispositionStatus | null, note: string) => Promise<void>
   onChange: (site: SiteRecord) => Promise<void>
   onDelete: () => Promise<void>
+  recordingSiteId?: string | null
 }) {
   const diff = siteDiff(site)
   const [claims, setClaims] = useState<SiteClaim[]>(site.claims)
@@ -441,7 +446,7 @@ function SiteDetail({
           </div>
         )}
       </div>
-      <CameraPanel site={site} readOnly={readOnly} onSite={(next) => void onChange(next)} />
+      <CameraPanel site={site} readOnly={readOnly} canRecord={recordingSiteId == null || recordingSiteId === site.id} onSite={(next) => void onChange(next)} />
       {!readOnly && (
         <label>
           Re-walk every

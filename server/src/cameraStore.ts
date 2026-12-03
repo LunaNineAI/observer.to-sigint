@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type pg from 'pg'
 import { stateCode } from '../../shared/places.js'
-import type { CameraDevice } from '../../shared/cameras.js'
+import { recordModeOf, type CameraDevice, type RecordMode } from '../../shared/cameras.js'
 import type { SiteRecord } from '../../shared/sites.js'
 import { decryptBytes, decryptJson, encryptBytes, encryptJson } from './crypto.js'
 import { listSites, saveSite } from './defender.js'
@@ -17,6 +17,7 @@ export interface CameraRecord {
   label: string
   device: CameraDevice
   aimBlocked: boolean
+  recordMode: RecordMode
   createdAt: string
 }
 
@@ -49,7 +50,18 @@ interface CameraPayload {
   label: string
   device: CameraDevice
   aimBlocked: boolean
+  recordMode?: RecordMode
   createdAt: string
+}
+
+function sealCamera(camera: CameraRecord) {
+  return encryptJson({
+    label: camera.label,
+    device: camera.device,
+    aimBlocked: camera.aimBlocked,
+    recordMode: camera.recordMode,
+    createdAt: camera.createdAt,
+  } satisfies CameraPayload)
 }
 
 export function aimPayload(still: { cameraId: string; siteId: string; at: string; jpegBase64: string }) {
@@ -132,8 +144,8 @@ export function regionFromPlace(country: string | null, state: string | null): {
 
 export async function createCamera(db: Db, userId: string, siteId: string, label: string, device: CameraDevice): Promise<CameraRecord> {
   const createdAt = new Date().toISOString()
-  const record: CameraRecord = { id: randomUUID(), siteId, label, device, aimBlocked: false, createdAt }
-  const sealed = encryptJson({ label, device, aimBlocked: false, createdAt } satisfies CameraPayload)
+  const record: CameraRecord = { id: randomUUID(), siteId, label, device, aimBlocked: false, recordMode: 'auto', createdAt }
+  const sealed = sealCamera(record)
   await db.query(
     `INSERT INTO cameras (user_id, camera_id, site_id, payload, nonce) VALUES ($1, $2, $3, $4, $5)`,
     [userId, record.id, siteId, sealed.payload, sealed.nonce],
@@ -148,34 +160,53 @@ export async function listCameras(db: Db, userId: string, siteId: string | null)
       : 'SELECT camera_id, site_id, payload, nonce FROM cameras WHERE user_id = $1 ORDER BY created_at',
     siteId ? [userId, siteId] : [userId],
   )
-  return result.rows.flatMap((row) => {
+  const cameras: CameraRecord[] = []
+  for (const row of result.rows) {
     try {
       const payload = decryptJson<CameraPayload>(row.payload, row.nonce)
-      if (payload.device !== 'mac' && payload.device !== 'android') return []
-      return [{
+      if (payload.device !== 'mac' && payload.device !== 'android') continue
+      const camera: CameraRecord = {
         id: row.camera_id,
         siteId: row.site_id,
         label: payload.label,
         device: payload.device,
         aimBlocked: payload.aimBlocked === true,
+        recordMode: recordModeOf(payload.recordMode),
         createdAt: payload.createdAt,
-      }]
+      }
+      if (payload.recordMode !== 'auto' && payload.recordMode !== 'manual') {
+        const sealed = sealCamera(camera)
+        await db.query(
+          'UPDATE cameras SET payload = $3, nonce = $4 WHERE user_id = $1 AND camera_id = $2',
+          [userId, camera.id, sealed.payload, sealed.nonce],
+        )
+      }
+      cameras.push(camera)
     } catch {
-      return []
+      continue
     }
-  })
+  }
+  return cameras
 }
 
 export async function setAimBlocked(db: Db, userId: string, cameraId: string, blocked: boolean): Promise<CameraRecord | null> {
   const camera = (await listCameras(db, userId, null)).find((item) => item.id === cameraId)
   if (!camera) return null
   camera.aimBlocked = blocked
-  const sealed = encryptJson({
-    label: camera.label,
-    device: camera.device,
-    aimBlocked: blocked,
-    createdAt: camera.createdAt,
-  } satisfies CameraPayload)
+  const sealed = sealCamera(camera)
+  await db.query(
+    'UPDATE cameras SET payload = $3, nonce = $4 WHERE user_id = $1 AND camera_id = $2',
+    [userId, cameraId, sealed.payload, sealed.nonce],
+  )
+  return camera
+}
+
+export async function setRecordMode(db: Db, userId: string, cameraId: string, mode: RecordMode): Promise<CameraRecord | null> {
+  const camera = (await listCameras(db, userId, null)).find((item) => item.id === cameraId)
+  if (!camera) return null
+  if (camera.recordMode === mode) return camera
+  camera.recordMode = mode
+  const sealed = sealCamera(camera)
   await db.query(
     'UPDATE cameras SET payload = $3, nonce = $4 WHERE user_id = $1 AND camera_id = $2',
     [userId, cameraId, sealed.payload, sealed.nonce],
@@ -216,6 +247,41 @@ export async function listClips(db: Db, userId: string, siteId: string): Promise
     observedAt: row.observed_at.toISOString(),
     seconds: row.seconds,
   }))
+}
+
+export async function deleteClip(db: Db, userId: string, clipId: string): Promise<'deleted' | 'missing' | 'held'> {
+  const found = await db.query(
+    'SELECT 1 FROM camera_clips WHERE user_id = $1 AND clip_id = $2',
+    [userId, clipId],
+  )
+  if ((found.rowCount ?? 0) === 0) return 'missing'
+  const removed = await db.query(
+    `DELETE FROM camera_clips AS clip
+     WHERE clip.user_id = $1 AND clip.clip_id = $2
+       AND NOT EXISTS (
+         SELECT 1 FROM preservation_holds AS hold
+         WHERE hold.user_id = clip.user_id
+           AND hold.ended_at IS NULL
+           AND 'video' = ANY (hold.categories)
+       )
+     RETURNING clip.clip_id`,
+    [userId, clipId],
+  )
+  if (removed.rows.length > 0) return 'deleted'
+  const still = await db.query(
+    'SELECT 1 FROM camera_clips WHERE user_id = $1 AND clip_id = $2',
+    [userId, clipId],
+  )
+  return (still.rowCount ?? 0) === 0 ? 'missing' : 'held'
+}
+
+export async function presentClipIds(db: Db, userId: string, ids: string[]): Promise<string[]> {
+  if (ids.length === 0) return []
+  const result = await db.query<{ clip_id: string }>(
+    'SELECT clip_id FROM camera_clips WHERE user_id = $1 AND clip_id = ANY($2::uuid[])',
+    [userId, ids],
+  )
+  return result.rows.map((row) => row.clip_id)
 }
 
 export async function clipBytes(db: Db, userId: string, clipId: string): Promise<Buffer | null> {

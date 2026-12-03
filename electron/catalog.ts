@@ -23,6 +23,8 @@ export interface StoredScan {
   interfaceBand?: string | null
   interfaceChannel?: number | null
   accountId?: string | null
+  siteId?: string | null
+  orgId?: string | null
   uploaded?: boolean
 }
 

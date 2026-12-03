@@ -119,7 +119,24 @@ function asScan(body: unknown): ScanInput {
     interfaceNoiseDbm: numberOrNull(scan.interfaceNoiseDbm ?? (scan as { interfaceNoise?: unknown }).interfaceNoise),
     interfaceBand: scan.interfaceBand === '2.4' || scan.interfaceBand === '5' ? scan.interfaceBand : null,
     interfaceChannel: numberOrNull(scan.interfaceChannel),
+    siteId: optionalSiteId(scan.siteId),
+    orgId: optionalOrgId(scan.orgId),
   }
+}
+
+function optionalSiteId(value: unknown): string | null {
+  if (value == null || value === '') return null
+  return typeof value === 'string' && UUID.test(value) ? value : null
+}
+
+function optionalOrgId(value: unknown): string | null {
+  if (value == null || value === '') return null
+  if (typeof value !== 'string' || !UUID.test(value)) throw new ApiError(400, 'scan workspace is invalid')
+  return value
+}
+
+function assertScanWorkspace(scan: ScanInput, dataUser: string): void {
+  if (scan.orgId && scan.orgId !== dataUser) throw new ApiError(400, 'scan workspace does not match')
 }
 
 function asDevices(value: unknown): ScanDevice[] {
@@ -248,6 +265,9 @@ function viewerBlocked(pathname: string): boolean {
     '/api/cameras',
     '/api/cameras/sign',
     '/api/cameras/clip',
+    '/api/cameras/clip/delete',
+    '/api/cameras/clips/present',
+    '/api/cameras/mode',
     '/api/cameras/plate',
     '/api/cameras/visit',
     '/api/cameras/moved',
@@ -596,6 +616,7 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
       throw new ApiError(400, `send 1 to ${SCAN_BATCH_COUNT} scans`)
     }
     const scans = body.scans.map((entry) => asScan(entry))
+    for (const scan of scans) assertScanWorkspace(scan, dataUser)
     const result = await store.ingestMany(dataUser, scans, user.id)
     send(res, 200, { applied: result.applied, ...result.snapshot, evilTwins: result.evilTwins })
     queueIngestFollowup(store, dataUser, result)
@@ -603,6 +624,7 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
   }
   if (req.method === 'POST' && url.pathname === '/api/scans') {
     const scan = asScan(JSON.parse(await readBody(req)) as unknown)
+    assertScanWorkspace(scan, dataUser)
     const result = await store.ingestMany(dataUser, [scan], user.id)
     send(res, 200, { applied: result.applied > 0, ...result.snapshot, evilTwins: result.evilTwins })
     queueIngestFollowup(store, dataUser, result)
