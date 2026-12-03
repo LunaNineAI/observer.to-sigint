@@ -25,13 +25,65 @@ import type { PlaceParts } from './geocode.js'
 import { anchorFor, nextBluetoothPlace, nextWifiPlace, worldPlace, type StoredBluetoothPlace, type StoredWifiPlace } from './personal.js'
 import { stampMobility } from '../../shared/mobility.js'
 import { dwellRssi } from '../../shared/stationary.js'
-import { STILL_MPS } from '../../shared/travel.js'
+import { lastAdopted, resolveFix, STILL_MPS, type HeardPin, type TravelSample } from '../../shared/travel.js'
 import type { ScenePing } from '../../shared/types.js'
 import { commitScore, lockScore } from './scores.js'
 import type { ScanInput } from './store.js'
 import type { CellRecord, DeviceRecord, Fix, NetworkRecord } from './types.js'
 
 const CHUNK = 400
+
+function sampleFromPing(ping: {
+  observedAt: string
+  lat: number | null
+  lon: number | null
+  altitudeM?: number | null
+  verticalAccuracyM?: number | null
+  relativeM?: number | null
+  speedMps?: number | null
+}): TravelSample {
+  return {
+    observedAt: ping.observedAt,
+    lat: ping.lat,
+    lon: ping.lon,
+    altitudeM: ping.altitudeM ?? null,
+    verticalAccuracyM: ping.verticalAccuracyM ?? null,
+    relativeM: ping.relativeM ?? null,
+    speedMps: ping.speedMps ?? null,
+  }
+}
+
+function sampleFromFix(fix: Fix, observedAt: string, speedMps: number | null): TravelSample {
+  return {
+    observedAt,
+    lat: fix.lat,
+    lon: fix.lon,
+    altitudeM: fix.altitudeM,
+    verticalAccuracyM: fix.verticalAccuracyM,
+    relativeM: fix.relativeM,
+    speedMps,
+  }
+}
+
+function staticPins(
+  networks: { bssid: string; rssi: number }[],
+  devices: { address: string; rssi: number }[],
+  networkRows: Map<string, NetworkRecord>,
+  deviceRows: Map<string, DeviceRecord>,
+): HeardPin[] {
+  const pins: HeardPin[] = []
+  for (const ap of networks) {
+    const existing = networkRows.get(bssidHmac(ap.bssid).toString('hex'))
+    if (existing?.mobility !== 'static') continue
+    pins.push({ rssi: ap.rssi, lat: existing.bestLat, lon: existing.bestLon, mobility: 'static' })
+  }
+  for (const device of devices) {
+    const existing = deviceRows.get(bssidHmac(device.address).toString('hex'))
+    if (existing?.mobility !== 'static') continue
+    pins.push({ rssi: device.rssi, lat: existing.bestLat, lon: existing.bestLon, mobility: 'static' })
+  }
+  return pins
+}
 
 export interface PreparedScan {
   scan: ScanInput
@@ -139,11 +191,16 @@ export async function applyScanBatch(
   const walkSnapshots = new Map<string, { siteId: string; walk: SiteWalk; name: string }>()
   const loggedFindings: FindingInsert[] = []
   let dwellHistory = history
+  let trusted = lastAdopted(dwellHistory.map(sampleFromPing))
+  if (trusted == null && scoreState.last?.lat != null && scoreState.last.lon != null) trusted = scoreState.last
+  if (trusted) scoreState = { ...scoreState, last: trusted }
+  let trustedAccuracy: number | null = null
+  const resolved = new Map<string, Pick<Fix, 'lat' | 'lon' | 'altitudeM' | 'verticalAccuracyM' | 'relativeM'> & { speedMps: number | null }>()
 
   for (const scan of collapsed) {
     const source = scan.item.scan
     const seenAt = new Date(source.observedAt).toISOString()
-    const fix: Fix = {
+    const candidate: Fix = {
       lat: source.lat,
       lon: source.lon,
       accuracy: source.accuracy,
@@ -151,12 +208,42 @@ export async function applyScanBatch(
       verticalAccuracyM: source.verticalAccuracyM,
       relativeM: source.relativeM,
     }
-    const postalCode = scan.item.placeParts?.postalCode ?? null
+    const choice = resolveFix(
+      trusted,
+      sampleFromFix(candidate, seenAt, source.speedMps),
+      staticPins(
+        scan.networks.filter((ap) => !isHidden(hidden, 'ap', ap.bssid)),
+        scan.devices.filter((device) => !isHidden(hidden, 'adv', device.address)),
+        networkRows,
+        deviceRows,
+      ),
+    )
+    const held = choice.held
+    const fix: Fix = choice.adopted
+      ? candidate
+      : {
+        lat: choice.sample.lat,
+        lon: choice.sample.lon,
+        accuracy: held ? trustedAccuracy : candidate.accuracy,
+        altitudeM: choice.sample.altitudeM,
+        verticalAccuracyM: choice.sample.verticalAccuracyM,
+        relativeM: choice.sample.relativeM,
+      }
+    const speedMps = choice.adopted ? source.speedMps : held ? trusted?.speedMps ?? null : source.speedMps
+    resolved.set(source.scanId, {
+      lat: fix.lat,
+      lon: fix.lon,
+      altitudeM: fix.altitudeM,
+      verticalAccuracyM: fix.verticalAccuracyM,
+      relativeM: fix.relativeM,
+      speedMps,
+    })
+    const postalCode = choice.adopted ? scan.item.placeParts?.postalCode ?? null : null
     const heard: NetworkRecord[] = []
     const observedDevices: DeviceRecord[] = []
     const newBssids: string[] = []
     const newCellKeys: string[] = []
-    const phoneStill = source.speedMps == null || source.speedMps <= STILL_MPS
+    const phoneStill = speedMps == null || speedMps <= STILL_MPS
     for (const ap of scan.networks) {
       if (isHidden(hidden, 'ap', ap.bssid)) continue
       const hmac = bssidHmac(ap.bssid).toString('hex')
@@ -171,7 +258,7 @@ export async function applyScanBatch(
           ...mergedRecord,
           postalCodes: addPostalCode(
             addPostalCode(existing?.postalCodes, postalCode),
-            await bestPostal(mergedRecord.bestLat, mergedRecord.bestLon, source.lat, source.lon, postalCode),
+            await bestPostal(mergedRecord.bestLat, mergedRecord.bestLon, fix.lat, fix.lon, postalCode),
           ),
         }
         : mergedRecord
@@ -189,7 +276,7 @@ export async function applyScanBatch(
         ...mergedDevice,
         postalCodes: addPostalCode(
           addPostalCode(existing?.postalCodes, postalCode),
-          await bestPostal(mergedDevice.bestLat, mergedDevice.bestLon, source.lat, source.lon, postalCode),
+          await bestPostal(mergedDevice.bestLat, mergedDevice.bestLon, fix.lat, fix.lon, postalCode),
         ),
       }
       deviceRows.set(hmac, merged)
@@ -204,7 +291,7 @@ export async function applyScanBatch(
       cellRows.set(hmac, mergeCell(existing, cell, fix, seenAt))
       heardCells.add(hmac)
     }
-    const place = worldPlace(scan.item.placeParts)
+    const place = choice.adopted ? worldPlace(scan.item.placeParts) : null
     for (const network of heard) {
       if (!bssidMayTakePlace(network.bssid, placeClaims, anchorBssid)) continue
       const hmac = bssidHmac(network.bssid).toString('hex')
@@ -231,8 +318,8 @@ export async function applyScanBatch(
     const awardCount = awards.length
     const twins = foldSites(siteState, changedSites, walkSnapshots, {
       at: seenAt,
-      lat: source.lat,
-      lon: source.lon,
+      lat: fix.lat,
+      lon: fix.lon,
       heard: heard.map((network) => ({
         bssid: network.bssid,
         ssid: network.ssid,
@@ -252,16 +339,23 @@ export async function applyScanBatch(
     const step = scoreStep(scoreState, {
       scanId: source.scanId,
       observedAt: seenAt,
-      lat: source.lat,
-      lon: source.lon,
-      altitudeM: source.altitudeM,
-      verticalAccuracyM: source.verticalAccuracyM,
-      relativeM: source.relativeM,
-      speedMps: source.speedMps,
+      lat: fix.lat,
+      lon: fix.lon,
+      altitudeM: fix.altitudeM,
+      verticalAccuracyM: fix.verticalAccuracyM,
+      relativeM: fix.relativeM,
+      speedMps,
       newBssids,
       newCellKeys,
     })
     scoreState = step.state
+    if (choice.adopted) {
+      trusted = choice.sample
+      trustedAccuracy = source.accuracy
+    } else if (held && trusted) {
+      trusted = { ...trusted, observedAt: seenAt }
+    }
+    if (trusted && (choice.adopted || held)) scoreState = { ...scoreState, last: trusted }
     awards.push(...step.awards)
     applied.push({
       heard,
@@ -269,8 +363,18 @@ export async function applyScanBatch(
       evilTwins: twins,
       postalCode,
       fix,
-      speedMps: source.speedMps,
-      rawPing: pingFrom({ ...source, devices: scan.devices, cells: scan.cells }),
+      speedMps,
+      rawPing: pingFrom({
+        ...source,
+        lat: fix.lat,
+        lon: fix.lon,
+        altitudeM: fix.altitudeM,
+        verticalAccuracyM: fix.verticalAccuracyM,
+        relativeM: fix.relativeM,
+        speedMps,
+        devices: scan.devices,
+        cells: scan.cells,
+      }),
     })
     dwellHistory = trimHistory([...dwellHistory, applied[applied.length - 1].rawPing])
   }
@@ -294,7 +398,10 @@ export async function applyScanBatch(
   await writeSealed(client, 'cells', 'cell_hmac', userId, heardCells, cellRows)
   await writePlaces(client, 'wifi_places', 'bssid_hmac', userId, wifiTouched)
   await writePlaces(client, 'bluetooth_places', 'address_hmac', userId, bluetoothTouched)
-  await writeScans(client, userId, actorId, scans.map((item) => item.scan))
+  await writeScans(client, userId, actorId, scans.map((item) => {
+    const fix = resolved.get(item.scan.scanId)
+    return fix ? { ...item.scan, ...fix } : item.scan
+  }))
   await writeSites(client, userId, [...changedSites.values()], [...walkSnapshots.values()])
   await insertFindingEvents(client, userId, loggedFindings)
   await commitScore(client, userId, scoreState, awards)

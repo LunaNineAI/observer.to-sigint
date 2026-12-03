@@ -1,8 +1,9 @@
 import { groupAccessPoints, groupAdvertisers } from './accessPoints.js'
 import { haversineMeters } from './geo.js'
 import { inferScene } from './scene.js'
+import type { SignalKind } from './sources.js'
 import { stillAccessPoints } from './stationary.js'
-import type { DeviceRecord, Mobility, MotionTrack, NetworkRecord, ScenePing } from './types.js'
+import type { DeviceRecord, Mobility, MotionTrack, NetworkRecord, ScenePing, SecurityLabel } from './types.js'
 
 export const MOBILITY_SEPARATION_M = 250
 export const MOBILITY_LOUD_DB = 8
@@ -38,6 +39,57 @@ export function radioVisible(input: {
 }): boolean {
   if (!showsMobility(input.mobility, input.motion)) return false
   return input.broadcasting || input.showQuiet
+}
+
+export type FilterLayer = 'wifi' | 'bluetooth' | 'cell'
+
+export function layerVisible(input: {
+  layer: FilterLayer
+  security?: SecurityLabel | null
+  mobility: Mobility
+  broadcasting: boolean
+  kinds: ReadonlySet<SignalKind>
+  motion: ReadonlySet<MotionFilter>
+  showQuiet: boolean
+  hidden: ReadonlySet<SecurityLabel>
+}): boolean {
+  if (!input.kinds.has(input.layer)) return false
+  if (input.layer === 'cell') return true
+  if (!radioVisible(input)) return false
+  if (input.layer === 'wifi' && input.security != null && input.hidden.has(input.security)) return false
+  return true
+}
+
+export function roomLayerVisible(input: {
+  originKind: SignalKind
+  security?: SecurityLabel | null
+  kinds: ReadonlySet<SignalKind>
+  hidden: ReadonlySet<SecurityLabel>
+}): boolean {
+  if (!input.kinds.has(input.originKind)) return false
+  if (input.originKind === 'wifi' && input.security != null && input.hidden.has(input.security)) return false
+  return true
+}
+
+export function cellInRange(
+  cell: {
+    siteLat: number | null
+    siteLon: number | null
+    bestLat: number | null
+    bestLon: number | null
+    lastLat: number | null
+    lastLon: number | null
+  },
+  phone: { lat: number | null; lon: number | null } | null,
+  radiusM: number,
+): { lat: number; lon: number } | null {
+  if (cell.siteLat != null && cell.siteLon != null && insideRadius(cell.siteLat, cell.siteLon, phone, radiusM)) {
+    return { lat: cell.siteLat, lon: cell.siteLon }
+  }
+  const lat = cell.bestLat ?? cell.lastLat
+  const lon = cell.bestLon ?? cell.lastLon
+  if (lat != null && lon != null && insideRadius(lat, lon, phone, radiusM)) return { lat, lon }
+  return null
 }
 
 export function isBroadcasting(ids: readonly string[], heard: ReadonlySet<string> | null): boolean {

@@ -34,6 +34,14 @@ export const SECURITY_LABELS: SecurityLabel[] = ['open', 'wep', 'owe', 'wpa', 'w
 
 const SECURITY = new Set<SecurityLabel>(SECURITY_LABELS)
 
+export function securitiesInCatalog(labels: readonly (SecurityLabel | null | undefined)[]): SecurityLabel[] {
+  const found = new Set<SecurityLabel>()
+  for (const label of labels) {
+    if (label && SECURITY.has(label)) found.add(label)
+  }
+  return SECURITY_LABELS.filter((label) => found.has(label))
+}
+
 export interface SitePoint {
   lat: number
   lon: number

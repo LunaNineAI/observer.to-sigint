@@ -173,7 +173,13 @@ class WardriveService : Service() {
         manager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_NORMAL)
     }
 
+    @Suppress("DEPRECATION")
+    private fun isMockLocation(location: Location): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) location.isMock else location.isFromMockProvider
+    }
+
     private fun onLocation(location: Location) {
+        if (isMockLocation(location)) return
         lastLat = location.latitude
         lastLon = location.longitude
         lastAccuracy = if (location.hasAccuracy()) location.accuracy.toDouble() else null

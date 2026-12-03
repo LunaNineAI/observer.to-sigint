@@ -6,6 +6,8 @@ const RANGE_KEY = 'observer.view.range'
 const MAP_KEY = 'observer.view.map'
 const LOG_KEY = 'observer.view.log'
 const SITES_KEY = 'observer.view.sites'
+const SITE_OVERLAY_KEY = 'observer.siteOverlay'
+const MAX_PREF_LIST = 32
 
 const SECURITY: SecurityLabel[] = ['open', 'owe', 'wep', 'wpa', 'wpa2', 'wpa3', 'enterprise']
 const SECURITY_SET = new Set<string>(SECURITY)
@@ -26,9 +28,11 @@ export interface RangeCameraPref {
 
 export interface RangeViewPref {
   hidden: SecurityLabel[]
+  kinds: SignalKind[]
   motion: MotionFilter[]
   showQuiet: boolean
   showReach: boolean
+  showSites: boolean
   camera: RangeCameraPref | null
 }
 
@@ -40,8 +44,11 @@ export interface MapCameraPref {
 
 export interface MapViewPref {
   kinds: SignalKind[]
+  hidden: SecurityLabel[]
   motion: MotionFilter[]
   showQuiet: boolean
+  showReach: boolean
+  showSites: boolean
   camera: MapCameraPref | null
 }
 
@@ -59,7 +66,7 @@ export interface SitesViewPref {
 function readJson(key: string): unknown {
   try {
     const raw = localStorage.getItem(key)
-    if (!raw) return null
+    if (!raw || raw.length > 16000) return null
     return JSON.parse(raw) as unknown
   } catch {
     return null
@@ -84,7 +91,9 @@ function finite(value: unknown): number | null {
 }
 
 function pickKnown<T extends string>(value: unknown, allowed: Set<string>, fallback: readonly T[]): T[] {
-  if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) return [...fallback]
+  if (!Array.isArray(value) || value.length > MAX_PREF_LIST || value.some((item) => typeof item !== 'string' || item.length > 32)) {
+    return [...fallback]
+  }
   const picked: T[] = []
   for (const item of value) {
     if (!allowed.has(item) || picked.includes(item as T)) continue
@@ -135,23 +144,31 @@ function readMapCamera(value: Record<string, unknown>): MapCameraPref | null {
 export function defaultRangePref(): RangeViewPref {
   return {
     hidden: [],
+    kinds: [...SIGNAL_KINDS],
     motion: [...MOTION],
     showQuiet: true,
     showReach: false,
+    showSites: true,
     camera: null,
   }
 }
 
-export function readRangePref(): RangeViewPref {
-  const stored = record(readJson(RANGE_KEY))
-  if (!stored) return defaultRangePref()
+export function rangePrefFrom(stored: unknown): RangeViewPref {
+  const value = record(stored)
+  if (!value) return defaultRangePref()
   return {
-    hidden: pickKnown<SecurityLabel>(stored.hidden, SECURITY_SET, []),
-    motion: pickKnown(stored.motion, MOTION_SET, MOTION),
-    showQuiet: flag(stored.showQuiet, true),
-    showReach: flag(stored.showReach, false),
-    camera: readCamera(stored.camera),
+    hidden: pickKnown<SecurityLabel>(value.hidden, SECURITY_SET, []),
+    kinds: pickKnown(value.kinds, SIGNAL_SET, SIGNAL_KINDS),
+    motion: pickKnown(value.motion, MOTION_SET, MOTION),
+    showQuiet: flag(value.showQuiet, true),
+    showReach: flag(value.showReach, false),
+    showSites: flag(value.showSites, true),
+    camera: readCamera(value.camera),
   }
+}
+
+export function readRangePref(): RangeViewPref {
+  return rangePrefFrom(readJson(RANGE_KEY))
 }
 
 function writeRange(pref: RangeViewPref): void {
@@ -167,24 +184,42 @@ export function writeRangeCamera(camera: RangeCameraPref | null): void {
   writeRange({ ...current, camera })
 }
 
+function readSiteOverlay(): boolean {
+  try {
+    return localStorage.getItem(SITE_OVERLAY_KEY) !== '0'
+  } catch {
+    return true
+  }
+}
+
 export function defaultMapPref(): MapViewPref {
   return {
     kinds: [...SIGNAL_KINDS],
+    hidden: [],
     motion: [...MOTION],
     showQuiet: true,
+    showReach: true,
+    showSites: true,
     camera: null,
   }
 }
 
-export function readMapPref(): MapViewPref {
-  const stored = record(readJson(MAP_KEY))
-  if (!stored) return defaultMapPref()
+export function mapPrefFrom(stored: unknown, siteOverlay: boolean): MapViewPref {
+  const value = record(stored)
+  if (!value) return defaultMapPref()
   return {
-    kinds: pickKnown(stored.kinds, SIGNAL_SET, SIGNAL_KINDS),
-    motion: pickKnown(stored.motion, MOTION_SET, MOTION),
-    showQuiet: flag(stored.showQuiet, true),
-    camera: readMapCamera(stored),
+    kinds: pickKnown(value.kinds, SIGNAL_SET, SIGNAL_KINDS),
+    hidden: pickKnown<SecurityLabel>(value.hidden, SECURITY_SET, []),
+    motion: pickKnown(value.motion, MOTION_SET, MOTION),
+    showQuiet: flag(value.showQuiet, true),
+    showReach: flag(value.showReach, true),
+    showSites: typeof value.showSites === 'boolean' ? value.showSites : siteOverlay,
+    camera: readMapCamera(value),
   }
+}
+
+export function readMapPref(): MapViewPref {
+  return mapPrefFrom(readJson(MAP_KEY), readSiteOverlay())
 }
 
 function writeMap(pref: MapViewPref): void {
@@ -194,8 +229,11 @@ function writeMap(pref: MapViewPref): void {
     lon: pref.camera?.lon,
     zoom: pref.camera?.zoom,
     kinds: pref.kinds,
+    hidden: pref.hidden,
     motion: pref.motion,
     showQuiet: pref.showQuiet,
+    showReach: pref.showReach,
+    showSites: pref.showSites,
   })
 }
 

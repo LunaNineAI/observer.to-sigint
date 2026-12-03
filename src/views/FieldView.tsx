@@ -7,19 +7,25 @@ import { shellStoryM, type BuildingFootprint } from '../../shared/building'
 import {
   accessPointMobility,
   advertiserMobility,
+  cellInRange,
   insideRadius,
   isBroadcasting,
   lastPlace,
+  layerVisible,
   radioVisible,
+  roomLayerVisible,
   sceneLabels,
+  type FilterLayer,
   type MotionFilter,
 } from '../../shared/mobility'
 import { AWARD_LABEL, titleProgress, type AccountScore } from '../../shared/score'
 import type { TrackFix } from '../../shared/replay'
 import { FIELD_LABEL_MAX_PX, placeFieldLabels, type FieldLabelPlacement, type FieldMarker } from '../../shared/labelLayout'
 import { activeDevice, blendedDevice, joinedRssi, PHONE_ID } from '../../shared/rangeLayout'
-import { asSiteDraft, parseSiteFloor, pointInSite, SECURITY_LABELS, siteClaimingBssid, type SiteRecord } from '../../shared/sites'
-import { SELECTED_COLOR, SIGNAL_COLORS } from '../../shared/sources'
+import { asSiteDraft, parseSiteFloor, pointInSite, radioAreas, securitiesInCatalog, siteClaimingBssid, type SiteRecord } from '../../shared/sites'
+import { MAX_RADIUS_M } from '../../shared/dwell'
+import { eastNorthMeters } from '../../shared/height'
+import { SELECTED_COLOR, SIGNAL_COLORS, type SignalKind } from '../../shared/sources'
 import { layoutVolume, radioPoint, type VolumeLayout, type VolumeMarkInput, type VolumeRadio, type VolumeRoom, type VolumeRoomInput, type VolumeSphere } from '../../shared/volume'
 import type { TravelKind, TravelSample } from '../../shared/travel'
 import type { DeviceRecord, Mobility, MotionKind, NetworkRecord, ScenePing, SecurityLabel } from '../../shared/types'
@@ -28,7 +34,8 @@ import { RadioDetail } from '../RadioDetail'
 import { isDemoMode } from '../demo'
 import { sessionToken } from '../session'
 import { useScrollToSearch } from '../searchFocus'
-import { SECURITY_COLORS, type MapState } from '../types'
+import { type MapState } from '../types'
+import { SITE_FILTER_COLOR, ViewFilterBar } from '../ViewFilterBar'
 import { readRangePref, writeRangeCamera, writeRangeFilters, type RangeCameraPref } from '../viewPrefs'
 
 const NO_HISTORY: ScenePing[] = []
@@ -48,8 +55,20 @@ const TRAVEL_COLOR: Record<TravelKind, string> = {
 interface ViewToggles {
   hidden: Set<SecurityLabel>
   showReach: boolean
+  showGps: boolean
+  showSites: boolean
   hovered: string | null
   selected: string | null
+}
+
+const NO_HIDDEN: ReadonlySet<SecurityLabel> = new Set()
+const RING_CAP_M = Math.max(MAX_RADIUS_M, 2000)
+
+interface OverlayRing {
+  x: number
+  z: number
+  radiusM: number
+  color: string
 }
 
 interface MoveKeys {
@@ -63,11 +82,14 @@ interface GatheredRadio {
   radio: VolumeRadio
   mobility: Mobility
   broadcasting: boolean
+  layer: FilterLayer
+  reachM: number | null
 }
 
 function gatheredRadios(input: {
   accessPoints: MapState['accessPoints']
   advertisers: MapState['advertisers']
+  cells: MapState['cells']
   heard: NetworkRecord[]
   heardDevices: DeviceRecord[]
   anchor: MapState['anchor']
@@ -101,6 +123,8 @@ function gatheredRadios(input: {
     radios.push({
       mobility,
       broadcasting,
+      layer: 'wifi',
+      reachM: null,
       radio: {
         id: ap.id,
         label: ap.label,
@@ -121,6 +145,8 @@ function gatheredRadios(input: {
     radios.push({
       mobility: 'static',
       broadcasting: true,
+      layer: 'wifi',
+      reachM: null,
       radio: {
           id: `wifi:${anchor.bssid.toLowerCase()}`,
           label: input.anchor?.ssid || 'Joined network',
@@ -154,6 +180,8 @@ function gatheredRadios(input: {
     radios.push({
       mobility,
       broadcasting,
+      layer: 'bluetooth',
+      reachM: null,
       radio: {
         id: `bluetooth:${group.id}`,
         label: group.label,
@@ -170,7 +198,64 @@ function gatheredRadios(input: {
       },
     })
   }
+  for (const cell of input.cells) {
+    const plot = cellInRange(cell, input.phone, input.radiusM)
+    if (!plot) continue
+    const reach = cell.timingAdvanceM
+    radios.push({
+      mobility: 'static',
+      broadcasting: true,
+      layer: 'cell',
+      reachM: reach != null && Number.isFinite(reach) && reach > 0 ? Math.min(reach, RING_CAP_M) : null,
+      radio: {
+        id: `cell:${cell.key}`,
+        label: `${cell.radio.toUpperCase()} ${cell.cellId}`,
+        rssi: cell.lastRssi,
+        security: 'open',
+        lat: plot.lat,
+        lon: plot.lon,
+        altitudeM: cell.bestAltitudeM,
+        verticalAccuracyM: cell.bestVerticalAccuracyM,
+        relativeM: cell.bestRelativeM,
+        color: SIGNAL_COLORS.cell,
+        kind: 'cell',
+      },
+    })
+  }
   return radios
+}
+
+function wifiHidden(kind: VolumeSphere['kind'], security: SecurityLabel, hidden: ReadonlySet<SecurityLabel>): boolean {
+  return kind === 'wifi' && hidden.has(security)
+}
+
+function overlayRings(
+  layout: VolumeLayout,
+  radiusM: number,
+  areas: { area: { lat: number; lon: number; radiusM: number } }[],
+): { gps: OverlayRing[]; sites: OverlayRing[] } {
+  const gps = layout.phone && Number.isFinite(radiusM) && radiusM > 0 && radiusM <= MAX_RADIUS_M
+    ? [{ x: layout.phone.x, z: layout.phone.z, radiusM, color: SIGNAL_COLORS.gps }]
+    : []
+  const origin = layout.origin
+  if (!origin) return { gps, sites: [] }
+  const siteRings: OverlayRing[] = []
+  for (const item of areas) {
+    const area = item.area
+    if (!Number.isFinite(area.lat) || !Number.isFinite(area.lon) || !Number.isFinite(area.radiusM)) continue
+    if (area.radiusM <= 0 || area.radiusM > RING_CAP_M) continue
+    const { east, north } = eastNorthMeters(origin.lat, origin.lon, area.lat, area.lon)
+    if (!Number.isFinite(east) || !Number.isFinite(north)) continue
+    siteRings.push({ x: east, z: -north, radiusM: area.radiusM, color: SITE_FILTER_COLOR })
+  }
+  return { gps, sites: siteRings }
+}
+
+function roomSecurity(map: MapState | null, room: { originKind: string; originBssid: string | null }): SecurityLabel | null {
+  if (room.originKind !== 'wifi' || !room.originBssid || !map) return null
+  const bssid = room.originBssid.toLowerCase()
+  const ap = map.accessPoints.find((item) => item.networks.some((network) => network.bssid.toLowerCase() === bssid))
+  return ap?.best.security ?? null
 }
 
 function siteForRange(
@@ -518,7 +603,7 @@ function paintGraph(
     if (id === PHONE_ID) return layout.phone != null
     const sphere = layout.spheres.find((item) => item.id === id)
     if (!sphere) return false
-    return sphere.kind === 'bluetooth' || !toggles.hidden.has(sphere.security)
+    return !wifiHidden(sphere.kind, sphere.security, toggles.hidden)
   }
   const placeNode = (id: string, point: { x: number; y: number; z: number } | null) => {
     const node = graph.getElementById(id)
@@ -563,7 +648,7 @@ function visibleFieldMarkers(
     }
   }
   for (const sphere of layout.spheres) {
-    if (sphere.kind !== 'bluetooth' && toggles.hidden.has(sphere.security)) continue
+    if (wifiHidden(sphere.kind, sphere.security, toggles.hidden)) continue
     const screen = screenPoint(camera, sphere, width, height, target)
     if (!screen) continue
     const named = titles.get(sphere.id)?.trim()
@@ -655,9 +740,30 @@ interface FieldContent {
   reach: THREE.InstancedMesh | null
   core: THREE.InstancedMesh | null
   signalLines: Map<string, THREE.Line>
+  gpsRing: THREE.Group
+  siteRings: THREE.Group
   marker: number
   bins: { geometry: THREE.BufferGeometry; material: THREE.Material }[]
   objects: THREE.Object3D[]
+}
+
+function addRing(group: THREE.Group, ring: OverlayRing, bins: FieldContent['bins']) {
+  if (!Number.isFinite(ring.radiusM) || ring.radiusM <= 0 || ring.radiusM > RING_CAP_M) return
+  if (!Number.isFinite(ring.x) || !Number.isFinite(ring.z)) return
+  const points: THREE.Vector3[] = []
+  const steps = 64
+  for (let index = 0; index <= steps; index += 1) {
+    const angle = (index / steps) * Math.PI * 2
+    points.push(new THREE.Vector3(
+      ring.x + Math.cos(angle) * ring.radiusM,
+      0.2,
+      ring.z + Math.sin(angle) * ring.radiusM,
+    ))
+  }
+  const geometry = new THREE.BufferGeometry().setFromPoints(points)
+  const material = new THREE.LineBasicMaterial({ color: ring.color })
+  bins.push({ geometry, material })
+  group.add(new THREE.LineLoop(geometry, material))
 }
 
 function disposeLayer(scene: THREE.Scene, layer: { group: THREE.Group; bins: FieldContent['bins'] } | null) {
@@ -685,7 +791,12 @@ function fillMarks(rooms: VolumeRoom[]): { group: THREE.Group; bins: FieldConten
   return { group, bins }
 }
 
-function fillVolume(scene: THREE.Scene, layout: VolumeLayout, shellGroup: THREE.Object3D | null = null): FieldContent {
+function fillVolume(
+  scene: THREE.Scene,
+  layout: VolumeLayout,
+  shellGroup: THREE.Object3D | null = null,
+  rings: { gps: OverlayRing[]; sites: OverlayRing[] } = { gps: [], sites: [] },
+): FieldContent {
   const bins: FieldContent['bins'] = []
   const objects: THREE.Object3D[] = []
   const add = (object: THREE.Object3D) => {
@@ -744,6 +855,12 @@ function fillVolume(scene: THREE.Scene, layout: VolumeLayout, shellGroup: THREE.
     phoneMark.position.set(layout.phone.x, layout.phone.y, layout.phone.z)
     add(phoneMark)
   }
+  const gpsRing = new THREE.Group()
+  const siteRings = new THREE.Group()
+  for (const ring of rings.gps) addRing(gpsRing, ring, bins)
+  for (const ring of rings.sites) addRing(siteRings, ring, bins)
+  add(gpsRing)
+  add(siteRings)
   const box = contentBox(layout, marker)
   if (shellGroup) {
     shellGroup.updateMatrixWorld(true)
@@ -756,7 +873,7 @@ function fillVolume(scene: THREE.Scene, layout: VolumeLayout, shellGroup: THREE.
   const center = box.getCenter(new THREE.Vector3())
   grid.position.set(center.x, 0, center.z)
   add(grid)
-  return { reach, core, signalLines, marker, bins, objects }
+  return { reach, core, signalLines, gpsRing, siteRings, marker, bins, objects }
 }
 
 function clearVolume(scene: THREE.Scene, content: FieldContent) {
@@ -860,13 +977,16 @@ export function FieldView({
     repaint: () => void
   } | null>(null)
   const keysRef = useRef<MoveKeys>({ forward: false, back: false, left: false, right: false })
-  const viewState = useRef<ViewToggles>({ hidden: new Set(), showReach: false, hovered: null, selected: null })
+  const viewState = useRef<ViewToggles>({ hidden: new Set(), showReach: false, showGps: true, showSites: true, hovered: null, selected: null })
+  const ringsRef = useRef<{ gps: OverlayRing[]; sites: OverlayRing[] }>({ gps: [], sites: [] })
   const [selected, setSelected] = useState<string | null>(null)
   const [hovered, setHovered] = useState<string | null>(null)
   const [hidden, setHidden] = useState<Set<SecurityLabel>>(() => new Set(readRangePref().hidden))
+  const [kinds, setKinds] = useState<Set<SignalKind>>(() => new Set(readRangePref().kinds))
   const [motion, setMotion] = useState<Set<MotionFilter>>(() => new Set(readRangePref().motion))
   const [showQuiet, setShowQuiet] = useState(() => readRangePref().showQuiet)
   const [showReach, setShowReach] = useState(() => readRangePref().showReach)
+  const [showSites, setShowSites] = useState(() => readRangePref().showSites)
   const [track, setTrack] = useState<TrackFix[]>([])
   const [score, setScore] = useState<AccountScore | null>(null)
   const [scoreNote, setScoreNote] = useState('')
@@ -892,6 +1012,7 @@ export function FieldView({
   const gathered = useMemo(() => gatheredRadios({
     accessPoints: map?.accessPoints ?? [],
     advertisers: map?.advertisers ?? [],
+    cells: map?.cells ?? [],
     heard,
     heardDevices,
     anchor: map?.anchor,
@@ -901,18 +1022,23 @@ export function FieldView({
     history: samples,
   }), [map, heard, heardDevices, here, samples])
   const visible = useMemo(
-    () => gathered.filter((item) => radioVisible({
+    () => gathered.filter((item) => layerVisible({
+      layer: item.layer,
+      security: item.radio.security,
       mobility: item.mobility,
       broadcasting: item.broadcasting,
+      kinds,
       motion,
       showQuiet,
+      hidden: NO_HIDDEN,
     })),
-    [gathered, motion, showQuiet],
+    [gathered, kinds, motion, showQuiet],
   )
   const radios = useMemo(() => visible.map((item) => item.radio), [visible])
   const motionCounts = useMemo(() => {
     const counts = { static: 0, moving: 0, quiet: 0 }
     for (const item of gathered) {
+      if (item.layer === 'cell') continue
       if (item.mobility === 'static' || item.mobility === 'moving') counts[item.mobility] += 1
       if (!item.broadcasting) counts.quiet += 1
     }
@@ -925,16 +1051,36 @@ export function FieldView({
     depthM: building.depthM,
     bearingDeg: building.bearingDeg,
   } : null
-  const liveLayout = useMemo(() => layoutVolume({
+  const visibleRooms = useMemo(() => (map?.rooms ?? []).filter((room) => roomLayerVisible({
+    originKind: room.originKind,
+    security: roomSecurity(map, room),
+    kinds,
+    hidden,
+  })), [map, kinds, hidden])
+  const layoutBase = useMemo(() => layoutVolume({
     phone: map?.phone ? { ...map.phone, lat: here?.lat ?? null, lon: here?.lon ?? null } : null,
     radios,
-    rooms: roomInputs(map),
+    rooms: roomInputs(map, visibleRooms),
     track: track.length > 0 ? trackFromFixes(track) : trackFromHistory(samples),
     siteFloor: site?.floor ?? null,
     storyM: building ? shellStoryM(building) : undefined,
     shell,
     samples,
-  }), [map, radios, samples, track, here, site?.floor, building])
+  }), [map, radios, visibleRooms, samples, track, here, site?.floor, building])
+  const liveLayout = useMemo(() => {
+    const reachById = new Map<string, number>()
+    for (const item of visible) {
+      if (item.reachM != null) reachById.set(item.radio.id, item.reachM)
+    }
+    if (reachById.size === 0) return layoutBase
+    return {
+      ...layoutBase,
+      spheres: layoutBase.spheres.map((sphere) => {
+        const reach = reachById.get(sphere.id)
+        return reach == null ? sphere : { ...sphere, radiusM: reach }
+      }),
+    }
+  }, [layoutBase, visible])
   const shown = liveLayout
   const shownRef = useRef(shown)
   shownRef.current = shown
@@ -942,6 +1088,13 @@ export function FieldView({
   useEffect(() => {
     if (!focusId) return
     const item = gathered.find((entry) => entry.radio.id === focusId)
+    if (item) {
+      setKinds((current) => current.has(item.layer) ? current : new Set<SignalKind>([...current, item.layer]))
+      if (item.layer === 'wifi') {
+        const security = item.radio.security
+        setHidden((current) => current.has(security) ? new Set([...current].filter((label) => label !== security)) : current)
+      }
+    }
     if (item?.mobility === 'static' || item?.mobility === 'moving') {
       const kind = item.mobility
       setMotion((current) => current.has(kind) ? current : new Set<MotionFilter>([...current, kind]))
@@ -949,7 +1102,7 @@ export function FieldView({
     if (item && !item.broadcasting) setShowQuiet(true)
     if (shownRef.current.spheres.some((sphere) => sphere.id === focusId)) setSelected(focusId)
   }, [focusId, shown, gathered])
-  viewState.current = { hidden, showReach, hovered, selected }
+  viewState.current = { hidden, showReach, showGps: kinds.has('gps'), showSites, hovered, selected }
   const titles = useMemo(() => {
     const names = new Map<string, string>()
     for (const sphere of shown.spheres) {
@@ -962,15 +1115,19 @@ export function FieldView({
   titlesRef.current = titles
   const securityCounts = useMemo(() => {
     const counts = new Map<SecurityLabel, number>()
-    for (const sphere of shown.spheres) {
-      if (sphere.kind === 'bluetooth') continue
-      counts.set(sphere.security, (counts.get(sphere.security) ?? 0) + 1)
+    for (const item of gathered) {
+      if (item.layer !== 'wifi') continue
+      if (!radioVisible({ mobility: item.mobility, broadcasting: item.broadcasting, motion, showQuiet })) continue
+      counts.set(item.radio.security, (counts.get(item.radio.security) ?? 0) + 1)
     }
     return counts
-  }, [shown])
-  const presentSecurities = SECURITY_LABELS.filter((label) => (securityCounts.get(label) ?? 0) > 0)
-  const matched = shown.spheres.some((sphere) => sphere.kind === 'bluetooth' || !hidden.has(sphere.security))
-  const picked = shown.spheres.find((sphere) => sphere.id === selected && (sphere.kind === 'bluetooth' || !hidden.has(sphere.security))) ?? null
+  }, [gathered, motion, showQuiet])
+  const catalogSecurities = useMemo(
+    () => securitiesInCatalog((map?.accessPoints ?? []).map((ap) => ap.best.security)),
+    [map?.accessPoints],
+  )
+  const matched = shown.spheres.some((sphere) => !wifiHidden(sphere.kind, sphere.security, hidden))
+  const picked = shown.spheres.find((sphere) => sphere.id === selected && !wifiHidden(sphere.kind, sphere.security, hidden)) ?? null
   const pickedAp = map?.accessPoints.find((ap) => ap.id === picked?.id) ?? null
   const title = pickedAp ? nameForGroup(labelIds(pickedAp), pickedAp.label) : picked?.label ?? ''
   const pickedMobility = visible.find((item) => item.radio.id === picked?.id)?.mobility
@@ -1001,11 +1158,13 @@ export function FieldView({
   useEffect(() => {
     writeRangeFilters({
       hidden: [...hidden],
+      kinds: [...kinds],
       motion: [...motion],
       showQuiet,
       showReach,
+      showSites,
     })
-  }, [hidden, motion, showQuiet, showReach])
+  }, [hidden, kinds, motion, showQuiet, showReach, showSites])
   useEffect(() => {
     const canvasHost = host.current
     if (!canvasHost || liveEmpty) return
@@ -1045,12 +1204,12 @@ export function FieldView({
       shells.marks = fillMarks(shownRef.current.rooms)
       scene.add(shells.marks.group)
     }
-    let content = fillVolume(scene, shownRef.current)
+    let content = fillVolume(scene, shownRef.current, null, ringsRef.current)
     let graph: Core | null = null
     const repaint = () => {
       clearVolume(scene, content)
       placeMarks()
-      content = fillVolume(scene, shownRef.current)
+      content = fillVolume(scene, shownRef.current, null, ringsRef.current)
       graph?.destroy()
       graphHost.current?.replaceChildren()
       graph = mountGraph(graphHost.current, shownRef.current)
@@ -1068,8 +1227,10 @@ export function FieldView({
       const toggles = viewState.current
       const model = shownRef.current
       if (content.reach) content.reach.visible = toggles.showReach
+      content.gpsRing.visible = toggles.showGps
+      content.siteRings.visible = toggles.showSites
       model.spheres.forEach((sphere, index) => {
-        const visible = sphere.kind === 'bluetooth' || !toggles.hidden.has(sphere.security)
+        const visible = !wifiHidden(sphere.kind, sphere.security, toggles.hidden)
         const line = content.signalLines.get(sphere.id)
         if (line) line.visible = visible
         if (!content.reach || !content.core) return
@@ -1107,11 +1268,11 @@ export function FieldView({
       for (const hit of hits) {
         if (hit.instanceId == null) continue
         const sphere = shownRef.current.spheres[hit.instanceId]
-        if (sphere && (sphere.kind === 'bluetooth' || !hiddenNow.has(sphere.security))) return sphere.id
+        if (sphere && !wifiHidden(sphere.kind, sphere.security, hiddenNow)) return sphere.id
       }
       let nearest: { id: string; distance: number } | null = null
       for (const sphere of shownRef.current.spheres) {
-        if (sphere.kind !== 'bluetooth' && hiddenNow.has(sphere.security)) continue
+        if (wifiHidden(sphere.kind, sphere.security, hiddenNow)) continue
         projected.set(sphere.x, sphere.y, sphere.z).project(camera)
         if (projected.z < -1 || projected.z > 1) continue
         const sx = (projected.x * 0.5 + 0.5) * rect.width
@@ -1184,6 +1345,7 @@ export function FieldView({
     const observer = new ResizeObserver(resize)
     observer.observe(canvasHost)
     const pills = new Map<string, HTMLButtonElement | HTMLSpanElement>()
+    const labels = labelHost.current
     const labelPoint = new THREE.Vector3()
     const choose = (id: string) => {
       if (id === PHONE_ID) return
@@ -1245,7 +1407,7 @@ export function FieldView({
       controls.dispose()
       graph?.destroy()
       graphHost.current?.replaceChildren()
-      labelHost.current?.replaceChildren()
+      labels?.replaceChildren()
       pills.clear()
       disposeLayer(scene, shells.marks)
       clearVolume(scene, content)
@@ -1253,16 +1415,27 @@ export function FieldView({
       canvasHost.replaceChildren()
     }
   }, [liveEmpty])
+  const siteAreas = useMemo(() => radioAreas(sites), [sites])
+  ringsRef.current = overlayRings(shown, map?.radiusM ?? 0, siteAreas)
   useEffect(() => {
     if (liveEmpty) return
     stageRef.current?.repaint()
-  }, [shown, liveEmpty])
+  }, [shown, liveEmpty, siteAreas, map?.radiusM])
 
   function centerDevice() {
     const stage = stageRef.current
     if (!stage) return
     stage.center()
     rememberRangeCamera(stage.camera, stage.orbit, shownRef.current)
+  }
+
+  function toggleKind(kind: SignalKind) {
+    setKinds((current) => {
+      const next = new Set(current)
+      if (next.has(kind)) next.delete(kind)
+      else next.add(kind)
+      return next
+    })
   }
 
   function toggleMotion(kind: MotionFilter) {
@@ -1339,54 +1512,30 @@ export function FieldView({
         </form>
       )}
       {!site && <p className="note">Choose the floor when you save the site.</p>}
+      <div className="field-toolbar">
+        {!empty && <button type="button" onClick={centerDevice}>Center</button>}
+        <ViewFilterBar
+          kinds={kinds}
+          onToggleKind={toggleKind}
+          showSites={showSites}
+          onToggleSites={() => setShowSites((current) => !current)}
+          motion={motion}
+          motionCounts={motionCounts}
+          onToggleMotion={toggleMotion}
+          showQuiet={showQuiet}
+          quietCount={motionCounts.quiet}
+          onToggleQuiet={() => setShowQuiet((current) => !current)}
+          showReach={showReach}
+          onToggleReach={() => setShowReach((current) => !current)}
+          securities={catalogSecurities.map((label) => ({ label, count: securityCounts.get(label) ?? 0 }))}
+          hidden={hidden}
+          onToggleSecurity={toggleSecurity}
+        />
+      </div>
       {empty ? (
         <p className="note">No signals in range yet.</p>
       ) : (
         <>
-          <div className="field-toolbar">
-            <button type="button" onClick={centerDevice}>Center</button>
-            {(['static', 'moving'] as const).map((kind) => {
-              const on = motion.has(kind)
-              return (
-                <button
-                  key={kind}
-                  type="button"
-                  className={on ? 'filter-chip active' : 'filter-chip'}
-                  aria-pressed={on}
-                  onClick={() => toggleMotion(kind)}
-                >
-                  {kind === 'static' ? 'Static' : 'Moving'}
-                  <span>{motionCounts[kind]}</span>
-                </button>
-              )
-            })}
-            <button
-              type="button"
-              className={showQuiet ? 'filter-chip active' : 'filter-chip'}
-              aria-pressed={showQuiet}
-              onClick={() => setShowQuiet((current) => !current)}
-            >
-              Not broadcasting
-              <span>{motionCounts.quiet}</span>
-            </button>
-            <button type="button" className={showReach ? 'active' : ''} aria-pressed={showReach} onClick={() => setShowReach((current) => !current)}>Reach</button>
-            {presentSecurities.map((label) => {
-              const on = !hidden.has(label)
-              return (
-                <button
-                  key={label}
-                  type="button"
-                  className={on ? 'filter-chip active' : 'filter-chip'}
-                  aria-pressed={on}
-                  onClick={() => toggleSecurity(label)}
-                >
-                  <i style={{ background: SECURITY_COLORS[label] }} />
-                  {label}
-                  <span>{securityCounts.get(label)}</span>
-                </button>
-              )
-            })}
-          </div>
           <div className="field-stage">
             <div className="field-canvas-host" ref={host} />
             <div className="field-graph" ref={graphHost} />
@@ -1395,7 +1544,7 @@ export function FieldView({
             {picked && (
               <aside className="field-card" data-search-id={picked.id}>
                 <h3>{title}</h3>
-                <p>{picked.kind === 'bluetooth' ? 'Bluetooth' : picked.security} · {picked.rssi} dBm{picked.floor != null ? ` · Floor ${picked.floor}` : ''} · {pickedMobility === 'moving' ? 'Moving' : pickedMobility === 'static' ? 'Static' : 'Unclassified'}</p>
+                <p>{picked.kind === 'bluetooth' ? 'Bluetooth' : picked.kind === 'cell' ? 'Cell' : picked.security} · {picked.rssi} dBm{picked.floor != null ? ` · Floor ${picked.floor}` : ''} · {pickedMobility === 'moving' ? 'Moving' : pickedMobility === 'static' ? 'Static' : 'Unclassified'}</p>
                 <p>{picked.radiusM.toFixed(1)} m reach</p>
               </aside>
             )}

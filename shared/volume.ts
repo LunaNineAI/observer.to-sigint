@@ -3,7 +3,7 @@ import { eastNorthMeters, gpsGround, plottedHeight, STORY_M } from './height.js'
 import { distanceFromRssi } from './pathloss.js'
 import { floorCenterM, signalFloor } from './signalFloor.js'
 import { bearingDeg, dwellRssi, heldRssi, rssiMonotone, trailingDwell } from './stationary.js'
-import { classifyLeg, nextGround, STILL_MPS, type TravelKind, type TravelSample } from './travel.js'
+import { adoptFix, classifyLeg, nextGround, STILL_MPS, type TravelKind, type TravelSample } from './travel.js'
 import type { EnclosureKind, ScenePing, SecurityLabel, SignalWall } from './types.js'
 
 export interface VolumeOrigin {
@@ -22,7 +22,7 @@ export interface VolumeRadio {
   verticalAccuracyM: number | null
   relativeM: number | null
   color?: string
-  kind?: 'wifi' | 'bluetooth'
+  kind?: 'wifi' | 'bluetooth' | 'cell'
   bssids?: string[]
   addresses?: string[]
 }
@@ -75,7 +75,7 @@ export interface VolumeSphere extends VolumePoint {
   radiusM: number
   floor: number | null
   color: string
-  kind: 'wifi' | 'bluetooth'
+  kind: 'wifi' | 'bluetooth' | 'cell'
 }
 
 export interface VolumeMark extends VolumePoint {
@@ -337,12 +337,8 @@ export function layoutVolume(input: {
   let current: VolumeSegment | null = null
   let runningGround: number | null = null
   for (const sample of track) {
-    if (sample.lat == null || sample.lon == null) {
-      previous = null
-      previousPoint = null
-      current = null
-      continue
-    }
+    if (sample.lat == null || sample.lon == null) continue
+    if (!adoptFix(previous, sample)) continue
     const point = place(origin, sample.lat, sample.lon, displayMeters(sample, ground))
     if (previous && previousPoint) {
       const leg = classifyLeg(previous, sample, runningGround)
@@ -404,7 +400,7 @@ function seatStillBluetooth(
   for (const room of rooms) {
     const origin = room.originBssid?.trim().toLowerCase()
     if (!origin) continue
-    const apIndex = radios.findIndex((radio) => radio.kind !== 'bluetooth' && ownsAddress(radio, origin))
+    const apIndex = radios.findIndex((radio) => radio.kind !== 'bluetooth' && radio.kind !== 'cell' && ownsAddress(radio, origin))
     const ap = spheres[apIndex]
     if (!ap) continue
     const groups = new Map<VolumeSphere, string[]>()

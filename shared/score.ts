@@ -1,4 +1,4 @@
-import { classifyLeg, nextGround, type TravelSample } from './travel.js'
+import { adoptFix, classifyLeg, nextGround, type TravelSample } from './travel.js'
 
 export const WALK_METERS_PER_POINT = 50
 export const DRIVE_METERS_PER_POINT = 200
@@ -200,10 +200,6 @@ function clean(values: string[]): string[] {
   return cleaned
 }
 
-function positioned(sample: TravelSample): boolean {
-  return sample.lat != null && sample.lon != null
-}
-
 export function scoreStep(state: ScoreState, input: ScoreInput): { state: ScoreState; awards: ScoreAward[] } {
   const sample: TravelSample = {
     observedAt: input.observedAt,
@@ -214,6 +210,7 @@ export function scoreStep(state: ScoreState, input: ScoreInput): { state: ScoreS
     relativeM: input.relativeM,
     speedMps: input.speedMps,
   }
+  const adopted = adoptFix(state.last, sample)
   const leg = classifyLeg(state.last, sample, state.groundM)
   let walkM = state.walkM
   let driveM = state.driveM
@@ -255,8 +252,8 @@ export function scoreStep(state: ScoreState, input: ScoreInput): { state: ScoreS
       flyM,
       newAccessPoints: state.newAccessPoints + bssids.length,
       newCells: state.newCells + cells.length,
-      last: positioned(sample) ? sample : null,
-      groundM: positioned(sample) ? nextGround(state.groundM, sample.altitudeM) : state.groundM,
+      last: adopted ? sample : state.last,
+      groundM: adopted ? nextGround(state.groundM, sample.altitudeM) : state.groundM,
       motionDay,
       motionPointsToday,
     },

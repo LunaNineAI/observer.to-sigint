@@ -4,7 +4,10 @@ import { mergeRecord } from '../../shared/merge.js'
 import {
   accessPointMobility,
   advertiserMobility,
+  cellInRange,
+  layerVisible,
   radioVisible,
+  roomLayerVisible,
   sceneLabels,
   stampMobility,
 } from '../../shared/mobility.js'
@@ -131,3 +134,46 @@ assert.equal(radioVisible({ mobility: 'static', broadcasting: false, motion: bot
 assert.equal(radioVisible({ mobility: 'moving', broadcasting: true, motion: onlyStatic, showQuiet: true }), false)
 assert.equal(radioVisible({ mobility: 'unknown', broadcasting: true, motion: onlyStatic, showQuiet: true }), true)
 assert.equal(radioVisible({ mobility: 'unknown', broadcasting: true, motion: new Set(), showQuiet: true }), false)
+
+const kinds = new Set<'wifi' | 'bluetooth' | 'gps' | 'cell'>(['wifi', 'bluetooth', 'gps', 'cell'])
+const motion = new Set<'static' | 'moving'>(['static', 'moving'])
+const hidden = new Set<'wpa3'>(['wpa3'])
+const base = { kinds, motion, showQuiet: true, hidden }
+assert.equal(layerVisible({ ...base, layer: 'wifi', security: 'wpa3', mobility: 'static', broadcasting: true }), false)
+assert.equal(layerVisible({ ...base, layer: 'wifi', security: 'wpa2', mobility: 'static', broadcasting: true }), true)
+assert.equal(layerVisible({ ...base, layer: 'bluetooth', security: 'wpa3', mobility: 'moving', broadcasting: true }), true)
+assert.equal(layerVisible({ ...base, layer: 'bluetooth', mobility: 'moving', broadcasting: true, kinds: new Set(['wifi']) }), false)
+assert.equal(layerVisible({ ...base, layer: 'cell', mobility: 'static', broadcasting: false, showQuiet: false, kinds: new Set(['cell']) }), true)
+assert.equal(layerVisible({ ...base, layer: 'cell', mobility: 'static', broadcasting: true, kinds: new Set(['wifi']) }), false)
+assert.equal(layerVisible({ ...base, layer: 'wifi', security: 'open', mobility: 'moving', broadcasting: true, motion: new Set(['static']) }), false)
+assert.equal(roomLayerVisible({ originKind: 'wifi', security: 'wpa3', kinds, hidden }), false)
+assert.equal(roomLayerVisible({ originKind: 'wifi', security: 'open', kinds, hidden }), true)
+assert.equal(roomLayerVisible({ originKind: 'bluetooth', security: 'wpa3', kinds, hidden }), true)
+assert.equal(roomLayerVisible({ originKind: 'gps', kinds: new Set(['wifi']), hidden }), false)
+const phone = { lat: origin.lat, lon: origin.lon }
+const nearTower = latLonFromEastNorth(origin.lat, origin.lon, 40, 0)
+const farTower = latLonFromEastNorth(origin.lat, origin.lon, 400, 0)
+assert.deepEqual(cellInRange({
+  siteLat: farTower.lat,
+  siteLon: farTower.lon,
+  bestLat: nearTower.lat,
+  bestLon: nearTower.lon,
+  lastLat: null,
+  lastLon: null,
+}, phone, 100), { lat: nearTower.lat, lon: nearTower.lon })
+assert.deepEqual(cellInRange({
+  siteLat: nearTower.lat,
+  siteLon: nearTower.lon,
+  bestLat: farTower.lat,
+  bestLon: farTower.lon,
+  lastLat: null,
+  lastLon: null,
+}, phone, 100), { lat: nearTower.lat, lon: nearTower.lon })
+assert.equal(cellInRange({
+  siteLat: farTower.lat,
+  siteLon: farTower.lon,
+  bestLat: farTower.lat,
+  bestLon: farTower.lon,
+  lastLat: farTower.lat,
+  lastLon: farTower.lon,
+}, phone, 100), null)

@@ -64,13 +64,19 @@ assert.equal(tower.state.newCells, 1)
 assert.equal(BLUETOOTH_POINTS, 0)
 assert.equal(scoreStep(emptyScore(), input(at(0), 0)).state.points, 0)
 
-const jumped = scoreStep(
-  scoreStep(emptyScore(), input(at(0), 0, { speedMps: 1 })).state,
-  input(at(5), 2000, { speedMps: 1 }),
-)
+const originScore = scoreStep(emptyScore(), input(at(0), 0, { speedMps: 1 }))
+const jumped = scoreStep(originScore.state, input(at(5), 2000, { speedMps: 1 }))
 assert.equal(jumped.state.points, 0)
 assert.equal(jumped.state.walkM, 0)
 assert.equal(jumped.state.driveM, 0)
+assert.equal(jumped.state.last?.lat, originScore.state.last?.lat)
+assert.equal(jumped.state.last?.lon, originScore.state.last?.lon)
+const followed = scoreStep(jumped.state, input(at(6), 2010, { speedMps: 1 }))
+assert.equal(followed.state.points, 0)
+assert.equal(followed.state.walkM, 0)
+assert.equal(followed.state.driveM, 0)
+assert.equal(followed.state.last?.lat, originScore.state.last?.lat)
+assert.equal(followed.state.last?.lon, originScore.state.last?.lon)
 
 const disagreed = scoreStep(
   scoreStep(emptyScore(), input(at(0), 0, { speedMps: 1 })).state,

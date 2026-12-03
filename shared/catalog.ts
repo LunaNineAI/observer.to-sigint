@@ -3,10 +3,11 @@ import { stampMobility } from './mobility.js'
 import { collapseScan, mergeRecord, normalizeBssid } from './merge.js'
 import { addPostalCode, cleanPostalCode, samePostalCell } from './postal.js'
 import { circleFor, snapshotFrom } from './range.js'
-import { cellKeyOf, mergeCell, mergeDevice } from './radios.js'
+import { cellKeyOf, mergeCell, mergeDevice, normalizeMac } from './radios.js'
 import { inferScene, pingFrom, stripPing, trimHistory } from './scene.js'
 import { openRows } from './security.js'
-import type { CellRecord, DeviceRecord, Fix, NetworkRecord, OpenRow, RangeSnapshot, Room, ScanAp, ScanCell, ScanDevice } from './types.js'
+import { lastAdopted, resolveFix, type HeardPin, type TravelSample } from './travel.js'
+import type { CellRecord, DeviceRecord, Fix, NetworkRecord, OpenRow, RangeSnapshot, Room, ScanAp, ScanCell, ScanDevice, ScenePing } from './types.js'
 
 export interface JournalScan {
   scanId: string
@@ -99,6 +100,67 @@ function fixFrom(scan: JournalScan): Fix {
   }
 }
 
+function sampleFromPing(ping: ScenePing): TravelSample {
+  return {
+    observedAt: ping.observedAt,
+    lat: ping.lat,
+    lon: ping.lon,
+    altitudeM: ping.altitudeM ?? null,
+    verticalAccuracyM: ping.verticalAccuracyM ?? null,
+    relativeM: ping.relativeM ?? null,
+    speedMps: ping.speedMps,
+  }
+}
+
+function sampleFromFix(fix: Fix, observedAt: string, speedMps: number | null): TravelSample {
+  return {
+    observedAt,
+    lat: fix.lat,
+    lon: fix.lon,
+    altitudeM: fix.altitudeM,
+    verticalAccuracyM: fix.verticalAccuracyM,
+    relativeM: fix.relativeM,
+    speedMps,
+  }
+}
+
+function fixFromSample(sample: TravelSample, accuracy: number | null): Fix {
+  return {
+    lat: sample.lat,
+    lon: sample.lon,
+    accuracy,
+    altitudeM: sample.altitudeM,
+    verticalAccuracyM: sample.verticalAccuracyM,
+    relativeM: sample.relativeM,
+  }
+}
+
+function heardPins(
+  networks: NetworkRecord[],
+  devices: DeviceRecord[],
+  aps: ScanAp[],
+  devs: ScanDevice[],
+): HeardPin[] {
+  const pins: HeardPin[] = []
+  for (const ap of aps) {
+    const existing = networks.find((network) => network.bssid === ap.bssid)
+    if (existing?.mobility !== 'static') continue
+    pins.push({ rssi: ap.rssi, lat: existing.bestLat, lon: existing.bestLon, mobility: 'static' })
+  }
+  for (const device of devs) {
+    let address = ''
+    try {
+      address = normalizeMac(device.address)
+    } catch {
+      continue
+    }
+    const existing = devices.find((item) => item.address === address)
+    if (existing?.mobility !== 'static') continue
+    pins.push({ rssi: device.rssi, lat: existing.bestLat, lon: existing.bestLon, mobility: 'static' })
+  }
+  return pins
+}
+
 function collapseSafe(networks: ScanAp[]): ScanAp[] {
   const valid: ScanAp[] = []
   for (const network of networks) {
@@ -120,25 +182,54 @@ export function foldScans(catalog: LocalCatalog, scans: JournalScan[]): LocalCat
   let phone = catalog.phone
   let speedMps = catalog.speedMps
   let heardBssids = catalog.heardBssids
+  let trusted = lastAdopted(history.map(sampleFromPing))
+  let trustedAccuracy = phone.accuracy
+  if (trusted?.lat != null && trusted.lon != null) {
+    const shifted = phone.lat !== trusted.lat || phone.lon !== trusted.lon
+    if (shifted) trustedAccuracy = null
+    phone = fixFromSample(trusted, trustedAccuracy)
+    speedMps = trusted.speedMps
+  } else if (phone.lat != null && phone.lon != null) {
+    trusted = sampleFromFix(phone, history.at(-1)?.observedAt ?? '', speedMps)
+  }
   for (const scan of scans) {
     if (!scan.scanId || folded.has(scan.scanId)) continue
     const collapsed = collapseSafe(scan.networks ?? [])
     const fix = fixFrom(scan)
     const seenAt = seenAtOf(scan.observedAt)
+    const choice = resolveFix(
+      trusted,
+      sampleFromFix(fix, seenAt, numberOrNull(scan.speedMps)),
+      heardPins(networks, devices, collapsed, scan.devices ?? []),
+    )
+    const held = choice.held
+    const stored = choice.adopted
+      ? fix
+      : fixFromSample(choice.sample, held ? trustedAccuracy : fix.accuracy)
+    const storedSpeed = choice.adopted ? numberOrNull(scan.speedMps) : held ? trusted?.speedMps ?? null : numberOrNull(scan.speedMps)
     const heard: string[] = []
     for (const ap of collapsed) {
       const index = networks.findIndex((network) => network.bssid === ap.bssid)
       const existing = index >= 0 ? networks[index] : null
-      const merged = mergeRecord(existing, ap, fix, seenAt)
+      const merged = mergeRecord(existing, ap, stored, seenAt)
       if (index >= 0) networks[index] = merged
       else networks.unshift(merged)
       heard.push(merged.bssid)
     }
-    const ping = pingFrom({ ...scan, observedAt: seenAt })
+    const ping = pingFrom({
+      ...scan,
+      observedAt: seenAt,
+      lat: stored.lat,
+      lon: stored.lon,
+      altitudeM: stored.altitudeM,
+      verticalAccuracyM: stored.verticalAccuracyM,
+      relativeM: stored.relativeM,
+      speedMps: storedSpeed,
+    })
     for (const device of ping.devices) {
       try {
         const index = devices.findIndex((item) => item.address === device.address)
-        const merged = mergeDevice(index >= 0 ? devices[index] : null, device, fix, seenAt)
+        const merged = mergeDevice(index >= 0 ? devices[index] : null, device, stored, seenAt)
         if (index >= 0) devices[index] = merged
         else devices.unshift(merged)
       } catch {
@@ -147,13 +238,19 @@ export function foldScans(catalog: LocalCatalog, scans: JournalScan[]): LocalCat
     }
     for (const cell of ping.cells) {
       const index = cells.findIndex((item) => item.key === cellKeyOf(cell))
-      const merged = mergeCell(index >= 0 ? cells[index] : null, cell, fix, seenAt)
+      const merged = mergeCell(index >= 0 ? cells[index] : null, cell, stored, seenAt)
       if (index >= 0) cells[index] = merged
       else cells.unshift(merged)
     }
     history = trimHistory([...history, stripPing(ping)])
-    if (fix.lat != null && fix.lon != null) phone = fix
-    speedMps = numberOrNull(scan.speedMps)
+    if (choice.adopted) {
+      trusted = choice.sample
+      trustedAccuracy = fix.accuracy
+      phone = stored
+      speedMps = storedSpeed
+    } else if (held && trusted) {
+      trusted = { ...trusted, observedAt: seenAt }
+    }
     heardBssids = heard
     folded.add(scan.scanId)
   }

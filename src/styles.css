@@ -1033,8 +1033,9 @@ th, td { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--bord
 .activity-details { display: grid; gap: 6px; padding: 0 10px 10px; }
 .activity-details p { margin: 0; }
 .site-detail h3, .review-section h3 { margin: 12px 0 0; font-size: 16px; }
-.activity-filters, .legend-filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
-.legend-filters .filter-chip:not(.active) { opacity: 0.55; }
+.activity-filters, .legend-filters, .view-filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.legend-filters .filter-chip:not(.active), .view-filters .filter-chip:not(.active) { opacity: 0.55; }
+.field-toolbar .view-filters { margin: 0; flex: 1 1 auto; }
 .site-history { background: var(--background); border-radius: 10px; padding: 8px 10px; }
 .site-history summary { cursor: pointer; }
 .earlier-event { display: grid; gap: 6px; }
