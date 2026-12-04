@@ -308,7 +308,7 @@ function waitFor(port, path) {
     }
     const retry = () => {
       attempt += 1
-      if (attempt > 60) {
+      if (attempt > 180) {
         reject(new Error(`timed out waiting for 127.0.0.1:${port}${path}`))
         return
       }
@@ -323,6 +323,7 @@ if (isDirectRun) {
   process.on('SIGINT', () => shutdown(0))
 
   const apiEnv = { ...process.env, PORT: String(apiPort), BIND_HOST: '127.0.0.1' }
+  console.log('starting api on 127.0.0.1:10001')
   start(process.execPath, [join(root, 'server/node_modules/tsx/dist/cli.mjs'), 'src/index.ts'], join(root, 'server'), apiEnv)
   start(
     process.execPath,

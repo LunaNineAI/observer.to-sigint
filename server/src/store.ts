@@ -352,6 +352,11 @@ export class Store {
     throw last
   }
 
+  async backfillSites(): Promise<void> {
+    const { backfillSiteScope } = await import('./siteBackfill.js')
+    await backfillSiteScope(this.db)
+  }
+
   async migrate(): Promise<void> {
     const client = await this.db.connect()
     let unlockFailed = false
@@ -372,8 +377,6 @@ export class Store {
       const sql = readFileSync(new URL('../schema.sql', import.meta.url), 'utf8')
       for (const statement of splitSql(sql)) await db.query(statement)
       await sealPlaintextColumns(db)
-      const { backfillSiteScope } = await import('./siteBackfill.js')
-      await backfillSiteScope(db)
       await this.redis.config('SET', 'save', '').catch(() => undefined)
       await this.redis.config('SET', 'appendonly', 'no').catch(() => undefined)
     } finally {

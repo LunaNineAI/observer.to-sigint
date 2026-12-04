@@ -1104,12 +1104,14 @@ function legalDocuments(): {
 }
 
 async function main(): Promise<void> {
+  console.log('api starting')
   const cert = process.env.TLS_CERT
   const key = process.env.TLS_KEY
   if (Boolean(cert) !== Boolean(key)) throw new Error('TLS_CERT and TLS_KEY must be set together')
   if (!process.env.JWT_SECRET) throw new Error('JWT_SECRET is required')
   const store = await Store.connect()
   await store.migrate()
+  console.log('api schema ready')
   const deepSeekKey = process.env.DEEPSEEK_API_KEY?.trim()
   const enrichmentWorker = deepSeekKey
     ? new EnrichmentWorker(
@@ -1146,6 +1148,9 @@ async function main(): Promise<void> {
     : createHttpServer(onRequest)
   server.listen(port, process.env.BIND_HOST || '0.0.0.0', () => {
     console.log(`listening on ${port}`)
+    void store.backfillSites().catch((error: unknown) => {
+      console.error('site backfill failed', error instanceof Error ? error.message : error)
+    })
     enrichmentWorker?.start()
     if (runAlertsHere) alertWorker.start()
     sessionSweeper.start()
