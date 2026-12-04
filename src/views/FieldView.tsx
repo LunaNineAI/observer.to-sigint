@@ -871,8 +871,30 @@ function fillVolume(
   return { reach, core, signalLines, gpsRing, siteRings, marker, bins, objects }
 }
 
+function disposeMaterial(material: THREE.Material | THREE.Material[]) {
+  if (Array.isArray(material)) {
+    for (const item of material) item.dispose()
+    return
+  }
+  material.dispose()
+}
+
+function disposeDrawn(object: THREE.Object3D) {
+  object.traverse((child) => {
+    const drawn = child as THREE.Object3D & {
+      geometry?: THREE.BufferGeometry
+      material?: THREE.Material | THREE.Material[]
+    }
+    drawn.geometry?.dispose()
+    if (drawn.material) disposeMaterial(drawn.material)
+  })
+}
+
 function clearVolume(scene: THREE.Scene, content: FieldContent) {
-  for (const object of content.objects) scene.remove(object)
+  for (const object of content.objects) {
+    scene.remove(object)
+    disposeDrawn(object)
+  }
   content.reach?.dispose()
   content.core?.dispose()
   for (const item of content.bins) {
@@ -909,6 +931,7 @@ const slideHeading = new THREE.Vector3()
 const slideSide = new THREE.Vector3()
 const slideUp = new THREE.Vector3(0, 1, 0)
 const slideDelta = new THREE.Vector3()
+const markerColor = new THREE.Color()
 
 function slideCamera(camera: THREE.PerspectiveCamera, controls: OrbitControls, keys: MoveKeys, dt: number) {
   const forward = (keys.forward ? 1 : 0) - (keys.back ? 1 : 0)
@@ -1242,9 +1265,9 @@ export function FieldView({
         dummy.scale.setScalar(visible ? (sphere.id === toggles.selected ? content.marker * 1.5 : content.marker) : 0)
         dummy.updateMatrix()
         content.core.setMatrixAt(index, dummy.matrix)
-        const color = new THREE.Color(sphere.id === toggles.selected ? SELECTED_COLOR : sphere.color)
-        content.core.setColorAt(index, color)
-        content.reach.setColorAt(index, color)
+        markerColor.set(sphere.id === toggles.selected ? SELECTED_COLOR : sphere.color)
+        content.core.setColorAt(index, markerColor)
+        content.reach.setColorAt(index, markerColor)
       })
       if (content.reach && content.core) {
         content.reach.instanceMatrix.needsUpdate = true
@@ -1412,6 +1435,7 @@ export function FieldView({
       pills.clear()
       disposeLayer(scene, shells.marks)
       clearVolume(scene, content)
+      renderer.forceContextLoss()
       renderer.dispose()
       canvasHost.replaceChildren()
     }

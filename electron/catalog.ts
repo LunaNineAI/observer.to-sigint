@@ -168,9 +168,21 @@ export class CatalogStore {
     const folded = new Set(asStrings(this.catalog().foldedScanIds))
     const queued = this.journal()
     const kept = queued.filter((item) => !(item.uploaded && item.scanId && folded.has(item.scanId)))
-    if (kept.length === queued.length) return
-    this.journalItems = kept
-    this.journalDirty = true
+    if (kept.length !== queued.length) {
+      this.journalItems = kept
+      this.journalDirty = true
+    }
+    // A sweep id is only a guard against folding the same queued sweep twice.
+    this.retainLiveFoldedIds()
+  }
+
+  private retainLiveFoldedIds(): void {
+    const live = new Set(this.journal().map((item) => item.scanId).filter(Boolean))
+    const folded = asStrings(this.catalog().foldedScanIds)
+    const kept = folded.filter((id) => live.has(id))
+    if (kept.length === folded.length) return
+    this.catalog().foldedScanIds = kept
+    this.catalogDirty = true
   }
 
   private journal(): StoredScan[] {

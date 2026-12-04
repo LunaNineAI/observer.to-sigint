@@ -89,6 +89,7 @@ type WantedPin = {
 }
 
 const DEVICE_PATH_M = 8
+const DEVICE_PATH_POINTS = 720
 
 function asSample(ping: {
   observedAt: string
@@ -1007,6 +1008,8 @@ export function DriveMap({
       const stepped = stepOk && pathCursor.current != null && pathCursor.current.distanceTo(here) >= DEVICE_PATH_M
       if (stepped && devicePath.current) {
         devicePath.current.addLatLng(here)
+        const latlngs = devicePath.current.getLatLngs() as L.LatLng[]
+        if (latlngs.length > DEVICE_PATH_POINTS) devicePath.current.setLatLngs(latlngs.slice(-DEVICE_PATH_POINTS))
         pathCursor.current = here
         pathSample.current = hereSample
       }

@@ -131,6 +131,17 @@ class Outbox(context: Context) {
             kept.put(item)
         }
         if (kept.length() != queued.length()) writeJournal(kept)
+        val live = linkedSetOf<String>()
+        for (index in 0 until kept.length()) {
+            val scanId = kept.getJSONObject(index).optString("scanId").trim()
+            if (scanId.isNotEmpty()) live += scanId
+        }
+        val retained = JSONArray()
+        for (id in folded) if (live.contains(id)) retained.put(id)
+        if (retained.length() == folded.size) return
+        val catalog = readCatalogObject()
+        catalog.put("foldedScanIds", retained)
+        writeText(catalogFile, catalog.toString())
     }
 
     private fun readJournal(): JSONArray {

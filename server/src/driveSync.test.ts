@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { CatalogStore, type StoredScan } from '../../electron/catalog.js'
 import { parseSensor, serializeSensor } from '../../electron/sensorFile.js'
 import { accountIdFromToken, afterUpload, groupScansByOrg, scansForToken } from '../../shared/driveSync.js'
 
@@ -56,5 +60,50 @@ assert.deepEqual(grouped.map((group) => group.orgId), [accountA, accountB, ''])
 assert.deepEqual(grouped[0]?.scans.map((scan) => scan.scanId), ['a', 'c'])
 assert.deepEqual(grouped[1]?.scans.map((scan) => scan.scanId), ['b'])
 assert.deepEqual(grouped[2]?.scans.map((scan) => scan.scanId), ['d'])
+
+function queuedScan(scanId: string, uploaded = false): StoredScan {
+  return {
+    scanId,
+    observedAt: '2026-01-01T00:00:00.000Z',
+    lat: null,
+    lon: null,
+    accuracy: null,
+    altitudeM: null,
+    verticalAccuracyM: null,
+    relativeM: null,
+    speedMps: null,
+    wifiOn: true,
+    bluetoothOn: false,
+    cellOn: false,
+    networks: [],
+    devices: [],
+    cells: [],
+    uploaded,
+  }
+}
+
+const catalogDir = mkdtempSync(join(tmpdir(), 'observer-catalog-'))
+try {
+  const store = new CatalogStore(join(catalogDir, 'catalog.json'), join(catalogDir, 'journal.json'))
+  store.enqueue([queuedScan('old', true), queuedScan('live')])
+  store.saveCatalog(JSON.stringify({ foldedScanIds: ['old', 'ancient', 'live'], networks: [] }))
+  const folded = JSON.parse(store.readCatalog()) as { foldedScanIds: string[] }
+  assert.deepEqual(folded.foldedScanIds, ['live'])
+  const queued = JSON.parse(store.readJournal()) as { scanId: string }[]
+  assert.deepEqual(queued.map((scan) => scan.scanId), ['live'])
+  store.enqueue([queuedScan('next')])
+  store.saveCatalog(JSON.stringify({ foldedScanIds: ['live', 'next'], networks: [] }))
+  store.markUploaded(['live'])
+  store.persist()
+  const afterUploadIds = JSON.parse(store.readCatalog()) as { foldedScanIds: string[] }
+  assert.deepEqual(afterUploadIds.foldedScanIds, ['next'])
+  const afterUploadJournal = JSON.parse(store.readJournal()) as { scanId: string }[]
+  assert.deepEqual(afterUploadJournal.map((scan) => scan.scanId), ['next'])
+  store.saveCatalog(JSON.stringify({ foldedScanIds: ['live', 'next', 'ghost'], networks: [] }))
+  const pruned = JSON.parse(store.readCatalog()) as { foldedScanIds: string[] }
+  assert.deepEqual(pruned.foldedScanIds, ['next'])
+} finally {
+  rmSync(catalogDir, { recursive: true, force: true })
+}
 
 console.log('drive sync checks passed')
