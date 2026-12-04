@@ -109,6 +109,8 @@ static BOOL AsksFor(NSString *status, NSString *permission) {
 @property(nonatomic, assign) BOOL scanning;
 @property(nonatomic, assign) BOOL askedBluetooth;
 @property(nonatomic, assign) BOOL openedBluetoothSettings;
+@property(nonatomic, assign) BOOL locationUpdates;
+@property(nonatomic, assign) BOOL locationRequestOpen;
 @property(nonatomic, assign) int periodMs;
 - (void)startScanning;
 - (void)stop;
@@ -145,7 +147,7 @@ static BOOL AsksFor(NSString *status, NSString *permission) {
   self.openedBluetoothSettings = NO;
   dispatch_async(dispatch_get_main_queue(), ^{
     [self ensureRadios];
-    [self.locationManager startUpdatingLocation];
+    [self beginLocationUpdates];
     if (self.central.state == CBManagerStatePoweredOn) {
       [self.central scanForPeripheralsWithServices:nil options:@{CBCentralManagerScanOptionAllowDuplicatesKey: @YES}];
     }
@@ -178,7 +180,7 @@ static BOOL AsksFor(NSString *status, NSString *permission) {
   if (timer) dispatch_source_cancel(timer);
   dispatch_async(dispatch_get_main_queue(), ^{
     [self.central stopScan];
-    [self.locationManager stopUpdatingLocation];
+    [self endLocationUpdates];
   });
   dispatch_queue_t queue = self.scanQueue;
   if (!queue) return;
@@ -422,13 +424,74 @@ static BOOL AsksFor(NSString *status, NSString *permission) {
   });
 }
 
+- (void)beginLocationUpdates {
+  if (![NSThread isMainThread]) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [self beginLocationUpdates];
+    });
+    return;
+  }
+  @try {
+    [self ensureRadios];
+    if (!self.locationManager) return;
+    [self.locationManager startUpdatingLocation];
+    self.locationUpdates = YES;
+    // startUpdatingLocation cancels an outstanding one-shot request.
+    self.locationRequestOpen = NO;
+  } @catch (NSException *exception) {
+    (void)exception;
+  }
+}
+
+- (void)endLocationUpdates {
+  if (![NSThread isMainThread]) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [self endLocationUpdates];
+    });
+    return;
+  }
+  if (!self.locationManager) {
+    self.locationUpdates = NO;
+    self.locationRequestOpen = NO;
+    return;
+  }
+  @try {
+    [self.locationManager stopUpdatingLocation];
+    self.locationUpdates = NO;
+    self.locationRequestOpen = NO;
+  } @catch (NSException *exception) {
+    (void)exception;
+  }
+}
+
+- (void)requestFreshLocation {
+  if (![NSThread isMainThread]) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [self requestFreshLocation];
+    });
+    return;
+  }
+  // requestLocation raises NSInternalInconsistencyException if continuous updates
+  // are running or another one-shot is outstanding. AppKit then aborts the process.
+  if (self.locationUpdates || self.locationRequestOpen) return;
+  @try {
+    [self ensureRadios];
+    if (!self.locationManager) return;
+    // Creating the manager can deliver an authorization callback that starts updates.
+    if (self.locationUpdates || self.locationRequestOpen) return;
+    if (!LocationGranted(self.locationManager.authorizationStatus)) return;
+    self.locationRequestOpen = YES;
+    [self.locationManager requestLocation];
+  } @catch (NSException *exception) {
+    (void)exception;
+  }
+}
+
 - (void)forgetLocation {
   @synchronized (self) {
     self.location = nil;
   }
-  if (self.locationManager && LocationGranted(self.locationManager.authorizationStatus)) {
-    [self.locationManager requestLocation];
-  }
+  [self requestFreshLocation];
 }
 
 - (void)addLocation:(NSMutableDictionary *)payload {
@@ -517,16 +580,25 @@ static BOOL AsksFor(NSString *status, NSString *permission) {
 }
 
 - (void)locationManagerDidChangeAuthorization:(CLLocationManager *)manager {
-  if (LocationGranted(manager.authorizationStatus) && self.active) [manager startUpdatingLocation];
+  (void)manager;
+  if (LocationGranted(self.locationManager.authorizationStatus) && self.active) [self beginLocationUpdates];
 }
 
 - (void)locationManager:(CLLocationManager *)manager didUpdateLocations:(NSArray<CLLocation *> *)locations {
   (void)manager;
+  self.locationRequestOpen = NO;
   CLLocation *latest = locations.lastObject;
   if (!latest) return;
   @synchronized (self) {
     self.location = latest;
   }
+}
+
+- (void)locationManager:(CLLocationManager *)manager didFailWithError:(NSError *)error {
+  (void)manager;
+  // kCLErrorLocationUnknown while continuous updates are running means the service is still trying.
+  if (self.locationUpdates && error.code == kCLErrorLocationUnknown) return;
+  self.locationRequestOpen = NO;
 }
 
 @end

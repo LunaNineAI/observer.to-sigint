@@ -81,7 +81,7 @@ Every sweep carries the device fix: latitude, longitude, horizontal accuracy, al
 
 This works because the fix is the observer's own receiver, not a signal taken from another device. Speed scales the scan period so a drive does not outrun the sample spacing. Barometric relative altitude is what makes a floor guess possible indoors, where GPS height is often too uncertain (`CERTAIN_VERTICAL_M` is 8 m).
 
-Depends on location permission. The phone also needs the barometer for relative height. The Mac uses CoreLocation altitude.
+Depends on location permission. The phone also needs the barometer for relative height. The Mac uses CoreLocation altitude. Arming a site drops the cached Mac fix. If updates are already running, the next callback replaces it. If the receiver is idle, the scanner asks for one fix and does not ask again until that request finishes or continuous updates start. `requestLocation` is never called while `startUpdatingLocation` is active, and the delegate implements `didFailWithError:`, because CoreLocation raises in those cases and AppKit turns the uncaught exception into a crash. A refusal leaves the fix empty.
 
 ### Remote ID on a beacon or advert
 
