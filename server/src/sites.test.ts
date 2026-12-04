@@ -524,7 +524,28 @@ assert.equal(cafeBack.events.filter((event) => event.kind === 'open_network').le
 assert.equal(cafeBack.events.some((event) => event.detail === 'Heard again after leaving'), false)
 assert.equal(cafeBack.radios.find((radio) => radio.bssid === 'de:ad:be:ef:00:21')?.departedAt, null)
 const cafeStays = visit(cafeBack, 130, [{ bssid: 'de:ad:be:ef:00:21', ssid: 'Lobby Open', security: 'open', channel: 1 }])
-assert.equal(cafeStays.events.filter((event) => event.kind === 'open_network').length, 1)
+assert.equal(cafeStays.events.filter((event) => event.kind === 'open_network').length, 0)
+assert.equal(cafeStays.events.filter((event) => event.kind === 'unclaimed').length, 0)
+
+let channelReturn = visit(office, 0, [{ bssid: 'aa:bb:cc:dd:ee:01', ssid: 'Office', security: 'wpa2', channel: 6 }])
+channelReturn = visit(channelReturn, 31, [])
+channelReturn = visit(channelReturn, 62, [])
+channelReturn = visit(channelReturn, 93, [])
+const channelBack = visit(channelReturn, 124, [{ bssid: 'aa:bb:cc:dd:ee:01', ssid: 'Office', security: 'wpa2', channel: 11 }])
+assert.equal(channelBack.events.filter((event) => event.kind === 'channel' && event.bssid === 'aa:bb:cc:dd:ee:01').length, 1)
+assert.equal(channelBack.events.find((event) => event.kind === 'channel')?.severity, 'critical')
+
+let openReturn = visit(office, 0, [{ bssid: 'aa:bb:cc:dd:ee:01', ssid: 'Office', security: 'wpa2', channel: 6 }])
+openReturn = visit(openReturn, 31, [])
+openReturn = visit(openReturn, 62, [])
+openReturn = visit(openReturn, 93, [])
+openReturn = visit(openReturn, 124, [{ bssid: 'aa:bb:cc:dd:ee:01', ssid: 'Office', security: 'open', channel: 6 }])
+assert.equal(openReturn.events.filter((event) => event.kind === 'open').length, 0)
+const storedReturn = asStoredSite(openReturn.id, JSON.parse(JSON.stringify(openReturn)) as unknown)
+assert.equal(storedReturn?.radios.find((radio) => radio.bssid === 'aa:bb:cc:dd:ee:01')?.heldSecurity, 'wpa2')
+const openStays = visit(storedReturn ?? openReturn, 130, [{ bssid: 'aa:bb:cc:dd:ee:01', ssid: 'Office', security: 'open', channel: 6 }])
+assert.equal(openStays.events.filter((event) => event.kind === 'open').length, 1)
+assert.equal(openStays.events.find((event) => event.kind === 'open')?.severity, 'critical')
 
 const knownNeighbor: SiteRecord = {
   ...office,
@@ -791,6 +812,34 @@ const fingerHeld = observeSite(finger, {
   heardDevices: [],
 })
 assert.equal(fingerHeld.events.filter((event) => event.kind === 'fingerprint').length, 1)
+
+let fingerReturn = observeSite(fingerSite, {
+  at: minutesLater(0),
+  lat: 47.62,
+  lon: -122.35,
+  heard: [{ bssid: 'aa:bb:cc:dd:ee:01', ssid: 'Office', security: 'wpa2', channel: 6, capabilities: 'WPA2', vendorOuis: ['aa:bb:cc'] }],
+  heardDevices: [],
+})
+fingerReturn = visit(fingerReturn, 31, [])
+fingerReturn = visit(fingerReturn, 62, [])
+fingerReturn = visit(fingerReturn, 93, [])
+fingerReturn = observeSite(fingerReturn, {
+  at: minutesLater(124),
+  lat: 47.62,
+  lon: -122.35,
+  heard: [{ bssid: 'aa:bb:cc:dd:ee:01', ssid: 'Office', security: 'wpa2', channel: 6, capabilities: 'WPA2 WPA3', vendorOuis: ['aa:bb:cc'] }],
+  heardDevices: [],
+})
+assert.equal(fingerReturn.events.some((event) => event.kind === 'fingerprint'), false)
+fingerReturn = observeSite(fingerReturn, {
+  at: minutesLater(130),
+  lat: 47.62,
+  lon: -122.35,
+  heard: [{ bssid: 'aa:bb:cc:dd:ee:01', ssid: 'Office', security: 'wpa2', channel: 6, capabilities: 'WPA2 WPA3', vendorOuis: ['aa:bb:cc'] }],
+  heardDevices: [],
+})
+assert.equal(fingerReturn.events.filter((event) => event.kind === 'fingerprint').length, 1)
+assert.equal(fingerReturn.events.some((event) => event.kind === 'evil_twin'), false)
 
 let learned = observeSite(office, {
   at: minutesLater(0),

@@ -145,6 +145,9 @@ export interface SiteRadio {
   lastRssi?: number | null
   walkLoud?: boolean
   fingerprint?: BeaconFingerprint | null
+  heldSsid?: string
+  heldChannel?: number | null
+  heldSecurity?: SecurityLabel
 }
 
 export interface SiteEvent {
@@ -527,8 +530,9 @@ export function observeSite(
     radios = closed.radios
     events = closed.events
   }
+  const walkStarted = gap || !previous ? atIso : previous.startedAt
   for (const beacon of sighting.heard) {
-    const applied = applyBeacon(radios, events, site.claims, beacon, atIso, sighting.lat, sighting.lon, priorWalks)
+    const applied = applyBeacon(radios, events, site.claims, beacon, atIso, sighting.lat, sighting.lon, priorWalks, walkStarted)
     radios = applied.radios
     events = applied.events
   }
@@ -573,7 +577,6 @@ export function observeSite(
       jamNoted = true
     }
   }
-  const walkStarted = gap || !previous ? atIso : previous.startedAt
   events = noteCopiedNames(events, site.advertiserClaims ?? [], sighting.heardDevices, atIso, walkStarted)
   const heard = gap ? mergeBeacons([], sighting.heard) : mergeBeacons(previous.heard, sighting.heard)
   const heardDevices = gap ? mergeAdvertisers([], sighting.heardDevices) : mergeAdvertisers(previous.heardDevices, sighting.heardDevices)
@@ -752,6 +755,40 @@ function trackWalk(existing: SiteRadio | undefined, channel: number | null, at: 
   return { walkHits, walkSeenAt: at, walkChannel, walkChannelChanges }
 }
 
+function knownBeforeWalk(existing: SiteRadio | undefined, walkStarted: string): boolean {
+  if (!existing) return false
+  const first = Date.parse(existing.firstSeen)
+  const start = Date.parse(walkStarted)
+  return Number.isFinite(first) && Number.isFinite(start) && first < start
+}
+
+function walkIsStarting(existing: SiteRadio): boolean {
+  return Boolean(existing.departedAt) || !existing.walkSeenAt
+}
+
+function heldHearing(existing: SiteRadio, starting: boolean): { ssid: string; channel: number | null; security: SecurityLabel } {
+  if (!starting && existing.heldSecurity) {
+    return {
+      ssid: existing.heldSsid ?? existing.ssid,
+      channel: existing.heldChannel ?? null,
+      security: existing.heldSecurity,
+    }
+  }
+  return { ssid: existing.ssid, channel: existing.channel, security: existing.security }
+}
+
+function hearingMatches(
+  held: { ssid: string; channel: number | null; security: SecurityLabel },
+  ssid: string,
+  channel: number | null,
+  security: SecurityLabel,
+): boolean {
+  const name = ssid || held.ssid
+  if (ssidKey(name) !== ssidKey(held.ssid)) return false
+  if (channel != null && channel !== held.channel) return false
+  return security === held.security
+}
+
 function applyBeacon(
   radios: SiteRadio[],
   events: SiteEvent[],
@@ -761,6 +798,7 @@ function applyBeacon(
   lat: number | null,
   lon: number | null,
   priorWalks: readonly SsidWalk[],
+  walkStarted: string,
 ): { radios: SiteRadio[]; events: SiteEvent[] } {
   const bssid = beacon.bssid.trim().toLowerCase()
   if (!BSSID.test(bssid)) return { radios, events }
@@ -770,6 +808,9 @@ function applyBeacon(
   const existing = radios.find((radio) => radio.bssid === bssid)
   const bandAlreadyHeard = siblingBand(radios, bssid, ssid)
   const firstAppearance = !existing && !bandAlreadyHeard
+  const known = knownBeforeWalk(existing, walkStarted)
+  const held = existing && known ? heldHearing(existing, walkIsStarting(existing)) : null
+  const quietRepeat = held != null && hearingMatches(held, ssid, channel, beacon.security)
   const tracked = trackWalk(existing, channel, at)
   let radio: SiteRadio
   let nextEvents = events
@@ -810,7 +851,7 @@ function applyBeacon(
       misses: 0,
       departedAt: null,
       baselineChannel: existing.baselineChannel ?? channel,
-      alerts: [],
+      alerts: withoutUnstable(existing.alerts),
       channelQuiet: false,
       ...tracked,
     }
@@ -839,10 +880,12 @@ function applyBeacon(
       ...tracked,
     }
   }
+  if (held) radio = { ...radio, heldSsid: held.ssid, heldChannel: held.channel, heldSecurity: held.security }
   radio = noteHearing(radio, beacon)
   const ssidClaimed = Boolean(ssid) && claims.some((claim) => ssidKey(claim.ssid) === ssidKey(ssid))
   if (
-    (radio.walkHits ?? 0) >= 2
+    !quietRepeat
+    && (radio.walkHits ?? 0) >= 2
     && ssid
     && !ssidClaimed
     && !claimed
@@ -860,8 +903,8 @@ function applyBeacon(
       episode: at,
     })
   }
-  const suppressOpenNetwork = openNetworkAnnounced(nextEvents, bssid, ssid) || Boolean(existing?.departedAt) || (!existing && bandAlreadyHeard)
-  const synced = syncCritical(radio, nextEvents, claims, beacon, channel, at, priorWalks, suppressOpenNetwork, (radio.walkHits ?? 0) >= 2)
+  const suppressOpenNetwork = quietRepeat || openNetworkAnnounced(nextEvents, bssid, ssid) || Boolean(existing?.departedAt) || (!existing && bandAlreadyHeard)
+  const synced = syncCritical(radio, nextEvents, claims, beacon, channel, at, priorWalks, suppressOpenNetwork, (radio.walkHits ?? 0) >= 2, quietRepeat)
   const sampled = rememberSample(synced.radio, claims, at, lat, lon, beacon.rssi)
   return { radios: writeRadio(radios, sampled), events: synced.events }
 }
@@ -920,29 +963,34 @@ function syncCritical(
   priorWalks: readonly SsidWalk[],
   suppressOpenNetwork: boolean,
   confirmed: boolean,
+  quietRepeat: boolean,
 ): { radio: SiteRadio; events: SiteEvent[] } {
-  let next = syncAlert(radio, events, 'evil_twin', confirmed && isEvilTwinRadio(claims, radio.bssid, beacon.ssid), at, channel, `${radio.ssid || 'Network'} heard on a radio that is not claimed`)
+  let next = quietRepeat
+    ? { radio, events }
+    : syncAlert(radio, events, 'evil_twin', confirmed && isEvilTwinRadio(claims, radio.bssid, beacon.ssid), at, channel, `${radio.ssid || 'Network'} heard on a radio that is not claimed`)
   const claimed = claims.some((claim) => claim.bssid === radio.bssid)
   if (next.radio.baselineChannel == null && (channel ?? next.radio.channel) != null) {
     next = { ...next, radio: { ...next.radio, baselineChannel: channel ?? next.radio.channel } }
   }
-  const baselineChannel = next.radio.baselineChannel
-  const shifted = baselineChannel != null && channel != null && channel !== baselineChannel
-  const channelDetail = claimed
-    ? `${radio.ssid || 'Claimed radio'} heard on channel ${channel}, baseline ${baselineChannel}`
-    : `${radio.ssid || 'Unclaimed radio'} moved from channel ${baselineChannel} to channel ${channel}`
-  next = syncAlert(next.radio, next.events, 'channel', shifted, at, channel, channelDetail, claimed ? 'critical' : 'review')
-  const hopName = radio.ssid.trim() || 'Claimed radio'
-  const hopAgain = claimed && (next.radio.walkChannelChanges ?? 0) >= 2
-  next = syncAlert(next.radio, next.events, 'unstable', hopAgain, at, channel, `${hopName} heard on a new channel again this walk`)
-  const baseline = claimBaseline(claims, beacon)
-  const weaker = baseline != null && securityRank(beacon.security) < securityRank(baseline)
-  next = syncAlert(next.radio, next.events, 'open', confirmed && weaker && beacon.security === 'open', at, channel, `${radio.ssid || 'Hidden network'} heard as open, baseline ${baseline}`)
-  next = syncAlert(next.radio, next.events, 'wep', confirmed && weaker && beacon.security === 'wep', at, channel, `${radio.ssid || 'Hidden network'} heard as WEP, baseline ${baseline}`)
-  const rawName = (radio.ssid || beacon.ssid).trim()
-  const openName = rawName || 'Hidden network'
-  const openAppeared = !suppressOpenNetwork && !claimed && baseline == null && (beacon.security === 'open' || beacon.security === 'owe') && !familiarSsid(priorWalks, rawName)
-  next = syncAlert(next.radio, next.events, 'open_network', confirmed && openAppeared, at, channel, `${openName} appeared as an open network inside this site`)
+  if (!quietRepeat) {
+    const baselineChannel = next.radio.baselineChannel
+    const shifted = baselineChannel != null && channel != null && channel !== baselineChannel
+    const channelDetail = claimed
+      ? `${radio.ssid || 'Claimed radio'} heard on channel ${channel}, baseline ${baselineChannel}`
+      : `${radio.ssid || 'Unclaimed radio'} moved from channel ${baselineChannel} to channel ${channel}`
+    next = syncAlert(next.radio, next.events, 'channel', shifted, at, channel, channelDetail, claimed ? 'critical' : 'review')
+    const hopName = radio.ssid.trim() || 'Claimed radio'
+    const hopAgain = claimed && (next.radio.walkChannelChanges ?? 0) >= 2
+    next = syncAlert(next.radio, next.events, 'unstable', hopAgain, at, channel, `${hopName} heard on a new channel again this walk`)
+    const baseline = claimBaseline(claims, beacon)
+    const weaker = baseline != null && securityRank(beacon.security) < securityRank(baseline)
+    next = syncAlert(next.radio, next.events, 'open', confirmed && weaker && beacon.security === 'open', at, channel, `${radio.ssid || 'Hidden network'} heard as open, baseline ${baseline}`)
+    next = syncAlert(next.radio, next.events, 'wep', confirmed && weaker && beacon.security === 'wep', at, channel, `${radio.ssid || 'Hidden network'} heard as WEP, baseline ${baseline}`)
+    const rawName = (radio.ssid || beacon.ssid).trim()
+    const openName = rawName || 'Hidden network'
+    const openAppeared = !suppressOpenNetwork && !claimed && baseline == null && (beacon.security === 'open' || beacon.security === 'owe') && !familiarSsid(priorWalks, rawName)
+    next = syncAlert(next.radio, next.events, 'open_network', confirmed && openAppeared, at, channel, `${openName} appeared as an open network inside this site`)
+  }
   return noteFingerprint(next.radio, next.events, claims, beacon, channel, at, confirmed)
 }
 
@@ -1770,6 +1818,18 @@ function asRadio(value: unknown): SiteRadio | null {
     lastRssi: finiteRssi(radio.lastRssi),
     walkLoud: radio.walkLoud === true,
     fingerprint: asFingerprint(radio.fingerprint),
+    ...heldFromStored(radio),
+  }
+}
+
+function heldFromStored(radio: Partial<SiteRadio>): { heldSsid: string; heldChannel: number | null; heldSecurity: SecurityLabel } | null {
+  if (typeof radio.heldSsid !== 'string' || radio.heldSsid.length > 200) return null
+  if (typeof radio.heldSecurity !== 'string' || !SECURITY.has(radio.heldSecurity as SecurityLabel)) return null
+  if (radio.heldChannel != null && asChannel(radio.heldChannel) == null) return null
+  return {
+    heldSsid: radio.heldSsid.trim(),
+    heldChannel: asChannel(radio.heldChannel),
+    heldSecurity: radio.heldSecurity as SecurityLabel,
   }
 }
 

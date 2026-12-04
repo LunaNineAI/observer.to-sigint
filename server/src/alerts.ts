@@ -208,6 +208,10 @@ function siteEventsFor(
   return sites.flatMap((site) => reviewSiteEvents(site, since).flatMap((event) => {
     if (hidden.has(event.bssid.toLowerCase())) return []
     if (event.kind === 'arrived' && familiarSsid(walksBySite?.get(site.id) ?? [], event.ssid)) return []
+    if (event.kind === 'arrived') {
+      const radio = (site.radios ?? []).find((item) => item.bssid.toLowerCase() === event.bssid.toLowerCase())
+      if (radio && radio.firstSeen !== event.at) return []
+    }
     if (closedEvents.has(siteEventId(site.id, event))) return []
     return [{
       site: site.name,

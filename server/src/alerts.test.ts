@@ -312,4 +312,71 @@ assert.equal(mailed.includes('Guest'), false)
 assert.match(mailed, /Stranger is not on the list/)
 assert.match(mailed, /not claimed/)
 
+const resurfaced: SiteRecord = {
+  id: 'site-return',
+  name: 'Office',
+  boundary: { kind: 'radius', lat: 47.62, lon: -122.35, radiusM: 150 },
+  claims: [{ ssid: 'Office', bssid: 'aa:bb:cc:dd:ee:01', baseline: 'wpa2' }],
+  radios: [
+    {
+      bssid: 'aa:bb:cc:dd:ee:01',
+      ssid: 'Office',
+      channel: 6,
+      security: 'wpa2',
+      firstSeen: '2026-11-01T00:00:00.000Z',
+      lastSeen: '2026-11-20T02:00:00.000Z',
+      baselineChannel: 6,
+      misses: 0,
+      departedAt: null,
+      alerts: [],
+    },
+    {
+      bssid: 'aa:bb:cc:dd:ee:22',
+      ssid: 'Stranger',
+      channel: 1,
+      security: 'wpa2',
+      firstSeen: '2026-11-20T01:00:00.000Z',
+      lastSeen: '2026-11-20T01:00:00.000Z',
+      baselineChannel: 1,
+      misses: 0,
+      departedAt: null,
+      alerts: [],
+    },
+  ],
+  events: [
+    {
+      kind: 'arrived',
+      severity: 'review',
+      at: '2026-11-20T02:00:00.000Z',
+      bssid: 'aa:bb:cc:dd:ee:01',
+      ssid: 'Office',
+      channel: 6,
+      detail: 'Heard again after leaving',
+      episode: '2026-11-20T02:00:00.000Z',
+    },
+    {
+      kind: 'arrived',
+      severity: 'review',
+      at: '2026-11-20T01:00:00.000Z',
+      bssid: 'aa:bb:cc:dd:ee:22',
+      ssid: 'Stranger',
+      channel: 1,
+      detail: 'First heard at this site',
+      episode: '2026-11-20T01:00:00.000Z',
+    },
+  ],
+  lastWalk: null,
+}
+const resurfacedDigest = digestFromCatalog({
+  networks: [],
+  devices: [],
+  cells: [],
+  openRows: [],
+  since: '2026-11-15T00:00:00Z',
+  sites: [resurfaced],
+})
+assert.equal(resurfacedDigest.siteEvents.some((event) => event.label === 'Heard again after leaving'), false)
+assert.equal(resurfacedDigest.siteEvents.some((event) => event.bssid === 'aa:bb:cc:dd:ee:22' && event.kind === 'arrived'), true)
+assert.equal(alertText(resurfacedDigest).includes('Heard again after leaving'), false)
+
 console.log('alert checks passed')
