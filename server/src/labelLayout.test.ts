@@ -149,6 +149,28 @@ for (let index = 0; index < east.length; index += 1) {
   assert.ok(east[index].x + coastSpots[west.length + index].dx > 200)
 }
 
+const crowd = Array.from({ length: 40 }, (_, index) => label({
+  id: `radio-${index}`,
+  text: `Radio ${index}`,
+  x: 400 + (index % 3),
+  y: 300 + (index % 2),
+  width: 120,
+  height: 26,
+}))
+const crowdFrame = { width: 900, height: 600, margin: 8, topMargin: 70, bottomMargin: 24 }
+const crowdSpots = spreadLabels(crowd, crowdFrame)
+assert.equal(crowdSpots.length, crowd.length)
+for (let index = 0; index < crowd.length; index += 1) {
+  const box = rect(crowd[index], crowdSpots[index])
+  const name = crowd[index].text
+  assert.ok(box.left >= crowdFrame.margin - 0.5, `${name} left ${box.left}`)
+  assert.ok(box.top >= crowdFrame.topMargin - 0.5, `${name} top ${box.top}`)
+  assert.ok(box.right <= crowdFrame.width - crowdFrame.margin + 0.5, `${name} right ${box.right}`)
+  assert.ok(box.bottom <= crowdFrame.height - crowdFrame.bottomMargin + 0.5, `${name} bottom ${box.bottom}`)
+  const reach = Math.hypot(crowdSpots[index].dx, crowdSpots[index].dy)
+  assert.ok(reach <= 222, `${name} sits ${reach}px from its dot`)
+}
+
 assert.equal(spreadLabels([]).length, 0)
 
 const edge = labelEdgeTowardAnchor(80, 0, 100, 20)

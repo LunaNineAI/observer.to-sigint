@@ -157,10 +157,11 @@ function placeCluster(members: LabelAnchor[], frame?: LabelFrame): { dx: number;
     box: { left: number; top: number }
     grid: ReturnType<typeof measureGrid>
     short: boolean
+    inside: boolean
+    reach: number
   } | null = null
 
-  const maxColumns = Math.min(ordered.length, 8)
-  for (let columns = 1; columns <= maxColumns; columns += 1) {
+  for (let columns = 1; columns <= ordered.length; columns += 1) {
     const grid = measureGrid(ordered, columns)
     if (usable && grid.width > usable.width - 16 && columns > 1) break
     const candidates = [
@@ -172,34 +173,59 @@ function placeCluster(members: LabelAnchor[], frame?: LabelFrame): { dx: number;
     for (const candidate of candidates) {
       const nudged = usable ? clampBox(candidate, grid.width, grid.height, usable) : candidate
       const nudge = Math.hypot(nudged.left - candidate.left, nudged.top - candidate.top)
-      const options = nudge > 0 && nudge <= 48
+      const options = nudge > 0
         ? [candidate, { ...candidate, left: nudged.left, top: nudged.top }]
         : [candidate]
       for (const box of options) {
         if (coversMarkers(box, grid.width, grid.height, ordered)) continue
         const inside = fits(box, grid.width, grid.height, usable)
+        const offsets = gridOffsets(ordered, columns, grid, box)
+        const reach = maxReach(offsets)
         const distance = Math.hypot(box.left + grid.width / 2 - midX, box.top + grid.height / 2 - midY)
         const overflow = Math.max(0, grid.height - CALLOUT_HEIGHT)
-        const score = distance + (inside ? 0 : 40) + (box.beside ? 0 : 90) + (columns - 1) * 18 + overflow * 3
+        const score = distance
+          + (inside ? 0 : 2000)
+          + (box.beside ? 0 : 90)
+          + (columns - 1) * 18
+          + overflow * 3
+          + Math.max(0, reach - NUDGE_LIMIT) * 10
         const short = grid.height <= CALLOUT_HEIGHT
-        if (!short && best?.short) continue
-        if (!best || score < best.score) best = { score, columns, box, grid, short }
+        if (!short && best?.short && best.reach <= NUDGE_LIMIT) continue
+        if (!best || score < best.score) best = { score, columns, box, grid, short, inside, reach }
       }
     }
-    if (best && best.short && best.score < 130) break
+    if (best?.short && best.inside && best.reach <= NUDGE_LIMIT && best.score < 130) break
   }
 
   const grid = best?.grid ?? measureGrid(ordered, 1)
   const columns = best?.columns ?? 1
-  const chosen = best?.box ?? { left: maxX + pad, top: midY - grid.height / 2 }
+  let chosen = best?.box ?? { left: maxX + pad, top: midY - grid.height / 2 }
+  if (usable && !fits(chosen, grid.width, grid.height, usable)) {
+    chosen = clampBox(chosen, grid.width, grid.height, usable)
+  }
+  const offsets = gridOffsets(ordered, columns, grid, chosen)
   const byAnchor = new Map<LabelAnchor, { dx: number; dy: number }>()
-  let rowTop = chosen.top
-  const rows = Math.ceil(ordered.length / columns)
+  ordered.forEach((member, index) => {
+    const spot = offsets[index] ?? { dx: 0, dy: defaultDy(member) }
+    byAnchor.set(member, clampOffset(member, spot.dx, spot.dy, usable))
+  })
+  return members.map((member) => byAnchor.get(member) ?? { dx: 0, dy: defaultDy(member) })
+}
+
+function gridOffsets(
+  members: LabelAnchor[],
+  columns: number,
+  grid: ReturnType<typeof measureGrid>,
+  box: { left: number; top: number },
+): { dx: number; dy: number }[] {
+  const byAnchor = new Map<LabelAnchor, { dx: number; dy: number }>()
+  let rowTop = box.top
+  const rows = Math.ceil(members.length / columns)
   for (let row = 0; row < rows; row += 1) {
-    let columnLeft = chosen.left
+    let columnLeft = box.left
     for (let column = 0; column < columns; column += 1) {
       const index = row * columns + column
-      const member = ordered[index]
+      const member = members[index]
       if (!member) break
       const centerX = columnLeft + member.width / 2
       const centerY = rowTop + member.height / 2
@@ -209,6 +235,33 @@ function placeCluster(members: LabelAnchor[], frame?: LabelFrame): { dx: number;
     rowTop += grid.rowHeights[row] + ROW_GAP
   }
   return members.map((member) => byAnchor.get(member) ?? { dx: 0, dy: defaultDy(member) })
+}
+
+function maxReach(offsets: { dx: number; dy: number }[]): number {
+  return offsets.reduce((max, spot) => Math.max(max, Math.hypot(spot.dx, spot.dy)), 0)
+}
+
+/** Keep a name near its dot, then inside the map. Overlap is preferred to a name drawn off the map. */
+function clampOffset(member: LabelAnchor, dx: number, dy: number, frame?: LabelFrame): { dx: number; dy: number } {
+  let x = dx
+  let y = dy
+  const reach = Math.hypot(x, y)
+  if (reach > NUDGE_LIMIT) {
+    const scale = NUDGE_LIMIT / reach
+    x *= scale
+    y *= scale
+  }
+  if (!frame) return { dx: x, dy: y }
+  const margin = frame.margin ?? 8
+  const top = frame.topMargin ?? margin
+  const bottom = frame.bottomMargin ?? margin
+  const minCx = margin + member.width / 2
+  const maxCx = frame.width - margin - member.width / 2
+  const minCy = top + member.height / 2
+  const maxCy = frame.height - bottom - member.height / 2
+  const cx = clamp(member.x + x, minCx, Math.max(minCx, maxCx))
+  const cy = clamp(member.y + y, minCy, Math.max(minCy, maxCy))
+  return { dx: cx - member.x, dy: cy - member.y }
 }
 
 function measureGrid(members: LabelAnchor[], columns: number): { width: number; height: number; colWidths: number[]; rowHeights: number[] } {

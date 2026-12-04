@@ -477,7 +477,7 @@ export function DriveMap({
   const followDevice = useRef(readMapPref().camera == null)
   const sawDevice = useRef(false)
   const programmaticMove = useRef(false)
-  const refreshPins = useRef<() => void>(() => {})
+  const refreshPins = useRef<(relayout?: boolean) => void>(() => {})
   const [pickedKey, setPickedKey] = useState<string | null>(null)
   const pickedRef = useRef(pickedKey)
   pickedRef.current = pickedKey
@@ -603,6 +603,7 @@ export function DriveMap({
       for (const pin of stablePins.current.values()) pin.leader.setStyle({ opacity: 0 })
     })
     const retarget = () => refreshPins.current()
+    const relayout = () => refreshPins.current(true)
     let saveTimer = 0
     const snapshotView = () => {
       if (followDevice.current) {
@@ -617,7 +618,7 @@ export function DriveMap({
       window.clearTimeout(saveTimer)
       saveTimer = window.setTimeout(snapshotView, 200)
     }
-    next.on('zoomend', retarget)
+    next.on('zoomend', relayout)
     next.on('moveend', retarget)
     next.on('moveend', rememberView)
     next.on('zoomend', rememberView)
@@ -914,10 +915,14 @@ export function DriveMap({
     }
     syncRadioPins(mapView, group, stablePins.current, wanted, pickedRef.current)
     pins.current = [...stablePins.current.values()]
-    refreshPins.current = () => {
+    refreshPins.current = (relayout = false) => {
       const view = leaflet.current
       if (!view) return
       const list = [...stablePins.current.values()]
+      if (relayout) {
+        for (const pin of list) pin.labelAt = null
+        placeFreshLabels(view, list, pickedRef.current)
+      }
       for (const pin of list) {
         if (pin.labelAt) retargetLeader(view, pin, list)
       }
