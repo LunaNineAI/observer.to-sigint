@@ -1,3 +1,4 @@
+import { signalOrientation, type NearbyBusiness } from '../../shared/nearbyBusiness'
 import { postalLabel } from '../../shared/postal'
 import { openRowId } from '../../shared/search'
 import type { SignalRow } from '../../shared/sources'
@@ -8,6 +9,7 @@ import type { OpenRow } from '../types'
 export function OpenList({
   focusId = null,
   rows,
+  businesses = [],
   onShow,
   nameFor,
   draftFor,
@@ -15,6 +17,7 @@ export function OpenList({
 }: {
   focusId?: string | null
   rows: OpenRow[]
+  businesses?: NearbyBusiness[]
   onShow: (row: OpenRow) => void
   nameFor: (id: string, fallback: string) => string
   draftFor: (id: string, fallback: string) => string
@@ -28,11 +31,23 @@ export function OpenList({
       <ul className="open-list">
         {rows.map((row) => {
           const id = openRowId(row)
+          const orientation = signalOrientation({
+            wifi: row.bssids.map((bssid) => ({ bssid, ssid: row.ssid, hidden: row.hidden })),
+            businesses,
+          })
           const signals: SignalRow[] = [{ kind: 'wifi', title: row.label, detail: `${row.bestRssi} dBm · ${row.bssidCount} radio${row.bssidCount === 1 ? '' : 's'}` }]
           if (row.lat != null && row.lon != null) signals.push({ kind: 'gps', title: 'Fix', detail: `${row.lat.toFixed(5)}, ${row.lon.toFixed(5)}` })
           return (
             <li key={id} data-search-id={id}>
-              <SignalStack id={id} fallback={row.label} signals={signals} draftFor={draftFor} rename={rename} />
+              <SignalStack
+                id={id}
+                fallback={row.label}
+                signals={signals}
+                assumed={orientation.assumed}
+                business={orientation.business}
+                draftFor={draftFor}
+                rename={rename}
+              />
               <p>{row.security === 'owe' ? 'Enhanced Open' : 'Open'} · channels {row.channels.join(', ') || 'unknown'}</p>
               <p>{row.address ?? 'Open a place card on the map to save an address.'}</p>
               {row.elevationM != null && <p>Ground elevation {row.elevationM.toFixed(1)} m (Open-Meteo)</p>}

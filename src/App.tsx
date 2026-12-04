@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { groupAccessPoints } from '../shared/accessPoints'
 import { catalogAccessPointId, heardPresence, newlyHeard, presenceKey } from '../shared/presence'
+import { currentBusinesses } from '../shared/nearbyBusiness'
 import { arrivalNotice, asSiteDraft, boundaryCenter, DEFAULT_SITE_RADIUS_M, pointInSite, siteClaimingBssid, siteRadiusFromBuilding, type SiteRecord, type SiteWalk } from '../shared/sites'
 import { ringContains, type BuildingFootprint } from '../shared/building'
 import type { Disposition, DispositionKind, DispositionStatus } from '../shared/disposition'
@@ -861,6 +862,7 @@ export function App() {
         <OpenList
           focusId={focusId}
           rows={openRows}
+          businesses={currentBusinesses((demo ? [demoSite()] : sites).find((site) => site.id === preferredSiteId) ?? {})}
           nameFor={nameFor}
           draftFor={draftFor}
           rename={rename}
@@ -894,6 +896,7 @@ export function App() {
           draftFor={draftFor}
           rename={rename}
           siteId={preferredSiteId}
+          sites={demo ? [demoSite()] : sites}
         />
       )}
       {tab === 'sites' && (

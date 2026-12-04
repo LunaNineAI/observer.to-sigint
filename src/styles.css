@@ -509,6 +509,10 @@ nav button.active:hover {
   overflow: hidden;
 }
 
+.map {
+  isolation: isolate;
+}
+
 .map-frame {
   height: 520px;
   overflow: hidden;
@@ -876,6 +880,7 @@ th, td { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--bord
 }
 .rotation-list code { color: var(--text-secondary); font-size: 12px; }
 .rotation-note { margin: 8px 0 0; color: #e6a23c; font-size: 13px; }
+.orientation-note { margin: 8px 0 0; color: #989ca3; font-size: 13px; }
 
 .enrichment-card {
   width: 100%;

@@ -19,6 +19,7 @@ import { DeepSeekEnrichmentClient } from './enrichment/deepseek.js'
 import { enrichmentIdentityHmac } from './enrichment/input.js'
 import { EnrichmentWorker } from './enrichment/worker.js'
 import { asSiteDraft, bssidMayTakePlace, pointInSite } from '../../shared/sites.js'
+import { refreshSiteBusinesses } from './businessRefresh.js'
 import { lookupBuilding, lookupPlace, lookupPlaceParts } from './geocode.js'
 import { assertSitePostal } from './sitePostal.js'
 import { ApiError } from './http.js'
@@ -801,6 +802,11 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     const created = await store.createSite(dataUser, draft)
     if (!created) throw new ApiError(400, 'site is invalid')
     const site = await stampSiteRegion(store, dataUser, created.id)
+    if (site) {
+      void refreshSiteBusinesses(store, dataUser, site.id).catch(() => {
+        console.error('business lookup failed')
+      })
+    }
     send(res, 200, { site })
     return
   }
@@ -815,6 +821,11 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     const updated = await store.updateSite(dataUser, body.id, draft)
     if (!updated) throw new ApiError(404, 'site not found')
     const site = await stampSiteRegion(store, dataUser, updated.id)
+    if (site) {
+      void refreshSiteBusinesses(store, dataUser, site.id).catch(() => {
+        console.error('business lookup failed')
+      })
+    }
     send(res, 200, { site })
     return
   }

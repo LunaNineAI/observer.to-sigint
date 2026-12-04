@@ -70,6 +70,8 @@ export function SignalStack({
   signals,
   enrichments = [],
   note,
+  assumed = null,
+  business = null,
   disposition = null,
   draftFor,
   rename,
@@ -79,6 +81,8 @@ export function SignalStack({
   signals: SignalRow[]
   enrichments?: DeviceEnrichment[]
   note?: string
+  assumed?: string | null
+  business?: string | null
   disposition?: Disposition | null
   draftFor: (id: string, fallback: string) => string
   rename: (id: string, value: string) => void
@@ -88,6 +92,8 @@ export function SignalStack({
     <div className="source-stack">
       <LabelField id={id} fallback={fallback} draftFor={draftFor} rename={rename} />
       {note && <p className="rotation-note">{note}</p>}
+      {assumed && <p className="orientation-note">{assumed}</p>}
+      {business && <p className="orientation-note">{business}</p>}
       <div className={kinds.length > 1 ? 'source-pile' : 'source-pile single'}>
         {signals.map((signal) => (
           <p key={`${signal.kind}:${signal.title}:${signal.detail}`} className="source-line" style={{ borderLeftColor: SIGNAL_COLORS[signal.kind] }}>

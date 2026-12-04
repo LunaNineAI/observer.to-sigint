@@ -1,7 +1,7 @@
 # Privacy Policy
 
-Last updated: 3 December 2026
-Version: 2026-12-03.6
+Last updated: 4 December 2026
+Version: 2026-12-04.1
 
 This policy explains what Observer.to stores, who can see it, and how to delete it. It covers the Mac app, the Android app, the website, and the account API. Read it with the Terms of Service. You must accept the current version of both before an app opens your data or the website shows stored data.
 
@@ -53,7 +53,7 @@ Names you give to radios are stored on the account so they follow you to the web
 
 ## 4. Place fields
 
-When a drive has coordinates, the server may ask Nominatim, a public OpenStreetMap service, for a place description, and Open-Meteo for ground elevation. Your account stores the country, region, locality, and postal code Nominatim returns, so you can filter your own map. A United States result is still stored as a state and ZIP. Older rows that have only a city, state, and ZIP stay searchable as United States places. A site stores the place type and the address you type, and Nominatim still receives only the pin when that ZIP and state are checked.
+When a drive has coordinates, the server may ask Nominatim, a public OpenStreetMap service, for a place description, and Open-Meteo for ground elevation. Your account stores the country, region, locality, and postal code Nominatim returns, so you can filter your own map. A United States result is still stored as a state and ZIP. Older rows that have only a city, state, and ZIP stay searchable as United States places. A site stores the place type and the address you type, and Nominatim still receives only the pin when that ZIP and state are checked. The street, city, state, and ZIP you type may also be sent to the research service to list public businesses at that address and nearby. The apartment number is not sent. Heard device names and hardware addresses are not part of that query. They are compared on the server with the names that come back. Coordinates already sent to the map database may also be used to list named shops and offices near the pin.
 
 Place text is about the location of a public beacon your account heard. It is not a profile of a person. The country code advertised by a Wi-Fi radio is not this place.
 
@@ -94,8 +94,9 @@ These processors receive only what they need:
 - Resend, or the server log when email is not configured, receives your email address and the message text for sign-in, weekly reviews, workspace invites, and immediate critical site alerts.
 - A destination you configure, such as Slack, Microsoft Teams, PagerDuty, or a signed webhook, receives the finding text: the site, the finding kind, the SSID, the BSSID, and the time. Observer.to stores that destination so it can deliver the finding. A generic webhook secret is shown once.
 - Stripe receives the billing details required to charge the monthly plan and to open the customer portal.
-- DeepSeek receives a question you submit and a bounded excerpt of your own rows for that question, when the assistant is enabled. The same key writes the place record from a fact sheet of your own findings: names, security labels, hours already computed, and public support status. It does not receive host-scan paths, launch-agent lists, full hardware addresses, coordinates, another account's rows, your password (there is none), or a database login. Observer.to does not send the assistant your email address.
+- DeepSeek receives a question you submit and a bounded excerpt of your own rows for that question, when the assistant is enabled. The same key writes the place record from a fact sheet of your own findings: names, security labels, hours already computed, and public support status. The same key may receive the street, city, state, and ZIP of a site, without the apartment number, to list public businesses. It does not receive the apartment number, heard device names, or hardware addresses for that lookup. It does not receive host-scan paths, launch-agent lists, full hardware addresses, coordinates, another account's rows, your password (there is none), or a database login. Observer.to does not send the assistant your email address.
 - Nominatim and Open-Meteo receive coordinates from a place your account is already recording, so the server can attach an address, elevation, country, region, locality, or postal code.
+- Overpass, the OpenStreetMap map database, receives those coordinates to list a building outline, nearby roads, and named nearby places.
 
 Observer.to does not let customers query across accounts. Place search, exports, the map, and assistant questions all require your session and your user id.
 

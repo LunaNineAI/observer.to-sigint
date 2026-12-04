@@ -6,6 +6,7 @@ import { lastPlace, staticPlace } from '../shared/mobility'
 import { channelLoadText } from '../shared/qbss'
 import { placeCovers, postalCellKey, postalLabel, samePostalCell, unionPostalCodes } from '../shared/postal'
 import { roomSignals, stackFor, stackSignals, type SignalRow } from '../shared/sources'
+import { currentBusinesses, signalOrientation } from '../shared/nearbyBusiness'
 import { bssidMayTakePlace, type SiteRecord } from '../shared/sites'
 import { api } from './api'
 import { isDemoMode } from './demo'
@@ -207,6 +208,7 @@ export function RadioDetail({
   pinKey,
   mobility = 'static',
   sites = [],
+  siteId = null,
   onPlaceSaved,
   nameFor,
   nameForGroup,
@@ -218,6 +220,7 @@ export function RadioDetail({
   pinKey: string | null
   mobility?: Mobility
   sites?: SiteRecord[]
+  siteId?: string | null
   onPlaceSaved?: () => void
   nameFor: (id: string, fallback: string) => string
   nameForGroup: (ids: string[], fallback: string) => string
@@ -398,13 +401,27 @@ export function RadioDetail({
   const advertiserNote = map && pickedAdvertiser ? plotNote(advertiserPlot(map, pickedAdvertiser, mobility)) : null
   const pickedLoad = channelLoadText(map?.networks.find((network) => pickedStack?.keys.includes(network.bssid)))
   const placeLine = [card?.place?.country, card?.place?.region, card?.place?.locality, card?.place?.postal].filter(Boolean).join(' · ')
+  const orientation = signalOrientation({
+    wifi: map?.accessPoints.find((item) => item.id === pinKey)?.networks,
+    bluetooth: pickedAdvertiser?.devices,
+    enrichments: pickedStack?.enrichments,
+    businesses: currentBusinesses(sites.find((site) => site.id === siteId) ?? {}),
+  })
   if (!pinKey || (pickedSignals.length === 0 && !card)) return null
 
   return (
     <>
       {pickedSignals.length > 0 && (
         <article className="card" data-search-id={pinKey}>
-          <SignalStack id={pickedId} fallback={pickedFallback} signals={pickedSignals} draftFor={draftFor} rename={rename} />
+          <SignalStack
+            id={pickedId}
+            fallback={pickedFallback}
+            signals={pickedSignals}
+            assumed={orientation.assumed}
+            business={orientation.business}
+            draftFor={draftFor}
+            rename={rename}
+          />
           {pickedSignals.some((signal) => signal.kind === 'wifi') && <p>{pickedLoad ?? 'Not reported by this radio.'}</p>}
           {advertiserNote && <p>{advertiserNote}</p>}
         </article>
@@ -412,6 +429,8 @@ export function RadioDetail({
       {card && (
         <article className="card">
           <h2>{nameFor(pickedId || 'place', card.title)}</h2>
+          {orientation.assumed && <p className="orientation-note">{orientation.assumed}</p>}
+          {orientation.business && <p className="orientation-note">{orientation.business}</p>}
           {card.ssids.length > 0 && <p>{card.ssids.length === 1 ? 'SSID' : 'SSIDs'} {card.ssids.join(', ')}</p>}
           {card.bestRssi != null && <p>Best signal {card.bestRssi} dBm</p>}
           {card.estimate && <p>{card.estimate}</p>}

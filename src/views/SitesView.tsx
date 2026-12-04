@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { accessPointByBssid } from '../../shared/accessPoints'
 import { siteEventId, type Disposition, type DispositionKind, type DispositionStatus } from '../../shared/disposition'
 import { claimSearchId, eventSearchId, parseSiteSearchId, siteSearchId } from '../../shared/search'
+import { currentBusinesses } from '../../shared/nearbyBusiness'
 import {
   SECURITY_LABELS,
   asSiteDraft,
@@ -261,6 +262,28 @@ export function SitesView({
   )
 }
 
+function BusinessList({ site }: { site: SiteRecord }) {
+  const businesses = currentBusinesses(site)
+  return (
+    <div>
+      <h3>Nearby businesses</h3>
+      <p className="owned-help">Public names from the street address, without the apartment number, and from places near the pin. A match to a radio is an assumption, not a claim.</p>
+      {businesses.length === 0 && <p>No public business names are stored for this address yet.</p>}
+      {businesses.length > 0 && (
+        <ul>
+          {businesses.map((business) => (
+            <li key={`${business.source}:${business.name}`}>
+              {business.name}
+              {business.category ? ` · ${business.category}` : ''}
+              {business.relation === 'at address' ? ' · at this address' : ' · nearby'}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 function SiteDetail({
   focusId = null,
   site,
@@ -499,6 +522,7 @@ function SiteDetail({
           </div>
         )}
       </div>
+      <BusinessList site={site} />
       {confirming && (
         <div className="prompt" role="dialog" aria-labelledby="delete-site-title">
           <div>

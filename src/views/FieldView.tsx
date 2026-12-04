@@ -1555,6 +1555,7 @@ export function FieldView({
             pinKey={picked?.id ?? null}
             mobility={pickedMobility === 'moving' || pickedMobility === 'static' ? pickedMobility : 'static'}
             sites={sites}
+            siteId={siteId}
             onPlaceSaved={onPlaceSaved}
             nameFor={nameFor}
             nameForGroup={nameForGroup}

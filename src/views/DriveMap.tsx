@@ -3,6 +3,7 @@ import L from 'leaflet'
 import { activeDevice, blendedDevice, joinedRssi } from '../../shared/rangeLayout'
 import { haversineMeters } from '../../shared/geo'
 import { adoptFix, adoptTrack, type TravelSample } from '../../shared/travel'
+import { businessLine, currentBusinesses, matchBusinessNames } from '../../shared/nearbyBusiness'
 import { radioAreas, securitiesInCatalog, type SiteRecord } from '../../shared/sites'
 import type { BuildingFootprint } from '../../shared/building'
 import { labelIds } from '../../shared/accessPoints'
@@ -441,6 +442,10 @@ export function DriveMap({
 }) {
   const demo = isDemoMode()
   const areas = useMemo(() => radioAreas(sites), [sites])
+  const businesses = useMemo(
+    () => currentBusinesses(sites.find((site) => site.id === siteId) ?? {}),
+    [sites, siteId],
+  )
   const [showSites, setShowSites] = useState(() => readMapPref().showSites)
   const [kinds, setKinds] = useState<Set<SignalKind>>(() => new Set(readMapPref().kinds))
   const [hidden, setHidden] = useState<Set<SecurityLabel>>(() => new Set(readMapPref().hidden))
@@ -790,7 +795,10 @@ export function DriveMap({
         if (!plot) continue
         if (plot.anchored) anchorDrawn = true
         const title = nameForGroup(labelIds(ap), ap.label)
-        const caption = plot.anchored ? `${title} · joined` : plot.moving ? `${title} · moving` : title
+        const business = businessLine(matchBusinessNames(ap.networks.flatMap((network) => (
+          network.hidden || !network.ssid ? [] : [network.ssid]
+        )), businesses))
+        const caption = [plot.anchored ? `${title} · joined` : plot.moving ? `${title} · moving` : title, business].filter(Boolean).join(' · ')
         wanted.push({
           key: ap.id,
           lat: plot.lat,
@@ -835,9 +843,12 @@ export function DriveMap({
       const plot = placeAround(advertiserPlot(map, advertiser, mobility), blendOrigin, lead?.id ?? '', lead?.rssi ?? null)
       if (!plot) continue
       const name = nameForGroup(labelIds(advertiser), advertiser.label)
-      const caption = plot.moving
+      const business = businessLine(matchBusinessNames(advertiser.devices.flatMap((device) => (
+        device.name?.trim() ? [device.name] : []
+      )), businesses))
+      const caption = [plot.moving
         ? `${name} · moving`
-        : advertiser.named ? name : `${name} · ${advertiser.devices.length}`
+        : advertiser.named ? name : `${name} · ${advertiser.devices.length}`, business].filter(Boolean).join(' · ')
       wanted.push({
         key: advertiser.id,
         lat: plot.lat,
@@ -1045,7 +1056,7 @@ export function DriveMap({
       }).addTo(context)
     }
     mapView.invalidateSize()
-  }, [map, roomsByAp, nameFor, nameForGroup, areas, showSites, kinds, hidden, showReach, history, building, mobilityById, liveWifi, liveBle, motion, showQuiet])
+  }, [map, roomsByAp, nameFor, nameForGroup, areas, showSites, kinds, hidden, showReach, history, building, mobilityById, liveWifi, liveBle, motion, showQuiet, businesses])
 
   useEffect(() => {
     for (const pin of pins.current) {
@@ -1204,14 +1215,22 @@ export function DriveMap({
     for (const network of current.wifi) {
       L.circleMarker([place.lat, place.lon], { radius: 5, color: '#3d8bfd', fillOpacity: 0.8 })
         .addTo(group)
-        .bindTooltip([network.ssid || network.bssid, channelLoadText(network)].filter(Boolean).join(' · '))
+        .bindTooltip([
+          network.ssid || network.bssid,
+          channelLoadText(network),
+          businessLine(matchBusinessNames(network.ssid ? [network.ssid] : [], businesses)),
+        ].filter(Boolean).join(' · '))
     }
     for (const device of current.bluetooth) {
       L.circleMarker([place.lat, place.lon], { radius: 4, color: '#c9a0dc', fillOpacity: 0.8 })
         .addTo(group)
-        .bindTooltip([device.name, device.address].filter(Boolean).join(' · '))
+        .bindTooltip([
+          device.name,
+          device.address,
+          businessLine(matchBusinessNames(device.name ? [device.name] : [], businesses)),
+        ].filter(Boolean).join(' · '))
     }
-  }, [replay, replayFrame])
+  }, [replay, replayFrame, businesses])
 
   async function loadReplay(event: { preventDefault: () => void }) {
     event.preventDefault()
@@ -1341,6 +1360,7 @@ export function DriveMap({
         pinKey={pickedKey}
         mobility={pickedMobility}
         sites={sites}
+        siteId={siteId}
         onPlaceSaved={onPlaceSaved}
         nameFor={nameFor}
         nameForGroup={nameForGroup}

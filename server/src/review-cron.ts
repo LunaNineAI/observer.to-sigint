@@ -2,6 +2,7 @@ import { readFileSync, existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { buildDueReviews, deliverCriticalAlerts, deliverDueAlerts } from './alerts.js'
+import { refreshDueBusinesses } from './businessRefresh.js'
 import { writePlaceRecords } from './placeRecordJob.js'
 import { Store } from './store.js'
 
@@ -32,7 +33,8 @@ try {
   const sent = await deliverDueAlerts(store)
   const critical = await deliverCriticalAlerts(store)
   const records = await writePlaceRecords(store)
-  console.log(`reviews ${reviews} emails ${sent} critical ${critical} records ${records.length}`)
+  const businesses = await refreshDueBusinesses(store)
+  console.log(`reviews ${reviews} emails ${sent} critical ${critical} records ${records.length} businesses ${businesses}`)
 } finally {
   await store.close()
 }

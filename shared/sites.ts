@@ -1,5 +1,6 @@
 import { SAME_PLACE_M, sameRouter } from './accessPoints.js'
 import { haversineMeters } from './geo.js'
+import { asNearbyBusinessList, type NearbyBusinessList } from './nearbyBusiness.js'
 import { isUnitedStates, stateCode, zipCode } from './places.js'
 import type { SecurityLabel } from './types.js'
 
@@ -210,6 +211,7 @@ export interface SiteRecord {
   countryCode?: string | null
   regionCode?: string | null
   address?: SiteAddress
+  nearbyBusinesses?: NearbyBusinessList | null
 }
 
 export interface SiteDraft {
@@ -1931,7 +1933,10 @@ export function asStoredSite(id: string, value: unknown): SiteRecord | null {
   const events = asEvents(record.events)
   const noise = storedNoise(value)
   const gate = storedCameraGate(value)
-  if (record.lastWalk == null) return { id, ...draft, ...noise, ...gate, lastWalk: null, radios, events }
+  const nearby = storedBusinesses(value)
+  if (record.lastWalk == null) {
+    return { id, ...draft, ...noise, ...gate, ...nearby, lastWalk: null, radios, events }
+  }
   if (!record.lastWalk || typeof record.lastWalk !== 'object') return null
   const walk = record.lastWalk as { startedAt?: unknown; walkedAt?: unknown; heard?: unknown; heardDevices?: unknown }
   if (typeof walk.startedAt !== 'string' || typeof walk.walkedAt !== 'string') return null
@@ -1944,10 +1949,17 @@ export function asStoredSite(id: string, value: unknown): SiteRecord | null {
     ...draft,
     ...noise,
     ...gate,
+    ...nearby,
     radios,
     events,
     lastWalk: { startedAt: walk.startedAt, walkedAt: walk.walkedAt, heard, heardDevices },
   }
+}
+
+function storedBusinesses(value: object): { nearbyBusinesses?: NearbyBusinessList } {
+  if (!Object.prototype.hasOwnProperty.call(value, 'nearbyBusinesses')) return {}
+  const list = asNearbyBusinessList((value as { nearbyBusinesses?: unknown }).nearbyBusinesses)
+  return list ? { nearbyBusinesses: list } : {}
 }
 
 function storedCameraGate(value: object): Pick<SiteRecord, 'recordingSignConfirmedAt' | 'countryCode' | 'regionCode'> {

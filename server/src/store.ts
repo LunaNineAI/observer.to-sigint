@@ -30,7 +30,7 @@ import { browserFreshSql, browserStaleSql, deviceFreshSql, deviceSession, device
 import { ApiError } from './http.js'
 import { deleteOccupantRoom, insertOccupantAlerts, listOccupantAlerts, listOccupantRooms, readOccupantSettings, saveOccupantRoom, saveOccupantSettings } from './occupancyStore.js'
 import { circleFor, snapshotFrom } from '../../shared/range.js'
-import type { EvilTwinNotice } from '../../shared/sites.js'
+import type { EvilTwinNotice, SiteRecord } from '../../shared/sites.js'
 import { SCAN_BATCH_COUNT } from '../../shared/scanBatch.js'
 import { normalizeBssid } from './merge.js'
 import { inferScene, stripPing, trimHistory } from '../../shared/scene.js'
@@ -101,6 +101,7 @@ import {
   reviewCandidates,
   saveDisposition,
   saveReview,
+  saveSite,
   updateSite,
 } from './defender.js'
 import { buildAskExcerpt, type AskBluetoothRow, type AskWifiRow } from './askExcerpt.js'
@@ -1788,6 +1789,15 @@ export class Store {
 
   async sites(userId: string) {
     return listSites(this.db, userId)
+  }
+
+  async saveSite(userId: string, site: SiteRecord) {
+    await saveSite(this.db, userId, site)
+  }
+
+  async siteOwnerIds(): Promise<string[]> {
+    const result = await this.db.query<{ user_id: string }>('SELECT DISTINCT user_id FROM sites')
+    return result.rows.map((row) => row.user_id)
   }
 
   async createSite(userId: string, value: unknown) {

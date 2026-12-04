@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { catalogBundleCsv } from '../../shared/csv'
 import { catalogForensicsMarkdown } from '../../shared/forensics'
 import { enrichmentSearchText } from '../../shared/enrichment'
+import { currentBusinesses, signalOrientation } from '../../shared/nearbyBusiness'
 import { findRotatingAddresses, type RotationGroup } from '../../shared/rotation'
 import { SIGNAL_COLORS, SIGNAL_KINDS, SIGNAL_NAMES, stackSignals, type SignalKind, type StackedDevice } from '../../shared/sources'
 import { api } from '../api'
@@ -11,6 +12,7 @@ import { isDemoMode } from '../demo'
 import { DispositionControl } from '../DispositionControl'
 import { SignalStack } from '../SignalStack'
 import type { Disposition, DispositionKind, DispositionStatus } from '../../shared/disposition'
+import type { SiteRecord } from '../../shared/sites'
 import type {
   AccessPoint,
   AdvertiserGroup,
@@ -57,6 +59,7 @@ export function LogView({
   draftFor,
   rename,
   siteId = null,
+  sites = [],
 }: {
   focusId?: string | null
   count: number
@@ -79,8 +82,13 @@ export function LogView({
   draftFor: (id: string, fallback: string) => string
   rename: (id: string, value: string) => void
   siteId?: string | null
+  sites?: SiteRecord[]
 }) {
   const readOnly = isDemoMode()
+  const businesses = useMemo(
+    () => currentBusinesses(sites.find((site) => site.id === siteId) ?? {}),
+    [sites, siteId],
+  )
   const [query, setQuery] = useState(controlledQuery)
   useEffect(() => setQuery(controlledQuery), [controlledQuery])
   const [kinds, setKinds] = useState<Set<SignalKind>>(() => new Set(readLogPref().kinds))
@@ -336,6 +344,12 @@ export function LogView({
               const disposition = kind && subjectId
                 ? dispositions.find((item) => item.kind === kind && item.id === subjectId) ?? null
                 : null
+              const orientation = signalOrientation({
+                wifi: networks.filter((network) => source.keys.includes(network.bssid)),
+                bluetooth: devices.filter((device) => source.keys.includes(device.address)),
+                enrichments: source.enrichments,
+                businesses,
+              })
               return (
                 <li key={source.id} data-search-id={source.id}>
                   <SignalStack
@@ -344,6 +358,8 @@ export function LogView({
                     signals={source.signals}
                     enrichments={source.enrichments}
                     note={source.note}
+                    assumed={orientation.assumed}
+                    business={orientation.business}
                     disposition={disposition}
                     draftFor={draftFor}
                     rename={rename}
