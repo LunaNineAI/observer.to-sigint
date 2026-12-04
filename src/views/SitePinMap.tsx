@@ -172,9 +172,17 @@ function SitePinMap({
       circle.setLatLng([next.lat, next.lon])
       onPinRef.current(next)
     })
+    // Leaflet cancels wheel events to zoom. Stop that unless the user is
+    // pinching or holding Ctrl/Cmd, so the site form behind the map can scroll.
+    const onWheel = (event: WheelEvent) => {
+      if (event.ctrlKey || event.metaKey) return
+      event.stopImmediatePropagation()
+    }
+    node.addEventListener('wheel', onWheel, { capture: true, passive: true })
     const frame = requestAnimationFrame(() => view.invalidateSize())
     return () => {
       cancelAnimationFrame(frame)
+      node.removeEventListener('wheel', onWheel, { capture: true })
       markerRef.current = null
       circleRef.current = null
       view.remove()

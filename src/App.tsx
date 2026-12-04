@@ -784,11 +784,8 @@ export function App() {
           </button>
         ))}
       </nav>}
-      {gateOpen && account ? (
-        <SiteLaunch account={account} onConfirmed={confirmSite} />
-      ) : (
       <div className="workspace">
-      {!embed && arrivals.length > 0 && (
+      {!gateOpen && !embed && arrivals.length > 0 && (
         <div className="prompt presence-dialog" role="status" aria-labelledby="presence-title">
           <div>
             <h3 id="presence-title">At this site</h3>
@@ -805,6 +802,9 @@ export function App() {
         </div>
       )}
       <div className="stage">
+      {gateOpen && account ? (
+        <SiteLaunch account={account} onConfirmed={confirmSite} />
+      ) : <>
       {tab === 'range' && (
         <FieldView
           focusId={focusId}
@@ -917,9 +917,9 @@ export function App() {
           lockedSiteId={sessionSite?.id ?? null}
         />
       )}
+      </>}
       </div>
       </div>
-      )}
     </main>
   )
 }
