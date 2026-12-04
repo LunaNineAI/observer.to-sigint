@@ -25,9 +25,7 @@ import { api, type WifiPlace } from '../api'
 import { AskBox } from '../AskBox'
 import { isDemoMode } from '../demo'
 import { onMacApp } from '../native/drive'
-import { eastNorthMeters } from '../height'
 import { signalPlace } from '../../shared/stationary'
-import { mapBearing, setMapBearing } from '../mapBearing'
 import { advertiserPlot, apPlot, type DeviceFix, RadioDetail } from '../RadioDetail'
 import { useScrollToSearch } from '../searchFocus'
 import { streetTiles } from '../tiles'
@@ -167,13 +165,6 @@ function leadReading(records: { id: string; rssi: number }[]): { id: string; rss
   return { id, rssi: match.rssi }
 }
 
-function screenPan(bearingDeg: number, x: number, y: number): { x: number; y: number } {
-  const radians = (bearingDeg * Math.PI) / 180
-  const cos = Math.cos(radians)
-  const sin = Math.sin(radians)
-  return { x: x * cos - y * sin, y: x * sin + y * cos }
-}
-
 type DrawnPlot = {
   lat: number
   lon: number
@@ -193,12 +184,6 @@ function placeAround<T extends DrawnPlot>(
   const place = signalPlace(origin, id, rssi)
   if (!place) return plot
   return { ...plot, lat: place.lat, lon: place.lon, fix: null, distanceM: place.radiusM }
-}
-
-function deviceBearing(from: { lat: number; lon: number }, to: { lat: number; lon: number }): number {
-  const { east, north } = eastNorthMeters(from.lat, from.lon, to.lat, to.lon)
-  if (Math.hypot(east, north) < 1) return 0
-  return ((Math.atan2(east, north) * 180) / Math.PI + 360) % 360
 }
 
 function markerColor(marker: L.CircleMarker): string {
@@ -252,13 +237,6 @@ function layoutPins(mapView: L.Map, pins: MapPin[], pickedKey: string | null) {
       tip.options.offset = L.point(spot.dx, spot.dy)
       const at = tip.getLatLng()
       if (at) tip.setLatLng(at)
-      const element = tip.getElement()
-      if (element) {
-        const turn = mapBearing(mapView)
-        const base = element.style.transform.replace(/\s*rotate\([^)]*\)/g, '').trim()
-        element.style.transform = turn ? `${base} rotate(${turn}deg)`.trim() : base
-        element.style.transformOrigin = 'center center'
-      }
       if (pin.key === pickedKey) tip.bringToFront()
     }
     if (!spot.spread) {
@@ -353,13 +331,6 @@ function retargetLeader(mapView: L.Map, pin: MapPin, pins: MapPin[]) {
     tip.options.offset = L.point(dx, dy)
     const at = tip.getLatLng()
     if (at) tip.setLatLng(at)
-    const element = tip.getElement()
-    if (element) {
-      const turn = mapBearing(mapView)
-      const base = element.style.transform.replace(/\s*rotate\([^)]*\)/g, '').trim()
-      element.style.transform = turn ? `${base} rotate(${turn}deg)`.trim() : base
-      element.style.transformOrigin = 'center center'
-    }
     if (pin.key === pickedKeyOf(pins)) tip.bringToFront()
   }
   const edge = labelEdgeTowardAnchor(dx, dy, pin.width, pin.height)
@@ -733,8 +704,7 @@ export function DriveMap({
       if (forward !== 0 || strafe !== 0) {
         followDevice.current = false
         const step = PAN_PX_PER_SEC * (keys.fast ? 3 : 1) * dt
-        const pan = screenPan(mapBearing(next), strafe * step, -forward * step)
-        next.panBy([pan.x, pan.y], { animate: false })
+        next.panBy([strafe * step, -forward * step], { animate: false })
       }
       frame = window.requestAnimationFrame(tick)
     }
@@ -1091,12 +1061,6 @@ export function DriveMap({
         interactive: false,
       }).addTo(context)
     }
-    const bearing = building
-      ? building.bearingDeg
-      : shown && map.anchor
-        ? deviceBearing(shown, map.anchor)
-        : 0
-    setMapBearing(mapView, bearing)
     mapView.invalidateSize()
   }, [map, roomsByAp, nameFor, nameForGroup, areas, showSites, kinds, hidden, showReach, history, building, mobilityById, liveWifi, liveBle, motion, showQuiet])
 

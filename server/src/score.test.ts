@@ -167,7 +167,10 @@ assert.equal(titleProgress(0), 0)
 assert.equal(titleProgress(50), 0.5)
 assert.equal(titleProgress(8000), 1)
 assert.equal(titleProgress(9000), 1)
-assert.deepEqual(presentScore(emptyScore()).recent, [])
+assert.equal(presentScore(emptyScore()).hourPoints, 0)
+assert.equal(presentScore(emptyScore(), 42).hourPoints, 42)
+assert.equal(presentScore(emptyScore(), 3.9).hourPoints, 3)
+assert.equal(presentScore(emptyScore(), -5).hourPoints, 0)
 
 const radio = { kind: 'ap', id: 'aa:bb:cc:dd:ee:01' }
 assert.equal(SITE_WALK_POINTS, 25)

@@ -450,6 +450,8 @@ CREATE TABLE IF NOT EXISTS score_events (
   PRIMARY KEY (user_id, event_id)
 );
 
+CREATE INDEX IF NOT EXISTS score_events_user_time ON score_events (user_id, created_at DESC);
+
 ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS plan text NOT NULL DEFAULT 'free';
 ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS seat_quantity int NOT NULL DEFAULT 1;
 ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS price_id text;

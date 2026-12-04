@@ -2,12 +2,10 @@ import type pg from 'pg'
 import { bssidHmac } from './crypto.js'
 import {
   emptyScore,
-  isScoreAwardKind,
   presentScore,
   scoreStep,
   type AccountScore,
   type ScoreAward,
-  type ScoreEventView,
   type ScoreInput,
   type ScoreState,
 } from '../../shared/score.js'
@@ -102,22 +100,12 @@ const READ = `SELECT points, walk_m, drive_m, fly_m, new_access_points, new_cell
   ground_m, motion_day, motion_points_today
   FROM observer_scores WHERE user_id = $1`
 
-const RECENT = `SELECT kind, points, created_at FROM score_events
-  WHERE user_id = $1
-  ORDER BY created_at DESC
-  LIMIT 8`
+const HOUR = `SELECT COALESCE(SUM(points), 0)::int AS points
+  FROM score_events
+  WHERE user_id = $1 AND created_at >= now() - interval '1 hour'`
 
-interface EventRow {
-  kind: string
+interface HourRow {
   points: number
-  created_at: Date | string
-}
-
-function eventFrom(row: EventRow): ScoreEventView | null {
-  if (!isScoreAwardKind(row.kind)) return null
-  const createdAt = iso(row.created_at)
-  if (!createdAt) return null
-  return { kind: row.kind, points: num(row.points), createdAt }
 }
 
 async function insertAwards(db: Db, userId: string, awards: ScoreAward[]): Promise<ScoreAward[]> {
@@ -215,15 +203,11 @@ export async function commitScore(db: Db, userId: string, state: ScoreState, awa
 }
 
 export async function readScore(db: Db, userId: string): Promise<AccountScore> {
-  const [result, events] = await Promise.all([
+  const [result, hour] = await Promise.all([
     db.query<ScoreRow>(READ, [userId]),
-    db.query<EventRow>(RECENT, [userId]),
+    db.query<HourRow>(HOUR, [userId]),
   ])
-  const recent = events.rows.flatMap((row) => {
-    const event = eventFrom(row)
-    return event ? [event] : []
-  })
-  return presentScore(stateFrom(result.rows[0]), recent)
+  return presentScore(stateFrom(result.rows[0]), num(hour.rows[0]?.points))
 }
 
 export async function awardPoints(db: Db, userId: string, awards: ScoreAward[]): Promise<void> {

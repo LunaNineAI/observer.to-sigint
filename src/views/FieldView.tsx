@@ -18,7 +18,7 @@ import {
   type FilterLayer,
   type MotionFilter,
 } from '../../shared/mobility'
-import { AWARD_LABEL, titleProgress, type AccountScore } from '../../shared/score'
+import { titleProgress, type AccountScore } from '../../shared/score'
 import type { TrackFix } from '../../shared/replay'
 import { FIELD_LABEL_MAX_PX, placeFieldLabels, type FieldLabelPlacement, type FieldMarker } from '../../shared/labelLayout'
 import { activeDevice, blendedDevice, joinedRssi, PHONE_ID } from '../../shared/rangeLayout'
@@ -363,7 +363,6 @@ function ScoreStrip({ score, demo, note }: { score: AccountScore | null; demo: b
   if (note) return <p className="score-strip">{note}</p>
   if (!score) return null
   const remaining = score.nextTitle != null && score.nextPoints != null ? score.nextPoints - score.points : null
-  const recent = score.recent ?? []
   return (
     <section className="score-strip" aria-label="Score">
       <div className="score-head">
@@ -383,15 +382,11 @@ function ScoreStrip({ score, demo, note }: { score: AccountScore | null; demo: b
       <p className="score-distances">
         Walk {distanceText(score.walkM)} · Drive {distanceText(score.driveM)} · Fly {distanceText(score.flyM)}
       </p>
-      {recent.length > 0 && (
-        <ul className="score-awards">
-          {recent.map((event, index) => (
-            <li key={`${event.createdAt}:${event.kind}:${index}`}>
-              <span>{AWARD_LABEL[event.kind]}</span>
-              <span>{event.points}</span>
-            </li>
-          ))}
-        </ul>
+      {score.hourPoints > 0 && (
+        <p className="score-hour">
+          <span>Past hour</span>
+          <span>{score.hourPoints}</span>
+        </p>
       )}
     </section>
   )

@@ -50,21 +50,6 @@ export type ScoreAward =
   | { kind: 'ap' | 'cell' | 'motion' | 'walk'; subject: string; points: number }
   | { kind: 'firmware' | 'close'; subject: string; points: number; dispositionKind: string }
 
-export const AWARD_LABEL: Record<ScoreAwardKind, string> = {
-  ap: 'New access point',
-  cell: 'New cell',
-  motion: 'Movement',
-  walk: 'Site walk',
-  firmware: 'Model and firmware',
-  close: 'Finding closed',
-}
-
-export interface ScoreEventView {
-  kind: ScoreAwardKind
-  points: number
-  createdAt: string
-}
-
 export interface AccountScore {
   points: number
   title: string
@@ -75,11 +60,7 @@ export interface AccountScore {
   flyM: number
   newAccessPoints: number
   newCells: number
-  recent: ScoreEventView[]
-}
-
-export function isScoreAwardKind(value: string): value is ScoreAwardKind {
-  return (SCORE_AWARD_KINDS as readonly string[]).includes(value)
+  hourPoints: number
 }
 
 export function emptyScore(): ScoreState {
@@ -109,8 +90,9 @@ export function reputationFor(points: number): { title: string; nextTitle: strin
   return { title, nextTitle: next?.title ?? null, nextPoints: next?.points ?? null }
 }
 
-export function presentScore(state: ScoreState, recent: ScoreEventView[] = []): AccountScore {
+export function presentScore(state: ScoreState, hourPoints = 0): AccountScore {
   const reputation = reputationFor(state.points)
+  const hour = Number.isFinite(hourPoints) ? Math.max(0, Math.floor(hourPoints)) : 0
   return {
     points: state.points,
     title: reputation.title,
@@ -121,7 +103,7 @@ export function presentScore(state: ScoreState, recent: ScoreEventView[] = []): 
     flyM: state.flyM,
     newAccessPoints: state.newAccessPoints,
     newCells: state.newCells,
-    recent,
+    hourPoints: hour,
   }
 }
 
