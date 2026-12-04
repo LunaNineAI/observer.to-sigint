@@ -30,7 +30,13 @@ export function clipOwnerPath(workspaceId: string, clipId: string): string | nul
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
-const AUDIO_SAMPLE = new Set(['mp4a', 'aac ', 'alac', 'Opus', 'sowt', 'twos', 'lpcm', 'samr', 'sawb', '.mp3'])
+const RECENT_MS = 7 * 24 * 60 * 60 * 1000
+const VIDEO_SAMPLE = new Set(['avc1', 'avc3', 'hvc1', 'hev1', 'vp08', 'vp09', 'av01', 'mp4v'])
+const LEAF = new Set([
+  'ftyp', 'mdat', 'free', 'skip', 'wide', 'uuid', 'mvhd', 'tkhd', 'mdhd', 'hdlr', 'stsd', 'stts', 'stsc', 'stsz', 'stz2',
+  'stco', 'co64', 'stss', 'ctts', 'vmhd', 'smhd', 'nmhd', 'hmhd', 'dref', 'elst', 'iods', 'colr', 'pasp', 'btrt',
+  'esds', 'avcC', 'hvcC', 'mehd', 'trex', 'mfhd', 'tfhd', 'tfdt', 'trun',
+])
 const SENSITIVE_KEY = /face|embedding|landmark|template|faceprint|owner|vin|dmv|registration/i
 
 export type CameraDevice = 'mac' | 'android'
@@ -39,6 +45,13 @@ export interface VisitPoint {
   cameraId: string
   siteId: string
   at: string
+}
+
+export function recentTime(value: unknown, now = Date.now()): string {
+  if (typeof value !== 'string') return new Date(now).toISOString()
+  const parsed = Date.parse(value)
+  if (!Number.isFinite(parsed) || Math.abs(now - parsed) > RECENT_MS) return new Date(now).toISOString()
+  return new Date(parsed).toISOString()
 }
 
 export function cameraStartAllowed(input: {
@@ -151,8 +164,10 @@ function inspectMp4(bytes: Uint8Array): Mp4Inspection | { ok: false; reason: str
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   let audio = false
   let sawFtyp = false
+  let sawVideo = false
   let seconds: number | null = null
-  function walk(start: number, end: number): boolean {
+  function walk(start: number, end: number, depth: number): boolean {
+    if (depth > 32) return false
     let cursor = start
     while (cursor + 8 <= end) {
       const size32 = view.getUint32(cursor)
@@ -172,34 +187,47 @@ function inspectMp4(bytes: Uint8Array): Mp4Inspection | { ok: false; reason: str
       const content = cursor + header
       const boxEnd = cursor + size
       if (type === 'ftyp') sawFtyp = true
+      if (type === 'smhd') audio = true
       if (type === 'hdlr' && content + 12 <= boxEnd) {
         const handler = ascii(bytes, content + 8, 4)
         if (handler === 'soun') audio = true
       }
       if (type === 'mvhd' && seconds == null) seconds = mvhdSeconds(view, content, boxEnd)
-      if (type === 'stsd') audio = audio || stsdHasAudio(view, bytes, content, boxEnd)
-      if (type === 'moov' || type === 'trak' || type === 'mdia' || type === 'minf' || type === 'stbl') {
-        if (!walk(content, boxEnd)) return false
+      if (type === 'stsd') {
+        const formats = stsdFormats(view, bytes, content, boxEnd)
+        if (!formats) return false
+        for (const format of formats) {
+          if (VIDEO_SAMPLE.has(format)) sawVideo = true
+          else audio = true
+        }
+      }
+      if (!LEAF.has(type)) {
+        const child = type === 'meta' && content < boxEnd && bytes[content] === 0 ? content + 4 : content
+        if (child > boxEnd || !walk(child, boxEnd, depth + 1)) return false
       }
       cursor = boxEnd
     }
     return true
   }
-  if (!walk(0, bytes.byteLength) || !sawFtyp) return { ok: false, reason: 'clip must be a silent video file' }
+  if (!walk(0, bytes.byteLength, 0) || !sawFtyp) return { ok: false, reason: 'clip must be a silent video file' }
+  if (audio) return { ok: true, audio, seconds }
+  if (!sawVideo) return { ok: false, reason: 'clip must be a silent video file' }
   return { ok: true, audio, seconds }
 }
 
-function stsdHasAudio(view: DataView, bytes: Uint8Array, content: number, boxEnd: number): boolean {
-  if (content + 8 > boxEnd) return false
+function stsdFormats(view: DataView, bytes: Uint8Array, content: number, boxEnd: number): string[] | null {
+  if (content + 8 > boxEnd) return null
   let cursor = content + 8
+  const formats: string[] = []
   while (cursor + 8 <= boxEnd) {
     const size = view.getUint32(cursor)
     const format = ascii(bytes, cursor + 4, 4)
-    if (size < 8 || cursor + size > boxEnd) return false
-    if (AUDIO_SAMPLE.has(format)) return true
+    if (size < 8 || cursor + size > boxEnd) return null
+    formats.push(format)
     cursor += size
   }
-  return false
+  if (cursor !== boxEnd) return null
+  return formats
 }
 
 function mvhdSeconds(view: DataView, content: number, boxEnd: number): number | null {

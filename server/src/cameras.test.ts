@@ -10,6 +10,7 @@ import {
   clipOwnerPath,
   decodeBase64,
   motionTriggered,
+  recentTime,
   recordModeOf,
   rejectSensitiveFields,
 } from '../../shared/cameras.js'
@@ -56,6 +57,20 @@ function videoFile(seconds: number, audio = false): Buffer {
   ])
 }
 
+function videoTrak(format: string, handler = 'vide'): Buffer {
+  return box('trak', box('mdia', Buffer.concat([
+    hdlr(handler),
+    box('minf', box('stbl', stsd(format))),
+  ])))
+}
+
+function wrapped(extra: Buffer): Buffer {
+  return Buffer.concat([
+    box('ftyp', Buffer.from('isom')),
+    box('moov', Buffer.concat([mvhd(5), videoTrak('avc1'), extra])),
+  ])
+}
+
 const silent = videoFile(5)
 assert.equal(assessClip(silent, 5).ok, true)
 assert.equal(assessClip(silent, 20).ok, false)
@@ -63,6 +78,13 @@ assert.equal(assessClip(videoFile(5, true), 5).ok, false)
 assert.match(assessClip(videoFile(5, true), 5).ok ? '' : (assessClip(videoFile(5, true), 5) as { reason: string }).reason, /audio/)
 assert.equal(assessClip(box('moov', mvhd(5)), 5).ok, false)
 assert.equal(assessClip(videoFile(12), 5).ok, false)
+assert.match((assessClip(wrapped(videoTrak('sowt')), 5) as { reason: string }).reason, /audio/)
+assert.match((assessClip(wrapped(box('udta', box('meta', Buffer.concat([Buffer.alloc(4), hdlr('soun')])))), 5) as { reason: string }).reason, /audio/)
+assert.match((assessClip(wrapped(box('zzzz', hdlr('soun'))), 5) as { reason: string }).reason, /audio/)
+const clock = Date.parse('2026-12-03T18:00:00.000Z')
+assert.equal(recentTime('2026-12-03T12:00:00.000Z', clock), '2026-12-03T12:00:00.000Z')
+assert.equal(recentTime('2020-01-01T00:00:00.000Z', clock), '2026-12-03T18:00:00.000Z')
+assert.equal(recentTime('not-a-time', clock), '2026-12-03T18:00:00.000Z')
 
 const still = Uint8Array.from([0xff, 0xd8, 0xff, 0x00])
 assert.equal(assessStill(still).ok, true)
@@ -142,6 +164,9 @@ assert.equal(expires.toISOString(), '2027-01-02T00:00:00.000Z')
 const aim = aimPayload({ cameraId: 'c', siteId: 's', at: 't', jpegBase64: 'aa' })
 assert.deepEqual(Object.keys(aim).sort(), ['at', 'cameraId', 'siteId', 'still'])
 const routes = readFileSync(new URL('./cameraRoutes.ts', import.meta.url), 'utf8')
+assert.equal(routes.includes('consentAccepted: true'), false)
+assert.match(routes, /consentFor\(actorId\)/)
+assert.match(routes, /recentTime\(point\.at\)/)
 const clipGet = routes.slice(routes.indexOf("if (req.method === 'GET' && url.pathname === '/api/cameras/clip')"))
 assert.match(clipGet.slice(0, 500), /Cache-Control', 'private, no-store'/)
 assert.match(clipGet.slice(0, 500), /X-Content-Type-Options', 'nosniff'/)

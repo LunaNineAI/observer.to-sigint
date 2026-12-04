@@ -23,6 +23,7 @@ import { lookupBuilding, lookupPlace } from './geocode.js'
 import { ApiError } from './http.js'
 import { INCLUDED_VIEWERS, isPaidPlan, SESSION_ELSEWHERE } from '../../shared/plans.js'
 import { clientIp } from './clientIp.js'
+import { deviceAddressRefresh } from './sessionLife.js'
 import { asAccountProfile } from '../../shared/profile.js'
 import { anchorDraft, emptyAnchorOverlay, placedAnchor, rotatingBluetoothAddresses, solveAnchor } from '../../shared/anchor.js'
 import { mergeStationaryFixes } from '../../shared/stationary.js'
@@ -383,7 +384,7 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
   const user = await store.userById(session.id)
   if (!user) throw new ApiError(401, 'unauthorized')
   if (await store.sessionLockRequired(user.id, user.email)) {
-    if (!session.sid || await store.holdSession(user.id, session.sid, clientIp(req)) !== 'ok') {
+    if (!session.sid || await store.holdSession(user.id, session.sid, clientIp(req), deviceAddressRefresh(req.method ?? 'GET', url.pathname)) !== 'ok') {
       throw new ApiError(401, SESSION_ELSEWHERE)
     }
   }

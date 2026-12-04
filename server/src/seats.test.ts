@@ -195,10 +195,14 @@ try {
   assert.equal((await sessionRow(secondSession)).ip, null)
   assert.equal(await store.sessionAllowed(owner.id, secondSession, secondClaims?.iat ?? null), false)
 
+  const blocked = crypto.randomUUID()
+  await store.createSession(owner.id, blocked, 'android', 'Android', '203.0.113.10', true)
+  assert.equal(await store.holdSession(owner.id, blocked, '198.51.100.20'), 'elsewhere')
+  assert.equal((await sessionRow(blocked)).ip, null)
   const moving = crypto.randomUUID()
   await store.createSession(owner.id, moving, 'android', 'Android', '203.0.113.10', true)
   const movingClaims = await readSession(`Bearer ${await signSession(owner, '1h', moving)}`)
-  assert.equal(await store.holdSession(owner.id, moving, '198.51.100.20'), 'ok')
+  assert.equal(await store.holdSession(owner.id, moving, '198.51.100.20', true), 'ok')
   assert.equal((await sessionRow(moving)).ip, '198.51.100.20')
   await pool.query(
     `UPDATE sessions SET last_seen_at = now() - interval '2 hours', paused_at = now() - interval '1 hour' WHERE session_id = $1`,
@@ -230,7 +234,7 @@ try {
   await new Promise((resolveDelay) => setTimeout(resolveDelay, 5))
   await store.createSession(rejoined.id, newer, 'mac', 'Mac', '203.0.113.40', false)
   assert.equal(await store.holdSession(rejoined.id, older, '203.0.113.40'), 'elsewhere')
-  assert.equal(await store.holdSession(rejoined.id, newer, '198.51.100.41'), 'ok')
+  assert.equal(await store.holdSession(rejoined.id, newer, '198.51.100.41', true), 'ok')
   assert.ok((await sessionRow(older)).revoked_at)
   assert.equal((await sessionRow(newer)).ip, '198.51.100.41')
 } finally {

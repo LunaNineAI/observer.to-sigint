@@ -88,6 +88,13 @@ export function sessionClient(value: unknown): 'web' | 'mac' | 'android' {
   return 'web'
 }
 
+export function agreedSessionClient(linkClient: unknown, completionClient: unknown): 'web' | 'mac' | 'android' {
+  const link = sessionClient(linkClient)
+  const completion = sessionClient(completionClient)
+  if (link !== 'web' && link === completion) return link
+  return 'web'
+}
+
 export function sessionLabel(client: 'web' | 'mac' | 'android'): string {
   if (client === 'mac') return 'Mac'
   if (client === 'android') return 'Android'
@@ -192,8 +199,7 @@ export async function confirmTotp(
   await store.confirmTotp(user.id, secret)
   const backupCodes = Array.from({ length: 8 }, () => generateBackupCode())
   await store.replaceBackupCodes(user.id, backupCodes.map((item) => backupHmac(item)))
-  void client
-  return { token: await issueSession(store, user, row.client, ip), email: user.email, backupCodes }
+  return { token: await issueSession(store, user, agreedSessionClient(row.client, client), ip), email: user.email, backupCodes }
 }
 
 export async function completeTotp(
@@ -209,15 +215,15 @@ export async function completeTotp(
   const totpOk = Boolean(totp?.confirmedAt && totp.secret && totpMatches(base32Decode(totp.secret), entered))
   const user = await store.userById(row.userId)
   if (!user) throw new ApiError(401, 'unauthorized')
-  void client
+  const kind = agreedSessionClient(row.client, client)
   if (totpOk) {
     if (!await store.useLoginChallenge(row.hmac)) throw new ApiError(401, 'unauthorized')
-    return { token: await issueSession(store, user, row.client, ip), email: user.email }
+    return { token: await issueSession(store, user, kind, ip), email: user.email }
   }
   const backup = backupHmacOrNull(entered)
   if (backup && await store.consumeBackupCode(row.userId, backup)) {
     if (!await store.useLoginChallenge(row.hmac)) throw new ApiError(401, 'unauthorized')
-    return { token: await issueSession(store, user, row.client, ip), email: user.email }
+    return { token: await issueSession(store, user, kind, ip), email: user.email }
   }
   return rejectChallenge(store, row.hmac)
 }

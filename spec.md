@@ -65,7 +65,7 @@ A drive is a sequence of sweeps from one scanner. The scanner keeps a local jour
 
 Stored account records use AES-256-GCM under a 32-byte `DATA_KEY`. Each value has a fresh 12-byte nonce, and the 16-byte tag is appended to the ciphertext. That key is an environment variable. It is not wrapped in RSA or elliptic-curve encryption. The payload has no version byte while this is the only algorithm. A version byte belongs to a later format change, not to this record.
 
-Address and email indexes are HMAC-SHA256 under `HMAC_KEY`. Sessions are HMAC JWTs (`HS256`), short-lived, and bound to the network address where they started. Those sessions stay symmetric. If a signature is ever required, it is ML-DSA, not RSA or elliptic curve.
+Address and email indexes are HMAC-SHA256 under `HMAC_KEY`. Sessions are HMAC JWTs (`HS256`). A browser session is short-lived and stays on the network address where it started. A Mac or Android session stays on that address too, except a scan upload, a session ping, or a camera upload from that same session may update it, and the session ends after 12 hours without a request. Those sessions stay symmetric. If a signature is ever required, it is ML-DSA, not RSA or elliptic curve.
 
 AES-256 and HMAC-SHA256 are the symmetric algorithms the current NIST and NSA selections keep. FIPS 203 (ML-KEM), FIPS 204 (ML-DSA), and FIPS 205 (SLH-DSA) replace public-key key establishment and signatures. Production runs Node 22, whose OpenSSL does not negotiate the hybrid ML-KEM handshake. Moving the public HTTPS service to a hybrid group, while still allowing a classical group for older clients, is a platform bump to a Node build that ships OpenSSL 3.5. It is not a cipher implemented in this application. Postgres, Key Value, Resend, Stripe, and DeepSeek terminate their own TLS.
 
@@ -181,7 +181,7 @@ WPA3 and LE Secure Connections are elliptic-curve. A Wi-Fi or Bluetooth link thi
 
 **Output.** An updated catalog: radios, recent history, rooms, and motion.
 
-**Boundaries.** The journal is per scanner. The catalog is per account. Stopping the drive and signing out stop collection. A rejected session does not. A Mac or Android session stays live across a missed ping, a hidden app, and a change of network address. The sign-in link chooses that client, and the authenticator step cannot change it. It ends on sign-out, when a newer session replaces it, or when its token expires. A browser session still ends after three minutes without a ping, fifteen seconds after a pause, or when a request comes from a different network address. There is no delete-all control. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#how-it-is-built).
+**Boundaries.** The journal is per scanner. The catalog is per account. Stopping the drive and signing out stop collection. A rejected session does not. A Mac or Android session stays live for 12 hours after its last request, including a missed ping and a hidden app. A scan upload, a session ping, or a camera upload from that same session may update the network address. Any other request from a different network address ends it. The sign-in link and the authenticator step must both name that device. A browser completion stays a browser session. It ends on sign-out, when a newer session replaces it, when it has not been seen for 12 hours, or when its token expires. A browser session still ends after three minutes without a ping, fifteen seconds after a pause, or when a request comes from a different network address. There is no delete-all control. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#how-it-is-built).
 
 ## M9. Radio identity
 
@@ -521,7 +521,7 @@ When a walk closes, a claimed radio that is the only catalog entry on its channe
 
 **Inputs.** This Mac or this Android device's camera. The account has accepted the current terms. The site owner has confirmed a posted recording notice.
 
-**How it works.** Capture video for at most 15 seconds. Do not open a microphone, and do not add an audio track. Keep a copy on the device and store an encrypted copy on that account. Replace the current still so an aim check can see the field of view. A printable one-page notice can be posted until a permanent sign is up. The site panel plays that account's silent clip in the browser. While it plays, the panel lists Wi-Fi, Bluetooth, and cell readings from sweeps on that site during the clip. A camera with no record mode is stored as auto record. Auto record does not open the camera until the person turns that camera on. While it is on, a scene change starts one silent clip of at most 15 seconds, then the camera waits before it watches again. The frames used to notice that change are not stored. Manual mode records only when the person asks. The account can delete one clip. A preservation hold on video refuses that delete. The device copy is removed on the device that recorded it. The still, the plate text, and the visit stay.
+**How it works.** Capture video for at most 15 seconds. Do not open a microphone, and do not add an audio track. The server stores the file only when it has an allowlisted video sample and no other sample entry, so a crafted audio track is refused. Keep a copy on the device and store an encrypted copy on that account. The camera routes read the stored terms acceptance again before a camera, a clip, a plate, or a visit is written. Replace the current still so an aim check can see the field of view. A printable one-page notice can be posted until a permanent sign is up. The site panel plays that account's silent clip in the browser. While it plays, the panel lists Wi-Fi, Bluetooth, and cell readings from sweeps on that site during the clip. A camera with no record mode is stored as auto record. Auto record does not open the camera until the person turns that camera on. While it is on, a scene change starts one silent clip of at most 15 seconds, then the camera waits before it watches again. The frames used to notice that change are not stored. Manual mode records only when the person asks. The account can delete one clip. A preservation hold on video refuses that delete. The device copy is removed on the device that recorded it. The still, the plate text, and the visit stay.
 
 **Output.** The clip, the still, and the camera row. Playback reads the clip through the signed-in session.
 
@@ -549,7 +549,7 @@ When a walk closes, a claimed radio that is the only catalog entry on its channe
 
 **Inputs.** Human presence times from M32. No face template and no appearance vector.
 
-**How it works.** Link times on cameras that belong to the same site when the gap is short and the day is the same. Store the camera ids and the times.
+**How it works.** Link times on cameras that belong to the same site when the gap is short and the day is the same. Store the camera ids and the times. A time more than seven days from the server clock is stored as the current time.
 
 **Output.** One visit row.
 
@@ -572,7 +572,7 @@ These rules apply to every module above. They are not a separate sensing feature
 ## What is out of scope
 
 - Screens, navigation, copy, and visual design.
-- Billing, seating, and entitlement, except where M25, M26, and the writing of M31 refuse to deliver without an active paid account. Pro is that paid account. It includes shared workspaces. Three viewers are included. Extra viewers and operators are separate quantities. The owner and each operator have one session, and that session stays on the network address where it started.
+- Billing, seating, and entitlement, except where M25, M26, and the writing of M31 refuse to deliver without an active paid account. Pro is that paid account. It includes shared workspaces. Three viewers are included. Extra viewers and operators are separate quantities. The owner and each operator have one session, and that session stays on the network address where it started, except a Mac or Android scan, ping, or camera upload from that same session, which may update the address.
 - Transmitting in a licensed band, capturing cellular subscriber identity, demodulating cellular traffic, capturing Wi-Fi data frames, and testing credentials.
 - Identifying a person from a radio address. Subject modules emit a radio, a room, or a coarse body class only.
 - Recording audio, storing a face-geometry template, opening a camera by URL, and looking up a plate's registered owner.

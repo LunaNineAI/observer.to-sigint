@@ -9,6 +9,7 @@ import {
   assessVisit,
   cameraStartAllowed,
   decodeBase64,
+  recentTime,
   rejectSensitiveFields,
 } from '../../shared/cameras.js'
 import { normalizePlate, plateDecision, plateExpiresAt } from '../../shared/plates.js'
@@ -132,6 +133,7 @@ export async function handleAccountCamera(
   send: Send,
 ): Promise<boolean> {
   if (!url.pathname.startsWith('/api/cameras')) return false
+  const consentAccepted = (await store.consentFor(actorId)).accepted
   if (await store.isSuspended(dataUser)) throw new ApiError(403, 'account is suspended')
   if (req.method === 'POST' && url.pathname === '/api/cameras/sign') {
     const body = JSON.parse(await readBody(req)) as { siteId?: unknown; posted?: unknown }
@@ -167,7 +169,7 @@ export async function handleAccountCamera(
     const site = (await store.sites(dataUser)).find((item) => item.id === body.siteId)
     if (!site) throw new ApiError(404, 'site not found')
     const gate = cameraStartAllowed({
-      consentAccepted: true,
+      consentAccepted,
       signConfirmedAt: site.recordingSignConfirmedAt ?? null,
       aimBlocked: false,
       suspended: await store.isSuspended(dataUser),
@@ -184,7 +186,7 @@ export async function handleAccountCamera(
     if (typeof body.seconds !== 'number' || typeof body.video !== 'string' || typeof body.still !== 'string') {
       throw new ApiError(400, 'clip is invalid')
     }
-    const camera = await readyCamera(store, dataUser, body.cameraId)
+    const camera = await readyCamera(store, dataUser, body.cameraId, consentAccepted)
     const video = decodeBase64(body.video, CLIP_MAX_BYTES * 2)
     if (!video) throw new ApiError(400, 'clip is invalid')
     const clip = assessClip(video, body.seconds)
@@ -264,7 +266,7 @@ export async function handleAccountCamera(
     if (typeof body.cameraId !== 'string' || !UUID.test(body.cameraId) || typeof body.text !== 'string') {
       throw new ApiError(400, 'plate is invalid')
     }
-    const camera = await readyCamera(store, dataUser, body.cameraId)
+    const camera = await readyCamera(store, dataUser, body.cameraId, consentAccepted)
     const site = (await store.sites(dataUser)).find((item) => item.id === camera.siteId)
     if (!site) throw new ApiError(404, 'site not found')
     const decision = plateDecision(site.regionCode, site.countryCode, privacyText)
@@ -303,12 +305,12 @@ export async function handleAccountCamera(
       if (typeof point.cameraId !== 'string' || typeof point.at !== 'string') return []
       const camera = cameras.find((entry) => entry.id === point.cameraId)
       if (!camera) return []
-      return [{ cameraId: camera.id, siteId: camera.siteId, at: point.at }]
+      return [{ cameraId: camera.id, siteId: camera.siteId, at: recentTime(point.at) }]
     })
     if (points.length !== body.points.length) throw new ApiError(400, 'visit is invalid')
     const site = (await store.sites(dataUser)).find((item) => item.id === points[0]?.siteId)
     const gate = cameraStartAllowed({
-      consentAccepted: true,
+      consentAccepted,
       signConfirmedAt: site?.recordingSignConfirmedAt ?? null,
       aimBlocked: cameras.some((camera) => points.some((point) => point.cameraId === camera.id && camera.aimBlocked)),
       suspended: await store.isSuspended(dataUser),
@@ -345,13 +347,13 @@ export async function handleAccountCamera(
   return false
 }
 
-async function readyCamera(store: Store, userId: string, cameraId: string) {
+async function readyCamera(store: Store, userId: string, cameraId: string, consentAccepted: boolean) {
   const camera = (await store.cameras(userId, null)).find((item) => item.id === cameraId)
   if (!camera) throw new ApiError(404, 'camera not found')
   const site = (await store.sites(userId)).find((item) => item.id === camera.siteId)
   if (!site) throw new ApiError(404, 'site not found')
   const gate = cameraStartAllowed({
-    consentAccepted: true,
+    consentAccepted,
     signConfirmedAt: site.recordingSignConfirmedAt ?? null,
     aimBlocked: camera.aimBlocked,
     suspended: await store.isSuspended(userId),
@@ -367,9 +369,3 @@ function assertAllowedKeys(body: Record<string, unknown>, allowed: string[]): vo
   }
 }
 
-function recentTime(value: unknown): string {
-  if (typeof value !== 'string') return new Date().toISOString()
-  const parsed = Date.parse(value)
-  if (!Number.isFinite(parsed) || Math.abs(Date.now() - parsed) > 7 * 24 * 60 * 60 * 1000) return new Date().toISOString()
-  return new Date(parsed).toISOString()
-}

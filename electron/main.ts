@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { Agent } from 'node:https'
 import { hostname } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { request as httpsRequest } from 'node:https'
-import { app, BrowserWindow, ipcMain, nativeImage, Notification, powerSaveBlocker } from 'electron'
+import { app, BrowserWindow, ipcMain, nativeImage, Notification, powerSaveBlocker, safeStorage } from 'electron'
 import { clipOwnerPath } from '../shared/cameras.js'
 import { heardRadios, sweepFromNative } from '../shared/channel.js'
 import { scanPeriodFor } from '../shared/dwell.js'
@@ -17,6 +17,7 @@ import { CsiListener, validAllow } from './occupancy'
 import { applyMacSecurity, readMacSecurity } from './macSecurity'
 import { catalogThisLan } from './ownedLan'
 import { listen } from './server'
+import { parseSensor, serializeSensor, type SensorPrefs } from './sensorFile.js'
 
 const require = createRequire(__filename)
 const CLOUD_API = 'https://observer.to'
@@ -113,24 +114,34 @@ function queueArm(fn: () => Promise<void>): Promise<void> {
   return run
 }
 
-interface SensorPrefs {
-  keep: boolean
-  apiUrl: string
-  token: string
-}
-
 function sensorFile(): string {
   return join(app.getPath('userData'), 'sensor.json')
 }
 
+function sealToken(token: string): string {
+  if (!token || !safeStorage.isEncryptionAvailable()) return ''
+  return safeStorage.encryptString(token).toString('base64')
+}
+
+function openTokenBox(tokenBox: string): string {
+  if (!tokenBox || !safeStorage.isEncryptionAvailable()) return ''
+  try {
+    return safeStorage.decryptString(Buffer.from(tokenBox, 'base64'))
+  } catch {
+    return ''
+  }
+}
+
 function readSensor(): SensorPrefs {
   try {
-    const saved = JSON.parse(readFileSync(sensorFile(), 'utf8')) as { keep?: unknown; apiUrl?: unknown; token?: unknown }
-    return {
-      keep: saved.keep === true,
-      apiUrl: typeof saved.apiUrl === 'string' ? saved.apiUrl : '',
-      token: typeof saved.token === 'string' ? saved.token : '',
+    const parsed = parseSensor(readFileSync(sensorFile(), 'utf8'))
+    if (parsed.legacyToken) {
+      const token = openTokenBox(parsed.tokenBox) || (safeStorage.isEncryptionAvailable() ? parsed.legacyToken : '')
+      const prefs = { keep: parsed.keep, apiUrl: parsed.apiUrl, token }
+      writeSensor(prefs)
+      return prefs
     }
+    return { keep: parsed.keep, apiUrl: parsed.apiUrl, token: openTokenBox(parsed.tokenBox) }
   } catch {
     return { keep: false, apiUrl: '', token: '' }
   }
@@ -138,7 +149,9 @@ function readSensor(): SensorPrefs {
 
 function writeSensor(prefs: SensorPrefs): void {
   mkdirSync(app.getPath('userData'), { recursive: true })
-  writeFileSync(sensorFile(), JSON.stringify(prefs))
+  const file = sensorFile()
+  writeFileSync(file, serializeSensor(prefs, sealToken(prefs.token)), { mode: 0o600 })
+  chmodSync(file, 0o600)
 }
 
 function clearSavedDriveToken(): void {

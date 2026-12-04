@@ -26,7 +26,7 @@ import { addDestination, listDestinations, markDestination, readDestinations, re
 import { sealPlaintextColumns } from './atRest.js'
 import { splitSql } from './schemaSql.js'
 import { bssidHmac, decryptJson, emailHmac, encryptJson } from './crypto.js'
-import { deviceSession, sessionIsLive } from './sessionLife.js'
+import { browserFreshSql, browserStaleSql, deviceFreshSql, deviceSession, deviceStaleSql, sessionIsLive } from './sessionLife.js'
 import { ApiError } from './http.js'
 import { deleteOccupantRoom, insertOccupantAlerts, listOccupantAlerts, listOccupantRooms, readOccupantSettings, saveOccupantRoom, saveOccupantSettings } from './occupancyStore.js'
 import { circleFor, snapshotFrom } from '../../shared/range.js'
@@ -994,7 +994,7 @@ export class Store {
     return (result.rowCount ?? 0) > 0
   }
 
-  async holdSession(userId: string, sessionId: string, ip: string | null): Promise<'ok' | 'elsewhere'> {
+  async holdSession(userId: string, sessionId: string, ip: string | null, refresh = false): Promise<'ok' | 'elsewhere'> {
     const result = await this.db.query<{
       created_at: Date
       ip: string | null
@@ -1026,11 +1026,8 @@ export class Store {
          AND session_id <> $2
          AND revoked_at IS NULL
          AND (
-           client IN ('mac', 'android')
-           OR (
-             last_seen_at >= now() - interval '3 minutes'
-             AND (paused_at IS NULL OR paused_at >= now() - interval '15 seconds')
-           )
+           (${deviceFreshSql('client', 'last_seen_at')})
+           OR (${browserFreshSql('last_seen_at', 'paused_at')})
          )
          AND (created_at > $3 OR (created_at = $3 AND session_id > $2::uuid))
        LIMIT 1`,
@@ -1050,7 +1047,7 @@ export class Store {
       [userId, sessionId, row.created_at],
     )
     if (row.ip && row.ip !== ip) {
-      if (deviceSession(row.client)) {
+      if (refresh && deviceSession(row.client)) {
         await this.db.query(
           'UPDATE sessions SET ip = $2 WHERE session_id = $1 AND user_id = $3 AND revoked_at IS NULL',
           [sessionId, ip, userId],
@@ -1108,11 +1105,8 @@ export class Store {
          AND s.revoked_at IS NULL
          AND u.totp_confirmed_at IS NOT NULL
          AND (
-           s.client IN ('mac', 'android')
-           OR (
-             s.last_seen_at >= now() - interval '3 minutes'
-             AND (s.paused_at IS NULL OR s.paused_at >= now() - interval '15 seconds')
-           )
+           (${deviceFreshSql('s.client', 's.last_seen_at')})
+           OR (${browserFreshSql('s.last_seen_at', 's.paused_at')})
          )
        ORDER BY s.created_at DESC`,
       [userId],
@@ -1161,13 +1155,8 @@ export class Store {
          AND s.revoked_at IS NULL
          AND (
            u.totp_confirmed_at IS NULL
-           OR (
-             s.client NOT IN ('mac', 'android')
-             AND (
-               s.last_seen_at < now() - interval '3 minutes'
-               OR (s.paused_at IS NOT NULL AND s.paused_at < now() - interval '15 seconds')
-             )
-           )
+           OR (${deviceStaleSql('s.client', 's.last_seen_at')})
+           OR (${browserStaleSql('s.client', 's.last_seen_at', 's.paused_at')})
          )`,
     )
   }

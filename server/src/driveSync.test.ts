@@ -1,5 +1,17 @@
 import assert from 'node:assert/strict'
+import { parseSensor, serializeSensor } from '../../electron/sensorFile.js'
 import { accountIdFromToken, afterUpload, groupScansByOrg, scansForToken } from '../../shared/driveSync.js'
+
+const sealed = serializeSensor({ keep: true, apiUrl: 'https://observer.to', token: 'secret-token-value' }, 'boxed-token')
+assert.equal(sealed.includes('secret-token-value'), false)
+assert.equal(sealed.includes('"token"'), false)
+const sealedParsed = parseSensor(sealed)
+assert.equal(sealedParsed.tokenBox, 'boxed-token')
+assert.equal(sealedParsed.legacyToken, '')
+assert.equal(sealedParsed.keep, true)
+const legacy = parseSensor(JSON.stringify({ keep: true, apiUrl: 'https://observer.to', token: 'plain-token' }))
+assert.equal(legacy.legacyToken, 'plain-token')
+assert.equal(legacy.tokenBox, '')
 
 const header = Buffer.from(JSON.stringify({ alg: 'none' })).toString('base64url')
 const accountA = '11111111-1111-4111-8111-111111111111'
