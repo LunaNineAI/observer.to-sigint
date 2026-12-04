@@ -11,6 +11,7 @@ import {
 import { api, type Account, type Workspace } from '../api'
 import { track } from '../analytics'
 import { operableWorkspaces, storedWorkspaceId, writeWorkspace } from '../workspace'
+import { LOCATION_UNAVAILABLE, SitePinEditor, useFreshSitePin } from './SitePinMap'
 
 export function SiteLaunch({
   account,
@@ -33,6 +34,7 @@ export function SiteLaunch({
   const [notice, setNotice] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const { pin, setPin, locating, error: locationError, retry } = useFreshSitePin(creating)
   const site = sites.find((item) => item.id === selected) ?? null
   const floor = parseSiteFloor(floorText)
   const needsFloor = creating || (site != null && site.floor == null)
@@ -78,10 +80,10 @@ export function SiteLaunch({
       writeWorkspace(account.id, workspaceId)
       let saved = site
       if (creating || !saved) {
-        const fix = await currentFix()
+        if (!pin) throw new Error(LOCATION_UNAVAILABLE)
         const draft = asSiteDraft({
           name,
-          boundary: { kind: 'radius', lat: fix.lat, lon: fix.lon, radiusM },
+          boundary: { kind: 'radius', lat: pin.lat, lon: pin.lon, radiusM },
           claims: [],
           floor,
         }, { requireFloor: true })
@@ -113,8 +115,9 @@ export function SiteLaunch({
   }
 
   const ready = creating
-    ? name.trim().length > 0 && floor != null && radiusM >= MIN_SITE_RADIUS_M && radiusM <= MAX_SITE_RADIUS_M
+    ? name.trim().length > 0 && floor != null && pin != null && radiusM >= MIN_SITE_RADIUS_M && radiusM <= MAX_SITE_RADIUS_M
     : site != null && (!needsFloor || floor != null)
+  const shownError = error || locationError
 
   return (
     <section className="card site-launch" aria-labelledby="site-launch-title">
@@ -131,7 +134,7 @@ export function SiteLaunch({
         </label>
       )}
       {listed.length === 1 && <p>{workspaceLabel(listed[0])}.</p>}
-      {error && <p className="warn">{error}</p>}
+      {shownError && <p className="warn">{shownError}</p>}
       {!creating && sites.length > 0 && (
         <div className="actions">
           {sites.map((item) => (
@@ -139,7 +142,7 @@ export function SiteLaunch({
               {item.name}
             </button>
           ))}
-          <button type="button" onClick={() => { setCreating(true); setName(''); setFloorText(''); setNotice(false) }}>New site</button>
+          <button type="button" onClick={() => { setCreating(true); setName(''); setFloorText(''); setNotice(false); setError('') }}>New site</button>
         </div>
       )}
       {site && !creating && (
@@ -189,7 +192,15 @@ export function SiteLaunch({
               onChange={(event) => setRadiusM(Number(event.target.value))}
             />
           </label>
-          <p className="owned-help">The circle is centered on this device. Claims come after the walk.</p>
+          <SitePinEditor
+            pin={pin}
+            radiusM={radiusM}
+            onPin={setPin}
+            locating={locating}
+            failed={Boolean(locationError)}
+            onRetry={retry}
+            note="Claims come after the walk."
+          />
           {sites.length > 0 && <button type="button" onClick={() => setCreating(false)}>Cancel</button>}
         </div>
       )}
@@ -211,18 +222,4 @@ function initialWorkspace(accountId: string, workspaces: Workspace[]): string {
 
 function workspaceLabel(workspace: Workspace): string {
   return `${workspace.name} (${workspace.role})`
-}
-
-function currentFix(): Promise<{ lat: number; lon: number }> {
-  return new Promise((resolve, reject) => {
-    if (!navigator.geolocation) {
-      reject(new Error('Location is unavailable. Allow location, then save the site.'))
-      return
-    }
-    navigator.geolocation.getCurrentPosition(
-      (position) => resolve({ lat: position.coords.latitude, lon: position.coords.longitude }),
-      () => reject(new Error('Location is unavailable. Allow location, then save the site.')),
-      { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 },
-    )
-  })
 }

@@ -37,11 +37,11 @@ import { Wardrive } from '../native/drive'
 import { useScrollToSearch } from '../searchFocus'
 import type { AccessPoint, Fix } from '../types'
 import { readSitesPref, writeSitesFilter } from '../viewPrefs'
+import { SitePinEditor, useFreshSitePin } from './SitePinMap'
 
 export function SitesView({
   focusId = null,
   selectedId = null,
-  phone,
   accessPoints,
   dispositions,
   onDisposition,
@@ -68,6 +68,7 @@ export function SitesView({
   const [boundary, setBoundary] = useState<SiteBoundary | null>(null)
   const [creating, setCreating] = useState(false)
   const signedIn = Boolean(sessionToken())
+  const { pin, setPin, locating, error: locationError, retry } = useFreshSitePin(creating && !demo && signedIn)
   const site = sites.find((item) => item.id === selected) ?? null
   const points = useMemo(() => new Map(accessPointByBssid(accessPoints)), [accessPoints])
 
@@ -111,9 +112,11 @@ export function SitesView({
     setBusy(true)
     setError('')
     try {
-      const nextBoundary = boundary ?? (phone?.lat != null && phone.lon != null
-        ? { kind: 'radius' as const, lat: phone.lat, lon: phone.lon, radiusM }
-        : null)
+      const nextBoundary = boundary?.kind === 'walk'
+        ? boundary
+        : pin
+          ? { kind: 'radius' as const, lat: pin.lat, lon: pin.lon, radiusM }
+          : null
       const level = parseSiteFloor(floorText)
       const draft = asSiteDraft({ name, boundary: nextBoundary, claims: [], floor: level }, { requireFloor: true })
       if (!draft) throw new Error('Name the site, choose a floor from 1 to 200, and choose a radius or a walk')
@@ -156,7 +159,7 @@ export function SitesView({
       <h2>Sites</h2>
       <p>A site is the radius or walk you are responsible for, and the radios you claim there.</p>
       {demo && <p className="owned-help">Sample site. Nothing is saved.</p>}
-      {error && <p className="warn">{error}</p>}
+      {(error || (boundary?.kind !== 'walk' && locationError)) && <p className="warn">{error || locationError}</p>}
       {!demo && (
         creating ? (
           <div className="site-create">
@@ -189,13 +192,22 @@ export function SitesView({
               />
             </label>
             <button type="button" onClick={() => void useDrive()}>Use this drive</button>
-            <button type="button" onClick={() => void createSite()} disabled={busy || parseSiteFloor(floorText) == null}>{busy ? 'Saving…' : 'Save site'}</button>
-            <button type="button" onClick={() => setCreating(false)}>Cancel</button>
+            <button type="button" onClick={() => void createSite()} disabled={busy || parseSiteFloor(floorText) == null || (boundary?.kind !== 'walk' && pin == null)}>{busy ? 'Saving…' : 'Save site'}</button>
+            <button type="button" onClick={() => { setCreating(false); setBoundary(null) }}>Cancel</button>
             {boundary?.kind === 'walk' && <p className="owned-help">{boundaryLabel(boundary)} selected.</p>}
-            {boundary == null && phone?.lat != null && <p className="owned-help">Radius uses the current position.</p>}
+            {boundary?.kind !== 'walk' && (
+              <SitePinEditor
+                pin={pin}
+                radiusM={radiusM}
+                onPin={setPin}
+                locating={locating}
+                failed={Boolean(locationError)}
+                onRetry={retry}
+              />
+            )}
           </div>
         ) : (
-          <button type="button" onClick={() => setCreating(true)}>New site</button>
+          <button type="button" onClick={() => { setBoundary(null); setError(''); setCreating(true) }}>New site</button>
         )
       )}
       {sites.length === 0 && <p className="empty">No sites yet.</p>}

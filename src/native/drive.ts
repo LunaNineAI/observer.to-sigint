@@ -323,7 +323,7 @@ export const Wardrive: WardrivePlugin = desktop
   : registerPlugin<WardrivePlugin>('Wardrive', { web: () => new WardriveWeb() })
 
 export function promptLocation(): void {
-  void macBridge()?.promptLocation()
+  void macBridge()?.promptLocation().catch(() => undefined)
 }
 
 export function onDevice(): boolean {

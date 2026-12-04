@@ -1062,6 +1062,11 @@ th, td { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--bord
 .site-history summary { cursor: pointer; }
 .earlier-event { display: grid; gap: 6px; }
 .site-create, .claim-group, .disposition { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
+.site-create .site-pin-note { flex: 1 1 100%; margin: 0; }
+.site-create .site-pin-map { flex: 1 1 100%; width: 100%; height: 220px; }
+.site-create .map.site-pin-map.leaflet-container { height: 220px; }
+.site-create label { flex: 0 0 auto; }
+.site-create input[aria-label="Floor"] { width: 14rem; min-width: 14rem; }
 .site-create input, .disposition input, .claim-group select, .disposition select, .site-create input[type="number"] {
   background: var(--background);
   color: var(--text);
