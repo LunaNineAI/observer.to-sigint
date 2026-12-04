@@ -4,7 +4,9 @@ import {
   joinedSiteRadiusM,
   MIN_SITE_RADIUS_M,
   arrivalNotice,
+  asSiteAddress,
   asSiteDraft,
+  sitePostalProblem,
   bssidMayTakePlace,
   asClaims,
   asStoredSite,
@@ -582,6 +584,7 @@ assert.equal(joinedSiteDraft({
   device: { lat: 47.62, lon: -122.35 },
   baseline: 'wpa2',
 })?.name, 'Hidden network')
+assert.equal(joined?.address, undefined)
 assert.equal(asSiteDraft({
   name: 'Lab',
   boundary: office.boundary,
@@ -623,6 +626,78 @@ assert.equal(asStoredSite('old', {
   claims: [],
   floor: 'second',
 }), null)
+
+const typedAddress = {
+  kind: 'apartment',
+  street: '  15 South Ulster ',
+  unit: '4B',
+  city: 'Tulsa',
+  region: 'Oklahoma',
+  postal: '74103-1234',
+}
+assert.equal(asSiteDraft({
+  name: 'Lab',
+  boundary: office.boundary,
+  claims: [],
+  address: { ...typedAddress, unit: undefined },
+}), null)
+assert.equal(asSiteDraft({
+  name: 'Lab',
+  boundary: office.boundary,
+  claims: [],
+  address: { kind: 'house', street: '15 South Ulster', unit: '4B', city: 'Tulsa', region: 'OK', postal: '74103' },
+}), null)
+assert.equal(asSiteDraft({
+  name: 'Lab',
+  boundary: office.boundary,
+  claims: [],
+  address: { kind: 'house', street: '15 South Ulster', city: 'Tulsa', region: 'OK', postal: 'nope' },
+}), null)
+assert.equal(asSiteDraft({
+  name: 'Lab',
+  boundary: office.boundary,
+  claims: [],
+}, { requireAddress: true }), null)
+const parsedAddress = asSiteAddress(typedAddress)
+assert.equal(parsedAddress?.postal, '74103')
+assert.equal(parsedAddress?.region, 'OK')
+assert.equal(parsedAddress?.unit, '4B')
+assert.equal(parsedAddress?.street, '15 South Ulster')
+assert.equal(asSiteDraft({
+  name: 'Lab',
+  boundary: office.boundary,
+  claims: [],
+  address: typedAddress,
+})?.address?.kind, 'apartment')
+assert.equal(asStoredSite('old', {
+  name: 'Old',
+  boundary: office.boundary,
+  claims: [],
+  address: typedAddress,
+})?.address?.postal, '74103')
+assert.equal(asStoredSite('old', {
+  name: 'Old',
+  boundary: office.boundary,
+  claims: [],
+  address: { kind: 'house', street: '=1 Main', city: 'Tulsa', region: 'OK', postal: '74103' },
+}), null)
+assert.equal(sitePostalProblem(
+  { region: 'OK', postal: '73118' },
+  { countryCode: 'US', state: 'Oklahoma', postalCode: '73118-1234' },
+), null)
+assert.equal(sitePostalProblem(
+  { region: 'OK', postal: '73118' },
+  { countryCode: 'US', state: 'Texas', postalCode: '73118' },
+), 'state')
+assert.equal(sitePostalProblem(
+  { region: 'OK', postal: '73118' },
+  { countryCode: 'US', state: 'Oklahoma', postalCode: '73119' },
+), 'zip')
+assert.equal(sitePostalProblem(
+  { region: 'OK', postal: '73118' },
+  { countryCode: 'FR', state: 'Oklahoma', postalCode: '73118' },
+), 'country')
+assert.equal(sitePostalProblem({ region: 'OK', postal: '73118' }, null), 'unavailable')
 
 const home = { lat: 47.62, lon: -122.35 }
 const wing = [

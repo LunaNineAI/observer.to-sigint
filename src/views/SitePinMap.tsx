@@ -112,7 +112,7 @@ export function SitePinEditor({
       {pin && (
         <>
           <p className="owned-help site-pin-note">
-            The pin starts at the new GPS fix. Click the map to move it onto the access point.{note ? ` ${note}` : ''}
+            The pin starts at the new GPS fix. Click the map to move the site center.{note ? ` ${note}` : ''}
           </p>
           <SitePinMap pin={pin} radiusM={radiusM} onPin={onPin} />
         </>

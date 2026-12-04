@@ -1,5 +1,6 @@
 import { SAME_PLACE_M, sameRouter } from './accessPoints.js'
 import { haversineMeters } from './geo.js'
+import { isUnitedStates, stateCode, zipCode } from './places.js'
 import type { SecurityLabel } from './types.js'
 
 export const SITE_WALK_GAP_MS = 30 * 60 * 1000
@@ -19,6 +20,21 @@ export const MIN_WALK_EVERY_DAYS = 1
 export const MAX_WALK_EVERY_DAYS = 90
 export const MIN_SITE_FLOOR = 1
 export const MAX_SITE_FLOOR = 200
+export const MAX_SITE_STREET = 120
+export const MAX_SITE_CITY = 80
+export const MAX_SITE_UNIT = 16
+
+export type SitePlaceKind = 'house' | 'business' | 'apartment'
+export type SitePostalProblem = 'zip' | 'state' | 'country' | 'unavailable'
+
+export interface SiteAddress {
+  kind: SitePlaceKind
+  street: string
+  city: string
+  region: string
+  postal: string
+  unit?: string
+}
 
 export const SECURITY_RANK: Record<SecurityLabel, number> = {
   open: 0,
@@ -190,6 +206,7 @@ export interface SiteRecord {
   recordingSignConfirmedAt?: string | null
   countryCode?: string | null
   regionCode?: string | null
+  address?: SiteAddress
 }
 
 export interface SiteDraft {
@@ -199,6 +216,7 @@ export interface SiteDraft {
   advertiserClaims?: AdvertiserClaim[]
   floor?: number
   walkEveryDays?: number
+  address?: SiteAddress
 }
 
 export interface SecurityChange {
@@ -1577,9 +1595,9 @@ export function bssidMayTakePlace(
   return claims.some((claim) => claim.bssid?.trim().toLowerCase() === id)
 }
 
-export function asSiteDraft(value: unknown, options?: { requireFloor?: boolean }): SiteDraft | null {
+export function asSiteDraft(value: unknown, options?: { requireFloor?: boolean; requireAddress?: boolean }): SiteDraft | null {
   if (!value || typeof value !== 'object') return null
-  const record = value as { name?: unknown; boundary?: unknown; claims?: unknown; advertiserClaims?: unknown; walkEveryDays?: unknown; floor?: unknown }
+  const record = value as { name?: unknown; boundary?: unknown; claims?: unknown; advertiserClaims?: unknown; walkEveryDays?: unknown; floor?: unknown; address?: unknown }
   if (typeof record.name !== 'string') return null
   const name = record.name.trim()
   if (!name || name.length > MAX_SITE_NAME) return null
@@ -1588,7 +1606,10 @@ export function asSiteDraft(value: unknown, options?: { requireFloor?: boolean }
   if (!boundary || !claims) return null
   const floor = draftFloor(record.floor, options?.requireFloor === true)
   if (floor === null) return null
+  const address = draftAddress(record.address, options?.requireAddress === true)
+  if (address === null) return null
   const draft: SiteDraft = floor === undefined ? { name, boundary, claims } : { name, boundary, claims, floor }
+  if (address) draft.address = address
   if (Object.prototype.hasOwnProperty.call(record, 'advertiserClaims')) {
     const advertiserClaims = asAdvertiserClaims(record.advertiserClaims)
     if (!advertiserClaims) return null
@@ -1598,6 +1619,74 @@ export function asSiteDraft(value: unknown, options?: { requireFloor?: boolean }
   const every = walkEveryDays(record.walkEveryDays)
   if (every == null) return null
   return { ...draft, walkEveryDays: every }
+}
+
+const PLACE_KINDS = new Set<SitePlaceKind>(['house', 'business', 'apartment'])
+const SITE_LINE = /^[\p{L}\p{N}][\p{L}\p{N} .,'#/&()-]*$/u
+const SITE_UNIT = /^[\p{L}\p{N}][\p{L}\p{N} .#-]*$/u
+
+export function asSiteAddress(value: unknown): SiteAddress | null {
+  if (!value || typeof value !== 'object') return null
+  const record = value as { kind?: unknown; street?: unknown; city?: unknown; region?: unknown; postal?: unknown; unit?: unknown }
+  if (typeof record.kind !== 'string' || !PLACE_KINDS.has(record.kind as SitePlaceKind)) return null
+  const kind = record.kind as SitePlaceKind
+  const street = cleanSiteLine(record.street, MAX_SITE_STREET, SITE_LINE)
+  const city = cleanSiteLine(record.city, MAX_SITE_CITY, SITE_LINE)
+  const region = stateCode(typeof record.region === 'string' ? record.region : null)
+  const postal = zipCode(typeof record.postal === 'string' ? record.postal : null)
+  if (!street || !city || !region || !postal) return null
+  if (kind === 'apartment') {
+    const unit = cleanSiteLine(record.unit, MAX_SITE_UNIT, SITE_UNIT)
+    if (!unit) return null
+    return { kind, street, city, region, postal, unit }
+  }
+  if (record.unit != null && record.unit !== '') return null
+  return { kind, street, city, region, postal }
+}
+
+export function siteAddressLabel(address: SiteAddress): string {
+  const place = address.kind === 'house' ? 'House' : address.kind === 'business' ? 'Business' : 'Apartment'
+  const street = address.unit ? `${address.street}, ${address.unit}` : address.street
+  return `${place}. ${street}, ${address.city}, ${address.region} ${address.postal}`
+}
+
+export function sitePostalProblem(
+  address: Pick<SiteAddress, 'region' | 'postal'>,
+  lookedUp: { countryCode?: string | null; state?: string | null; postalCode?: string | null } | null | undefined,
+): SitePostalProblem | null {
+  if (!lookedUp) return 'unavailable'
+  const country = typeof lookedUp.countryCode === 'string' ? lookedUp.countryCode : null
+  const state = typeof lookedUp.state === 'string' ? lookedUp.state : null
+  const postal = typeof lookedUp.postalCode === 'string' ? lookedUp.postalCode : null
+  if (!country && !state && !postal) return 'unavailable'
+  if (!isUnitedStates(country)) return 'country'
+  const region = stateCode(state)
+  if (!region) return 'unavailable'
+  if (region !== address.region) return 'state'
+  const zip = zipCode(postal)
+  if (!zip) return 'unavailable'
+  if (zip !== address.postal) return 'zip'
+  return null
+}
+
+export function sitePostalProblemMessage(problem: SitePostalProblem): string {
+  if (problem === 'zip') return 'That ZIP is not the ZIP at this pin. Move the pin or correct the ZIP.'
+  if (problem === 'state') return 'That state is not the state at this pin.'
+  if (problem === 'country') return 'That pin is not in the United States.'
+  return 'The ZIP could not be checked against this pin. Try again.'
+}
+
+function cleanSiteLine(value: unknown, max: number, pattern: RegExp): string | null {
+  if (typeof value !== 'string') return null
+  if (/[\u0000-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2066-\u2069]/.test(value)) return null
+  const text = value.replace(/\s+/g, ' ').trim()
+  if (!text || text.length > max || /^[=+@]/.test(text) || !pattern.test(text)) return null
+  return text
+}
+
+function draftAddress(value: unknown, required: boolean): SiteAddress | undefined | null {
+  if (value == null || value === '') return required ? null : undefined
+  return asSiteAddress(value)
 }
 
 function asAdvertiserClaims(value: unknown): AdvertiserClaim[] | null {
@@ -1766,8 +1855,8 @@ function asEvent(value: unknown): SiteEvent | null {
 
 export function asStoredSite(id: string, value: unknown): SiteRecord | null {
   if (!value || typeof value !== 'object') return null
-  const record = value as { name?: unknown; boundary?: unknown; claims?: unknown; advertiserClaims?: unknown; walkEveryDays?: unknown; floor?: unknown; lastWalk?: unknown; radios?: unknown; events?: unknown }
-  const draftInput: { name?: unknown; boundary?: unknown; claims?: unknown; advertiserClaims?: unknown; walkEveryDays?: unknown; floor?: unknown } = {
+  const record = value as { name?: unknown; boundary?: unknown; claims?: unknown; advertiserClaims?: unknown; walkEveryDays?: unknown; floor?: unknown; address?: unknown; lastWalk?: unknown; radios?: unknown; events?: unknown }
+  const draftInput: { name?: unknown; boundary?: unknown; claims?: unknown; advertiserClaims?: unknown; walkEveryDays?: unknown; floor?: unknown; address?: unknown } = {
     name: record.name,
     boundary: record.boundary,
     claims: record.claims,
@@ -1775,6 +1864,7 @@ export function asStoredSite(id: string, value: unknown): SiteRecord | null {
     floor: record.floor,
   }
   if (Object.prototype.hasOwnProperty.call(value, 'advertiserClaims')) draftInput.advertiserClaims = record.advertiserClaims
+  if (Object.prototype.hasOwnProperty.call(value, 'address')) draftInput.address = record.address
   const draft = asSiteDraft(draftInput)
   if (!draft) return null
   const radios = asRadios(record.radios)

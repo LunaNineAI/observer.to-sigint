@@ -6,6 +6,9 @@ import {
   eligibleBluetooth,
   eligibleWifi,
   joinedChoice,
+  joinedNetworkDecision,
+  latestHeardNetworks,
+  latestScanFix,
   rotatingBluetoothAddresses,
   scanOffer,
   solveAnchor,
@@ -131,6 +134,55 @@ assert.equal(joinedChoice(offer?.networks ?? [], { ssid: '"Lobby"', bssid: '' })
 assert.equal(joinedChoice(offer?.networks ?? [], { ssid: 'cafe', bssid: 'aa:bb:cc:dd:ee:99' }), target)
 assert.equal(joinedChoice(offer?.networks ?? [], { ssid: '<unknown ssid>', bssid: '' }), null)
 assert.equal(joinedChoice(offer?.networks ?? [], null), null)
+
+const heard = offer?.networks ?? []
+const byBssid = joinedNetworkDecision(heard, { ssid: 'Home', bssid: 'AA:BB:CC:DD:EE:11' })
+assert.equal(byBssid.ask, false)
+assert.equal(byBssid.selected?.bssid, 'aa:bb:cc:dd:ee:11')
+assert.equal(byBssid.selected?.ssid, 'Home')
+assert.equal(byBssid.selected?.rssi, -40)
+const byRadio = joinedNetworkDecision(heard, { ssid: '', bssid: target })
+assert.equal(byRadio.selected?.ssid, 'Cafe')
+assert.equal(byRadio.ask, false)
+const outside = joinedNetworkDecision(heard, { ssid: 'Home', bssid: 'aa:bb:cc:dd:ee:99' })
+assert.equal(outside.selected?.bssid, 'aa:bb:cc:dd:ee:99')
+assert.equal(outside.selected?.ssid, 'Home')
+assert.equal(outside.ask, false)
+const unique = joinedNetworkDecision(heard, { ssid: 'Cafe', bssid: '02:00:00:00:00:00' })
+assert.equal(unique.selected?.bssid, target)
+assert.equal(unique.ask, false)
+assert.equal(unique.ambiguousName, false)
+const several = joinedNetworkDecision([
+  { bssid: target, ssid: 'Cafe', rssi: -70 },
+  { bssid: 'aa:bb:cc:dd:ee:12', ssid: 'cafe', rssi: -50 },
+  { bssid: 'aa:bb:cc:dd:ee:11', ssid: 'Lobby', rssi: -40 },
+], { ssid: 'Cafe', bssid: '00:00:00:00:00:00' })
+assert.equal(several.selected, null)
+assert.equal(several.ask, true)
+assert.equal(several.ambiguousName, true)
+assert.deepEqual(several.choices.map((network) => network.bssid), ['aa:bb:cc:dd:ee:12', target])
+const namedMissing = joinedNetworkDecision(heard, { ssid: 'Home', bssid: '' })
+assert.equal(namedMissing.selected, null)
+assert.equal(namedMissing.unheardSsid, 'Home')
+assert.equal(namedMissing.ask, true)
+assert.equal(namedMissing.choices.length, 2)
+const askHeard = joinedNetworkDecision(heard, null)
+assert.equal(askHeard.selected, null)
+assert.equal(askHeard.ask, true)
+assert.equal(askHeard.choices[0]?.ssid, 'Lobby')
+const none = joinedNetworkDecision([], null)
+assert.equal(none.selected, null)
+assert.equal(none.ask, false)
+assert.equal(none.choices.length, 0)
+assert.equal(none.unheardSsid, null)
+const unheardOnly = joinedNetworkDecision([], { ssid: '"Cafe"', bssid: '02:00:00:00:00:00' })
+assert.equal(unheardOnly.unheardSsid, 'Cafe')
+assert.equal(unheardOnly.ask, false)
+assert.equal(latestHeardNetworks([
+  { networks: [{ bssid: 'AA:BB:CC:DD:EE:11', ssid: 'Lobby', rssi: -40 }] },
+])[0]?.bssid, 'aa:bb:cc:dd:ee:11')
+assert.equal(latestScanFix([{ observedAt: '2026-11-30T18:00:00.000Z', lat: null, lon: null }]), null)
+assert.equal(latestScanFix([{ observedAt: '2026-11-30T18:00:00.000Z', lat: 1, lon: 2 }])?.observedAt, '2026-11-30T18:00:00.000Z')
 
 assert.deepEqual(anchorDraft({ status: 'skipped', ssid: 'Cafe' }), { status: 'skipped' })
 const placed = anchorDraft({ status: 'placed', ssid: ' Cafe ', bssid: 'AA:BB:CC:DD:EE:01', lat: pin.lat, lon: pin.lon })

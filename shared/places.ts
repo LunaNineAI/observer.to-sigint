@@ -54,6 +54,15 @@ const STATE_CODES: Record<string, string> = {
 
 const CODES = new Set(Object.values(STATE_CODES))
 
+export function unitedStateOptions(): { code: string; name: string }[] {
+  return Object.entries(STATE_CODES)
+    .map(([name, code]) => ({
+      code,
+      name: name.replace(/(^|\s)[a-z]/g, (letter) => letter.toUpperCase()).replace(/\bOf\b/g, 'of'),
+    }))
+    .sort((left, right) => left.name.localeCompare(right.name))
+}
+
 export function isUnitedStates(countryCode: string | null | undefined): boolean {
   return countryCode?.trim().toUpperCase() === 'US'
 }

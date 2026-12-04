@@ -199,6 +199,40 @@ function deviceDraft(body: { deviceLat?: unknown; deviceLon?: unknown; deviceObs
   return { deviceLat: point.lat, deviceLon: point.lon, deviceObservedAt: observed || null }
 }
 
+function collectHeard(networks: { bssid: string; ssid: string; rssi: number }[]): HeardNetwork[] {
+  const found = new Map<string, HeardNetwork>()
+  for (const network of networks) {
+    const bssid = network.bssid?.trim().toLowerCase() ?? ''
+    if (!BSSID.test(bssid) || !Number.isFinite(network.rssi)) continue
+    const current = found.get(bssid)
+    if (!current || network.rssi > current.rssi) {
+      found.set(bssid, { bssid, ssid: (network.ssid ?? '').trim().slice(0, 64), rssi: network.rssi })
+    }
+  }
+  return [...found.values()].sort((a, b) => b.rssi - a.rssi || a.bssid.localeCompare(b.bssid))
+}
+
+export function latestHeardNetworks(history: { networks: { bssid: string; ssid: string; rssi: number }[] }[]): HeardNetwork[] {
+  for (let index = history.length - 1; index >= 0; index -= 1) {
+    const networks = collectHeard(history[index]?.networks ?? [])
+    if (networks.length > 0) return networks
+  }
+  return []
+}
+
+export function latestScanFix(history: {
+  observedAt: string
+  lat: number | null
+  lon: number | null
+}[]): { lat: number; lon: number; observedAt: string } | null {
+  for (let index = history.length - 1; index >= 0; index -= 1) {
+    const ping = history[index]
+    if (ping.lat == null || ping.lon == null || !inRange(ping.lat, ping.lon)) continue
+    return { lat: ping.lat, lon: ping.lon, observedAt: ping.observedAt }
+  }
+  return null
+}
+
 export function scanOffer(history: {
   observedAt: string
   lat: number | null
@@ -207,23 +241,10 @@ export function scanOffer(history: {
 }[]): ScanOffer | null {
   for (let index = history.length - 1; index >= 0; index -= 1) {
     const ping = history[index]
-    if (ping.lat == null || ping.lon == null || !Number.isFinite(ping.lat) || !Number.isFinite(ping.lon)) continue
-    const networks = new Map<string, HeardNetwork>()
-    for (const network of ping.networks) {
-      const bssid = network.bssid?.trim().toLowerCase() ?? ''
-      if (!BSSID.test(bssid) || !Number.isFinite(network.rssi)) continue
-      const current = networks.get(bssid)
-      if (!current || network.rssi > current.rssi) {
-        networks.set(bssid, { bssid, ssid: (network.ssid ?? '').trim().slice(0, 64), rssi: network.rssi })
-      }
-    }
-    if (networks.size === 0) continue
-    return {
-      lat: ping.lat,
-      lon: ping.lon,
-      observedAt: ping.observedAt,
-      networks: [...networks.values()].sort((a, b) => b.rssi - a.rssi || a.bssid.localeCompare(b.bssid)),
-    }
+    if (ping.lat == null || ping.lon == null || !inRange(ping.lat, ping.lon)) continue
+    const networks = collectHeard(ping.networks)
+    if (networks.length === 0) continue
+    return { lat: ping.lat, lon: ping.lon, observedAt: ping.observedAt, networks }
   }
   return null
 }
@@ -242,8 +263,8 @@ export function joinedChoice(
   joined: { ssid?: string | null; bssid?: string | null } | null,
 ): string | null {
   if (!joined || networks.length === 0) return null
-  const bssid = joined.bssid?.trim().toLowerCase() ?? ''
-  if (BSSID.test(bssid) && !REDACTED_BSSID.has(bssid)) {
+  const bssid = realBssid(joined.bssid)
+  if (bssid) {
     const match = networks.find((network) => network.bssid.toLowerCase() === bssid)
     if (match) return match.bssid
   }
@@ -253,6 +274,63 @@ export function joinedChoice(
   if (exact) return exact.bssid
   const folded = name.toLocaleLowerCase()
   return networks.find((network) => network.ssid.toLocaleLowerCase() === folded)?.bssid ?? null
+}
+
+export interface NetworkChoice {
+  bssid: string
+  ssid: string
+  rssi: number | null
+}
+
+export interface NetworkDecision {
+  selected: NetworkChoice | null
+  choices: HeardNetwork[]
+  unheardSsid: string | null
+  ask: boolean
+  ambiguousName: boolean
+}
+
+function realBssid(value: string | null | undefined): string | null {
+  const bssid = value?.trim().toLowerCase() ?? ''
+  if (!BSSID.test(bssid) || REDACTED_BSSID.has(bssid)) return null
+  return bssid
+}
+
+function sameNetworkName(ssid: string, name: string): boolean {
+  return ssid === name || ssid.toLocaleLowerCase() === name.toLocaleLowerCase()
+}
+
+export function joinedNetworkDecision(
+  networks: HeardNetwork[],
+  joined: { ssid?: string | null; bssid?: string | null } | null,
+): NetworkDecision {
+  const choices = collectHeard(networks)
+  const bssid = realBssid(joined?.bssid)
+  if (bssid) {
+    const heard = choices.find((network) => network.bssid === bssid)
+    return {
+      selected: { bssid, ssid: joinedSsid(joined?.ssid) || heard?.ssid || '', rssi: heard?.rssi ?? null },
+      choices,
+      unheardSsid: null,
+      ask: false,
+      ambiguousName: false,
+    }
+  }
+  const name = joinedSsid(joined?.ssid)
+  if (name) {
+    const matches = choices.filter((network) => sameNetworkName(network.ssid, name))
+    if (matches.length === 1) {
+      return { selected: matches[0], choices, unheardSsid: null, ask: false, ambiguousName: false }
+    }
+    if (matches.length > 1) {
+      return { selected: null, choices: matches, unheardSsid: null, ask: true, ambiguousName: true }
+    }
+    return { selected: null, choices, unheardSsid: name, ask: choices.length > 0, ambiguousName: false }
+  }
+  if (choices.length === 0) {
+    return { selected: null, choices, unheardSsid: null, ask: false, ambiguousName: false }
+  }
+  return { selected: null, choices, unheardSsid: null, ask: true, ambiguousName: false }
 }
 
 export function eligibleWifi(bssid: string, anchorBssid: string): boolean {

@@ -2,7 +2,6 @@ import { FormEvent, useEffect, useRef, useState } from 'react'
 import type { AccountScore } from '../shared/score'
 import { api, type Account } from './api'
 import { AccountProfileForm } from './AccountProfileForm'
-import { AccountProfiles } from './AccountProfiles'
 import { track } from './analytics'
 import { isDemoMode } from './demo'
 import { clearSession, sessionToken } from './session'
@@ -93,7 +92,6 @@ export function AccountBar({ account: incoming }: { account: Account }) {
   const [current, setCurrent] = useState<string | null>(null)
   const [observationDays, setObservationDays] = useState(90)
   const [open, setOpen] = useState(false)
-  const [profilesOpen, setProfilesOpen] = useState(false)
   const [profileOpen, setProfileOpen] = useState(false)
   const staff = isCompEmail(account.email) && !isDemoMode()
   const canManage = account.alerts.portal
@@ -192,7 +190,6 @@ export function AccountBar({ account: incoming }: { account: Account }) {
         <span>{plan}</span>
         {score && !isDemoMode() && <span>{score.points} points · {score.title}</span>}
         {staff && <button type="button" onClick={() => void openAnalytics()}>Analytics</button>}
-        {staff && <button type="button" onClick={() => setProfilesOpen(true)}>Accounts</button>}
         {!isDemoMode() && <button type="button" onClick={() => setProfileOpen((value) => !value)}>Profile</button>}
         <button type="button" aria-expanded={open} aria-controls="account-panel" onClick={() => setOpen((value) => !value)}>Account</button>
         <button type="button" onClick={() => void signOut()}>Sign out</button>
@@ -246,7 +243,6 @@ export function AccountBar({ account: incoming }: { account: Account }) {
           />
         </section>
       )}
-      {profilesOpen && <AccountProfiles onClose={() => setProfilesOpen(false)} />}
     </div>
   )
 }

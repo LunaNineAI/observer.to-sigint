@@ -6,11 +6,13 @@ import {
   asSiteDraft,
   boundaryLabel,
   parseSiteFloor,
+  siteAddressLabel,
   type SiteRecord,
 } from '../../shared/sites'
 import { api, type Account, type Workspace } from '../api'
 import { track } from '../analytics'
 import { operableWorkspaces, storedWorkspaceId, writeWorkspace } from '../workspace'
+import { emptySiteAddressInput, siteAddressFromInput, SiteAddressFields, type SiteAddressInput } from './SiteAddressFields'
 import { LOCATION_UNAVAILABLE, SitePinEditor, useFreshSitePin } from './SitePinMap'
 
 export function SiteLaunch({
@@ -30,6 +32,7 @@ export function SiteLaunch({
   const [creating, setCreating] = useState(false)
   const [name, setName] = useState('')
   const [floorText, setFloorText] = useState('')
+  const [address, setAddress] = useState<SiteAddressInput>(emptySiteAddressInput)
   const [radiusM, setRadiusM] = useState(DEFAULT_SITE_RADIUS_M)
   const [notice, setNotice] = useState(false)
   const [error, setError] = useState('')
@@ -37,7 +40,9 @@ export function SiteLaunch({
   const { pin, setPin, locating, error: locationError, retry } = useFreshSitePin(creating)
   const site = sites.find((item) => item.id === selected) ?? null
   const floor = parseSiteFloor(floorText)
+  const enteredAddress = siteAddressFromInput(address)
   const needsFloor = creating || (site != null && site.floor == null)
+  const needsAddress = creating || (site != null && site.address == null)
 
   useEffect(() => {
     writeWorkspace(account.id, workspaceId)
@@ -59,6 +64,7 @@ export function SiteLaunch({
   useEffect(() => {
     if (!site || creating) return
     setFloorText(site.floor == null ? '' : String(site.floor))
+    setAddress(emptySiteAddressInput())
     setNotice(Boolean(site.recordingSignConfirmedAt))
   }, [site, creating])
 
@@ -69,6 +75,7 @@ export function SiteLaunch({
     setCreating(false)
     setName('')
     setFloorText('')
+    setAddress(emptySiteAddressInput())
     setNotice(false)
     setWorkspaceId(id)
   }
@@ -86,11 +93,12 @@ export function SiteLaunch({
           boundary: { kind: 'radius', lat: pin.lat, lon: pin.lon, radiusM },
           claims: [],
           floor,
-        }, { requireFloor: true })
-        if (!draft) throw new Error('Name the site, choose a floor from 1 to 200, and choose a radius')
+          address: enteredAddress,
+        }, { requireFloor: true, requireAddress: true })
+        if (!draft) throw new Error('Name the site, choose a floor from 1 to 200, and enter the address')
         saved = await api.createSite(draft)
         track('site_created')
-      } else if (saved.floor == null || (floor != null && floor !== saved.floor)) {
+      } else if (saved.floor == null || (floor != null && floor !== saved.floor) || saved.address == null) {
         const draft = asSiteDraft({
           name: saved.name,
           boundary: saved.boundary,
@@ -98,8 +106,9 @@ export function SiteLaunch({
           advertiserClaims: saved.advertiserClaims,
           walkEveryDays: saved.walkEveryDays,
           floor,
-        }, { requireFloor: true })
-        if (!draft) throw new Error('Choose a floor from 1 to 200')
+          ...(saved.address == null ? { address: enteredAddress } : {}),
+        }, { requireFloor: true, requireAddress: saved.address == null })
+        if (!draft) throw new Error(saved.address == null ? 'Enter the address' : 'Choose a floor from 1 to 200')
         saved = await api.updateSite(saved.id, draft)
       }
       if (notice !== Boolean(saved.recordingSignConfirmedAt)) {
@@ -115,8 +124,8 @@ export function SiteLaunch({
   }
 
   const ready = creating
-    ? name.trim().length > 0 && floor != null && pin != null && radiusM >= MIN_SITE_RADIUS_M && radiusM <= MAX_SITE_RADIUS_M
-    : site != null && (!needsFloor || floor != null)
+    ? name.trim().length > 0 && floor != null && enteredAddress != null && pin != null && radiusM >= MIN_SITE_RADIUS_M && radiusM <= MAX_SITE_RADIUS_M
+    : site != null && (!needsFloor || floor != null) && (!needsAddress || enteredAddress != null)
   const shownError = error || locationError
 
   return (
@@ -142,12 +151,12 @@ export function SiteLaunch({
               {item.name}
             </button>
           ))}
-          <button type="button" onClick={() => { setCreating(true); setName(''); setFloorText(''); setNotice(false); setError('') }}>New site</button>
+          <button type="button" onClick={() => { setCreating(true); setName(''); setFloorText(''); setAddress(emptySiteAddressInput()); setNotice(false); setError('') }}>New site</button>
         </div>
       )}
       {site && !creating && (
         <div>
-          <p>{site.floor == null ? 'Floor not set.' : `Floor ${site.floor}.`} {boundaryLabel(site.boundary)}.</p>
+          <p>{site.floor == null ? 'Floor not set.' : `Floor ${site.floor}.`} {site.address ? `${siteAddressLabel(site.address)}.` : 'Address not set.'} {boundaryLabel(site.boundary)}.</p>
           {site.floor == null && (
             <label>
               Floor
@@ -163,6 +172,7 @@ export function SiteLaunch({
               />
             </label>
           )}
+          {site.address == null && <SiteAddressFields value={address} onChange={setAddress} />}
         </div>
       )}
       {creating && (
@@ -181,6 +191,7 @@ export function SiteLaunch({
               onChange={(event) => setFloorText(event.target.value)}
             />
           </label>
+          <SiteAddressFields value={address} onChange={setAddress} />
           <label>
             Radius
             <input

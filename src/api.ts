@@ -162,10 +162,6 @@ export const api = {
     const body = await request('/api/analytics/open').then((response) => response.json() as Promise<{ url: string }>)
     return body.url
   },
-  adminProfiles: async (): Promise<{ id: string; email: string; createdAt: string; plan: string; status: string; profile: Account['profile'] }[]> => {
-    const body = await request('/api/admin/profiles').then((response) => response.json() as Promise<{ profiles: { id: string; email: string; createdAt: string; plan: string; status: string; profile: Account['profile'] }[] }>)
-    return body.profiles
-  },
   requestLink: (email: string, client?: 'mac' | 'android'): Promise<void> =>
     request('/api/auth/request', {
       method: 'POST',

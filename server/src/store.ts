@@ -70,7 +70,6 @@ import { lookupPlaceParts, type PlaceParts } from './geocode.js'
 import { readScore } from './scores.js'
 import {
   acceptLegal,
-  adminProfiles,
   consentFor,
   deleteUser,
   ownedConsentFor,
@@ -1742,10 +1741,6 @@ export class Store {
 
   async anchorScans(userId: string, siteId: string) {
     return recentAnchorScans(this.db, userId, siteId)
-  }
-
-  async adminProfiles() {
-    return adminProfiles(this.db)
   }
 
   async issueAnalyticsCode(userId: string): Promise<string> {

@@ -1,5 +1,4 @@
 import type pg from 'pg'
-import { entitledPlan } from './comp.js'
 import { bssidHmac, decryptJson, encryptJson } from './crypto.js'
 import { consentMatches, isAdult } from '../../shared/legal.js'
 import { asAccountProfile, type AccountProfile } from '../../shared/profile.js'
@@ -587,59 +586,5 @@ function storedAnchor(value: unknown): StoredAnchor {
     deviceObservedAt: draft.deviceObservedAt ?? null,
     placedAt: body.placedAt,
   }
-}
-
-export interface AdminProfileRow {
-  id: string
-  email: string
-  createdAt: string
-  plan: string
-  status: string
-  profile: AccountProfile | null
-}
-
-export async function adminProfiles(db: Db): Promise<AdminProfileRow[]> {
-  const result = await db.query<{
-    id: string
-    email_payload: Buffer
-    email_nonce: Buffer
-    profile_payload: Buffer | null
-    profile_nonce: Buffer | null
-    profile_completed_at: Date | null
-    created_at: Date
-    status: string | null
-    plan: string | null
-    seat_quantity: number | null
-  }>(
-    `SELECT users.id,
-            users.email_payload,
-            users.email_nonce,
-            users.profile_payload,
-            users.profile_nonce,
-            users.profile_completed_at,
-            users.created_at,
-            subscriptions.status,
-            subscriptions.plan,
-            subscriptions.seat_quantity
-     FROM users
-     LEFT JOIN subscriptions ON subscriptions.user_id = users.id
-     ORDER BY users.created_at DESC
-     LIMIT 500`,
-  )
-  return result.rows.map((row) => {
-    const email = decryptJson<string>(row.email_payload, row.email_nonce)
-    const entitled = entitledPlan(email, row.status, row.plan, row.seat_quantity)
-    const profile = row.profile_payload && row.profile_nonce && row.profile_completed_at
-      ? asAccountProfile(decryptJson<unknown>(row.profile_payload, row.profile_nonce))
-      : null
-    return {
-      id: row.id,
-      email,
-      createdAt: row.created_at.toISOString(),
-      plan: entitled.plan,
-      status: entitled.status,
-      profile,
-    }
-  })
 }
 

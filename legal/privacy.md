@@ -1,7 +1,7 @@
 # Privacy Policy
 
 Last updated: 3 December 2026
-Version: 2026-12-03.4
+Version: 2026-12-03.6
 
 This policy explains what Observer.to stores, who can see it, and how to delete it. It covers the Mac app, the Android app, the website, and the account API. Read it with the Terms of Service. You must accept the current version of both before an app opens your data or the website shows stored data.
 
@@ -21,7 +21,7 @@ The public marketing pages and the Terms and Privacy Policy can be read without 
 - Billing identifiers from Stripe if you start a subscription. Observer.to does not store a full card number.
 - A session row for each sign-in: a client label such as Web, Mac, or Android, and the time it was created and last used. The row stays active only while that app is open or a browser tab is checking in. Quitting the app, closing the last tab, or a few minutes without a check-in revokes it. You can also revoke a session. Sign-out everywhere rejects tokens issued before that moment. For the Pro owner and each operator, that row also keeps the network address of the session while it is open, so the account stays on one device and one network. The address is removed when the session ends. It is not stored for a viewer session or a free session, and it is not sent to analytics.
 - An account-owner profile, completed once for that login, including an account invited into a workspace. It asks for first name, last name, and title. It shows the email and date of birth already stored, and those two values are not written again. It asks for the company, an optional company website, the industry, and the company size. It asks how you plan to use Observer: the primary use, whose places, how many places in the next year, and an optional written plan of at most 500 characters. LinkedIn and X are optional. You can open the profile again from the account bar to correct the business or the plan.
-- The Wi-Fi network you identify as the one this device is joined to: the network name, the BSSID, and the coordinates you confirm on the map. You also confirm where this device is. Both pins are stored on the account. The device pin is used as this device's position for the scan from that moment. When the map opens, Observer.to can calculate an estimate for another access point, or for a Bluetooth advertiser that keeps a stable name, using this device, that pin, and a phone scan from the same place. The estimate includes an uncertainty radius. It is calculated from scans already stored for the account. It is not an exact coordinate, and it is not kept as a separate trail.
+- The Wi-Fi network you identify as the one this device is joined to: the network name, the BSSID, and the access-point coordinates you confirm on the map. When this device has a GPS fix at that moment, that fix is stored as this device's position and is used for the scan from that moment. When the map opens, Observer.to can calculate an estimate for another access point, or for a Bluetooth advertiser that keeps a stable name, using this device, that access point, and a phone scan from the same place. The estimate includes an uncertainty radius. It is calculated from scans already stored for the account. It is not an exact coordinate, and it is not kept as a separate trail.
 
 ## 3. Information collected from the device you use
 
@@ -53,7 +53,7 @@ Names you give to radios are stored on the account so they follow you to the web
 
 ## 4. Place fields
 
-When a drive has coordinates, the server may ask Nominatim, a public OpenStreetMap service, for a place description, and Open-Meteo for ground elevation. Your account stores the country, region, locality, and postal code Nominatim returns, so you can filter your own map. A United States result is still stored as a state and ZIP. Older rows that have only a city, state, and ZIP stay searchable as United States places.
+When a drive has coordinates, the server may ask Nominatim, a public OpenStreetMap service, for a place description, and Open-Meteo for ground elevation. Your account stores the country, region, locality, and postal code Nominatim returns, so you can filter your own map. A United States result is still stored as a state and ZIP. Older rows that have only a city, state, and ZIP stay searchable as United States places. A site stores the place type and the address you type, and Nominatim still receives only the pin when that ZIP and state are checked.
 
 Place text is about the location of a public beacon your account heard. It is not a profile of a person. The country code advertised by a Wi-Fi radio is not this place.
 
@@ -85,7 +85,7 @@ This section is the usage and privacy policy for plate text stored for a Califor
 
 You can, when you are signed in and you have accepted the current documents. A member of a workspace can see the sites, scans, and findings in that workspace, according to their role. A viewer can read and download the PCI PDF. An operator can walk, edit claims, and set dispositions. The owner manages billing, invites, and deletion.
 
-People who operate the service can access the database to run and protect it. They do not use one account's records to answer another account. The camera-aim check is the company access to a field of view, and it is limited to the current still of one camera. A suspension for suspected stalking keeps an internal reason. That reason is not sent to law enforcement and is not published. Disclosure of account contents to a governmental entity happens only for a warrant covering the account and the categories named in it. A preservation hold keeps the named categories from deletion and does not send them. The analytics dashboard, and the list of account profiles, are limited to the three operating accounts. That list is the profile: the email, the plan, when the account was created, and the profile fields. It is not another account's scans, sites, radios, or questions.
+People who operate the service can access the database to run and protect it. They do not use one account's records to answer another account. The camera-aim check is the company access to a field of view, and it is limited to the current still of one camera. A suspension for suspected stalking keeps an internal reason. That reason is not sent to law enforcement and is not published. Disclosure of account contents to a governmental entity happens only for a warrant covering the account and the categories named in it. A preservation hold keeps the named categories from deletion and does not send them. A signed-in session sees only its own account. The analytics dashboard is limited to the three operating accounts.
 
 Observer.to runs its own cookieless analytics at analytics.observer.to. That service is first-party infrastructure on Observer.to. It is not an additional processor.
 

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { groupAccessPoints } from '../shared/accessPoints'
 import { catalogAccessPointId, heardPresence, newlyHeard, presenceKey } from '../shared/presence'
-import { arrivalNotice, asSiteDraft, boundaryCenter, DEFAULT_SITE_RADIUS_M, joinedSiteDraft, pointInSite, siteClaimingBssid, siteRadiusFromBuilding, type SiteRecord, type SiteWalk } from '../shared/sites'
+import { arrivalNotice, asSiteDraft, boundaryCenter, DEFAULT_SITE_RADIUS_M, pointInSite, siteClaimingBssid, siteRadiusFromBuilding, type SiteRecord, type SiteWalk } from '../shared/sites'
 import { ringContains, type BuildingFootprint } from '../shared/building'
 import type { Disposition, DispositionKind, DispositionStatus } from '../shared/disposition'
 import { useLabels } from './labels'
@@ -15,7 +15,7 @@ import { demoSite } from './demoData'
 import { sessionToken } from './session'
 import { useSessionPresence } from './sessionPresence'
 import { loadView, type RefreshMode } from './localCatalog'
-import { groupSearchHits, searchNeedle, siteSearchId, type SearchHit, type SearchTab } from '../shared/search'
+import { groupSearchHits, searchNeedle, type SearchHit, type SearchTab } from '../shared/search'
 import { SearchBar } from './SearchBar'
 import { catalogSearchHits, loadAccountHits, loadMacHits } from './searchIndex'
 import { subscribeSearchMemory } from './searchMemory'
@@ -33,7 +33,7 @@ import { isViewerOnly, storedWorkspaceId } from './workspace'
 import { HostScan } from './views/HostScan'
 import { MacSecurity } from './views/MacSecurity'
 import { AnchorPrompt } from './AnchorPrompt'
-import { scanOffer, unsetAnchor, type StoredAnchor } from '../shared/anchor'
+import { unsetAnchor, type StoredAnchor } from '../shared/anchor'
 import { writeMapCamera } from './viewPrefs'
 
 type Tab = SearchTab | 'record'
@@ -208,13 +208,13 @@ export function App() {
     }
   }, [gateOpen])
   const anchorAsked = useRef(false)
-  const anchorOffer = useMemo(() => scanOffer(range?.history ?? []), [range])
   useEffect(() => {
     if (demo || !sessionToken()) return
     let stop = false
     const siteId = sessionSite?.id
     if (!siteId) {
       setAnchor(unsetAnchor())
+      setAnchorOpen(false)
       return
     }
     void api.anchor(siteId).then((next) => {
@@ -223,11 +223,11 @@ export function App() {
     return () => { stop = true }
   }, [demo, sessionSite?.id])
   useEffect(() => {
-    if (demo || embed || !anchor || anchor.status !== 'unset' || !anchorOffer || anchorAsked.current) return
+    if (demo || embed || !sessionSite || !anchor || anchor.status !== 'unset' || anchorAsked.current) return
     anchorAsked.current = true
     setAnchorRequired(true)
     setAnchorOpen(true)
-  }, [demo, embed, anchor, anchorOffer])
+  }, [demo, embed, sessionSite, anchor])
   const anchorLat = map?.anchor?.lat
   const anchorLon = map?.anchor?.lon
   const anchorBssid = map?.anchor?.bssid
@@ -645,48 +645,27 @@ export function App() {
     }
   }
 
-  async function saveJoinedSite(placed: StoredAnchor, floor: number | null) {
-    if (placed.status !== 'placed' || placed.lat == null || placed.lon == null || placed.deviceLat == null || placed.deviceLon == null || !placed.bssid) return
+  async function claimJoinedRadio(site: SiteRecord, placed: StoredAnchor) {
+    if (placed.status !== 'placed' || !placed.bssid) return
+    if (sessionSiteRef.current?.id !== site.id) return
     const bssid = placed.bssid.toLowerCase()
+    if (site.claims.some((claim) => claim.bssid?.toLowerCase() === bssid)) return
     const network = map?.networks.find((item) => item.bssid.toLowerCase() === bssid)
-    const draft = joinedSiteDraft({
-      ssid: placed.ssid ?? '',
-      bssid,
-      ap: { lat: placed.lat, lon: placed.lon },
-      device: { lat: placed.deviceLat, lon: placed.deviceLon },
-      baseline: network?.security ?? 'open',
-      floor,
+    const draft = asSiteDraft({
+      name: site.name,
+      boundary: site.boundary,
+      claims: [...site.claims, { ssid: (placed.ssid ?? '').slice(0, 200), bssid, baseline: network?.security ?? 'open' }],
+      ...(site.advertiserClaims ? { advertiserClaims: site.advertiserClaims } : {}),
+      ...(site.walkEveryDays != null ? { walkEveryDays: site.walkEveryDays } : {}),
+      ...(site.floor != null ? { floor: site.floor } : {}),
     })
-    if (!draft || floor == null) return
-    const current = await api.sites()
-    const existing = siteClaimingBssid(current, bssid)
-    if (sessionSiteRef.current && (!existing || existing.id !== sessionSiteRef.current.id)) {
-      setNote('This launch stays on the site you confirmed. Change site before saving another place.')
-      return
+    if (!draft) throw new Error('The network could not be added to this site')
+    const saved = await api.updateSite(site.id, draft)
+    if (sessionSiteRef.current?.id === saved.id) {
+      sessionSiteRef.current = saved
+      setSessionSite(saved)
     }
-    const boundary = existing && existing.boundary.kind !== 'radius' ? existing.boundary : draft.boundary
-    const next = asSiteDraft({
-      name: existing?.name ?? draft.name,
-      boundary,
-      claims: existing?.claims ?? draft.claims,
-      walkEveryDays: existing?.walkEveryDays,
-      floor: floor ?? existing?.floor,
-    })
-    if (!next) return
-    const saved = existing ? await api.updateSite(existing.id, next) : await api.createSite(next)
-    setSites((list) => [saved, ...list.filter((site) => site.id !== saved.id)])
-    setPreferredSiteId(saved.id)
-    setTab('sites')
-    setSearchFocus({
-      tab: 'sites',
-      id: siteSearchId(saved.id),
-      title: saved.name,
-      detail: 'Joined access point',
-      text: saved.name,
-      lat: placed.lat,
-      lon: placed.lon,
-    })
-    setNote(`${saved.name} is saved as the site.`)
+    setSites((list) => list.map((item) => item.id === saved.id ? saved : item))
   }
 
   return (
@@ -776,19 +755,22 @@ export function App() {
           </div>
         </div>
       ) : note && (embed || !syncingNote(note)) && <p className="note">{note}</p>}
-      {!demo && !embed && anchorOpen && (
+      {!demo && !embed && anchorOpen && sessionSite && (
         <AnchorPrompt
-          siteId={sessionSite?.id ?? null}
+          siteId={sessionSite.id}
           history={range?.history ?? []}
           anchor={anchor}
-          initialFloor={anchor?.bssid ? siteClaimingBssid(demo ? [demoSite()] : sites, anchor.bssid)?.floor ?? null : null}
+          siteCenter={boundaryCenter(sessionSite.boundary)}
           required={anchorRequired}
           onClose={() => setAnchorOpen(false)}
-          onSaved={(next, floor) => {
+          onSaved={(next) => {
+            const site = sessionSiteRef.current
             setAnchor(next)
             setAnchorOpen(false)
             void refresh('pull')
-            void saveJoinedSite(next, floor).catch(() => setError('The pins were saved. The site could not be saved.'))
+            if (next.status !== 'placed' || !site) return
+            setNote('The joined access point is saved.')
+            void claimJoinedRadio(site, next).catch(() => setError('The access point was saved. The network could not be added to this site.'))
           }}
         />
       )}
@@ -861,7 +843,7 @@ export function App() {
           focusId={focusId}
           history={range?.history ?? NO_HISTORY}
           onPlaceSaved={() => void refresh(running ? 'pull' : 'sync')}
-          onEditAnchor={!demo && !embed ? () => {
+          onEditAnchor={!demo && !embed && sessionSite ? () => {
             setAnchorRequired(false)
             setAnchorOpen(true)
           } : undefined}
@@ -925,7 +907,12 @@ export function App() {
           paid={paidAccount(account)}
           recordingSiteId={sessionSite?.id ?? null}
           launchSiteId={preferredSiteId}
+          driveRunning={running}
           onCreated={(site) => confirmSite(site, storedWorkspaceId() || account?.id || '')}
+          onDeleted={async (siteId) => {
+            setSites((list) => list.filter((item) => item.id !== siteId))
+            if (sessionSiteRef.current?.id === siteId) await changeSite()
+          }}
         />
       )}
       {tab === 'mac' && (

@@ -18,8 +18,9 @@ import { asOwnedDevice, asOwnedLan, asPlaceFilter } from './intake.js'
 import { DeepSeekEnrichmentClient } from './enrichment/deepseek.js'
 import { enrichmentIdentityHmac } from './enrichment/input.js'
 import { EnrichmentWorker } from './enrichment/worker.js'
-import { bssidMayTakePlace, pointInSite } from '../../shared/sites.js'
-import { lookupBuilding, lookupPlace } from './geocode.js'
+import { asSiteDraft, bssidMayTakePlace, pointInSite } from '../../shared/sites.js'
+import { lookupBuilding, lookupPlace, lookupPlaceParts } from './geocode.js'
+import { assertSitePostal } from './sitePostal.js'
 import { ApiError } from './http.js'
 import { INCLUDED_VIEWERS, isPaidPlan, SESSION_ELSEWHERE } from '../../shared/plans.js'
 import { clientIp } from './clientIp.js'
@@ -483,11 +484,6 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     send(res, 200, { url: `https://analytics.observer.to/enter?code=${encodeURIComponent(code)}` })
     return
   }
-  if (req.method === 'GET' && url.pathname === '/api/admin/profiles') {
-    requireOperatingAccount(user.email, 'profiles are limited to operating accounts')
-    send(res, 200, { profiles: await store.adminProfiles() })
-    return
-  }
   if (req.method === 'POST' && url.pathname === '/api/billing/checkout') {
     send(res, 200, { url: await startCheckout(store, user) })
     return
@@ -798,7 +794,11 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/sites') {
-    const created = await store.createSite(dataUser, JSON.parse(await readBody(req)) as unknown)
+    const body = JSON.parse(await readBody(req)) as unknown
+    const draft = asSiteDraft(body)
+    if (!draft) throw new ApiError(400, 'site is invalid')
+    await assertSitePostal(draft, null, lookupPlaceParts)
+    const created = await store.createSite(dataUser, draft)
     if (!created) throw new ApiError(400, 'site is invalid')
     const site = await stampSiteRegion(store, dataUser, created.id)
     send(res, 200, { site })
@@ -807,7 +807,12 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
   if (req.method === 'POST' && url.pathname === '/api/sites/update') {
     const body = JSON.parse(await readBody(req)) as { id?: unknown }
     if (typeof body.id !== 'string' || !UUID.test(body.id)) throw new ApiError(400, 'site id is invalid')
-    const updated = await store.updateSite(dataUser, body.id, body)
+    const draft = asSiteDraft(body)
+    if (!draft) throw new ApiError(400, 'site is invalid')
+    const existing = (await store.sites(dataUser)).find((site) => site.id === body.id) ?? null
+    if (!existing) throw new ApiError(404, 'site not found')
+    await assertSitePostal(draft, existing, lookupPlaceParts)
+    const updated = await store.updateSite(dataUser, body.id, draft)
     if (!updated) throw new ApiError(404, 'site not found')
     const site = await stampSiteRegion(store, dataUser, updated.id)
     send(res, 200, { site })

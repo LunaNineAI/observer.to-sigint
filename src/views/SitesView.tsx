@@ -9,6 +9,7 @@ import {
   boundaryLabel,
   parseSiteFloor,
   securityChangeText,
+  siteAddressLabel,
   siteDiff,
   ssidKey,
   strongestSecurity,
@@ -27,6 +28,7 @@ import {
 } from '../../shared/sites'
 import { ActivityRow, shortWhen } from '../ActivityRow'
 import { CameraPanel } from './CameraPanel'
+import { emptySiteAddressInput, siteAddressFromInput, SiteAddressFields } from './SiteAddressFields'
 import { api } from '../api'
 import { track } from '../analytics'
 import { isDemoMode } from '../demo'
@@ -48,7 +50,9 @@ export function SitesView({
   paid = false,
   recordingSiteId = null,
   launchSiteId = null,
+  driveRunning = false,
   onCreated,
+  onDeleted,
 }: {
   focusId?: string | null
   selectedId?: string | null
@@ -59,7 +63,9 @@ export function SitesView({
   paid?: boolean
   recordingSiteId?: string | null
   launchSiteId?: string | null
+  driveRunning?: boolean
   onCreated?: (site: SiteRecord) => Promise<void>
+  onDeleted?: (siteId: string) => Promise<void>
 }) {
   const demo = isDemoMode()
   const [sites, setSites] = useState<SiteRecord[]>(() => (demo ? [demoSite()] : []))
@@ -68,12 +74,14 @@ export function SitesView({
   const [busy, setBusy] = useState(false)
   const [name, setName] = useState('')
   const [floorText, setFloorText] = useState('')
+  const [address, setAddress] = useState(emptySiteAddressInput)
   const [radiusM, setRadiusM] = useState(150)
   const [boundary, setBoundary] = useState<SiteBoundary | null>(null)
   const [creating, setCreating] = useState(false)
   const signedIn = Boolean(sessionToken())
   const { pin, setPin, locating, error: locationError, retry } = useFreshSitePin(creating && !demo && signedIn)
   const site = sites.find((item) => item.id === selected) ?? null
+  const enteredAddress = siteAddressFromInput(address)
   const points = useMemo(() => new Map(accessPointByBssid(accessPoints)), [accessPoints])
 
   async function load() {
@@ -122,12 +130,13 @@ export function SitesView({
           ? { kind: 'radius' as const, lat: pin.lat, lon: pin.lon, radiusM }
           : null
       const level = parseSiteFloor(floorText)
-      const draft = asSiteDraft({ name, boundary: nextBoundary, claims: [], floor: level }, { requireFloor: true })
-      if (!draft) throw new Error('Name the site, choose a floor from 1 to 200, and choose a radius or a walk')
+      const draft = asSiteDraft({ name, boundary: nextBoundary, claims: [], floor: level, address: enteredAddress }, { requireFloor: true, requireAddress: true })
+      if (!draft) throw new Error('Name the site, choose a floor from 1 to 200, enter the address, and choose a radius or a walk')
       const created = await api.createSite(draft)
       track('site_created')
       setName('')
       setFloorText('')
+      setAddress(emptySiteAddressInput())
       setBoundary(null)
       setCreating(false)
       await load()
@@ -197,9 +206,10 @@ export function SitesView({
                 }}
               />
             </label>
+            <SiteAddressFields value={address} onChange={setAddress} />
             <button type="button" onClick={() => void useDrive()}>Use this drive</button>
-            <button type="button" onClick={() => void createSite()} disabled={busy || parseSiteFloor(floorText) == null || (boundary?.kind !== 'walk' && pin == null)}>{busy ? 'Saving…' : 'Save site'}</button>
-            <button type="button" onClick={() => { setCreating(false); setBoundary(null) }}>Cancel</button>
+            <button type="button" onClick={() => void createSite()} disabled={busy || parseSiteFloor(floorText) == null || enteredAddress == null || (boundary?.kind !== 'walk' && pin == null)}>{busy ? 'Saving…' : 'Save site'}</button>
+            <button type="button" onClick={() => { setCreating(false); setBoundary(null); setAddress(emptySiteAddressInput()) }}>Cancel</button>
             {boundary?.kind === 'walk' && <p className="owned-help">{boundaryLabel(boundary)} selected.</p>}
             {boundary?.kind !== 'walk' && (
               <SitePinEditor
@@ -213,7 +223,7 @@ export function SitesView({
             )}
           </div>
         ) : (
-          <button type="button" onClick={() => { setBoundary(null); setError(''); setCreating(true) }}>New site</button>
+          <button type="button" onClick={() => { setBoundary(null); setAddress(emptySiteAddressInput()); setError(''); setCreating(true) }}>New site</button>
         )
       )}
       {sites.length === 0 && <p className="empty">No sites yet.</p>}
@@ -237,10 +247,13 @@ export function SitesView({
             setSites((current) => current.map((item) => item.id === next.id ? next : item))
           }}
           recordingSiteId={recordingSiteId}
+          driveRunning={driveRunning}
           onDelete={async () => {
-            await api.deleteSite(site.id)
+            const id = site.id
+            await api.deleteSite(id)
             track('site_deleted')
             await load()
+            await onDeleted?.(id)
           }}
         />
       )}
@@ -259,6 +272,7 @@ function SiteDetail({
   onChange,
   onDelete,
   recordingSiteId = null,
+  driveRunning = false,
 }: {
   focusId?: string | null
   site: SiteRecord
@@ -270,6 +284,7 @@ function SiteDetail({
   onChange: (site: SiteRecord) => Promise<void>
   onDelete: () => Promise<void>
   recordingSiteId?: string | null
+  driveRunning?: boolean
 }) {
   const diff = siteDiff(site)
   const [claims, setClaims] = useState<SiteClaim[]>(site.claims)
@@ -279,6 +294,8 @@ function SiteDetail({
   const [floorText, setFloorText] = useState(site.floor == null ? '' : String(site.floor))
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [confirming, setConfirming] = useState(false)
+  const [deleting, setDeleting] = useState(false)
   const [showExpected, setShowExpected] = useState(false)
   const due = walkDue(site)
   useEffect(() => {
@@ -288,6 +305,10 @@ function SiteDetail({
     setFloorText(site.floor == null ? '' : String(site.floor))
     setShowExpected(false)
   }, [site])
+  useEffect(() => {
+    setConfirming(false)
+    setDeleting(false)
+  }, [site.id])
   useEffect(() => {
     if (readOnly) {
       setWalks(site.lastWalk ? [site.lastWalk] : [])
@@ -430,6 +451,20 @@ function SiteDetail({
     }
   }
 
+  async function confirmDelete() {
+    if (driveRunning || deleting) return
+    setDeleting(true)
+    setError('')
+    try {
+      await onDelete()
+      setConfirming(false)
+    } catch (reason: unknown) {
+      setError(reason instanceof Error ? reason.message : 'The site could not be deleted')
+    } finally {
+      setDeleting(false)
+    }
+  }
+
   async function download() {
     if (!paid) {
       setError('The PCI DSS 11.2.1 PDF is on Pro and Team.')
@@ -454,16 +489,33 @@ function SiteDetail({
       <div className="log-head">
         <div>
           <h2>{site.name}</h2>
-          <p>{site.floor == null ? 'Floor not set.' : `Floor ${site.floor}.`} {boundaryLabel(site.boundary)}. Last walked {site.lastWalk ? new Date(site.lastWalk.walkedAt).toLocaleString() : 'not yet'}.</p>
+          <p>{site.floor == null ? 'Floor not set.' : `Floor ${site.floor}.`} {site.address ? `${siteAddressLabel(site.address)}.` : 'Address not set.'} {boundaryLabel(site.boundary)}. Last walked {site.lastWalk ? new Date(site.lastWalk.walkedAt).toLocaleString() : 'not yet'}.</p>
           {due.overdue && <p className="warn">Re-walk due {new Date(due.dueAt).toLocaleDateString()}.</p>}
         </div>
         {!readOnly && (
           <div className="actions">
             <button type="button" onClick={() => void download()}>{paid ? 'Download PCI PDF' : 'PCI PDF is on Pro'}</button>
-            <button type="button" className="danger" onClick={() => void onDelete()}>Delete site</button>
+            <button type="button" className="danger" onClick={() => { setError(''); setConfirming(true) }}>Delete site</button>
           </div>
         )}
       </div>
+      {confirming && (
+        <div className="prompt" role="dialog" aria-labelledby="delete-site-title">
+          <div>
+            <h3 id="delete-site-title">Delete {site.name}?</h3>
+            {driveRunning ? (
+              <p>Stop the drive before deleting a site. Sensing is still running.</p>
+            ) : (
+              <p>This removes the site and the walks and cameras stored with it.</p>
+            )}
+            {error && <p className="warn">{error}</p>}
+          </div>
+          <div className="actions">
+            <button type="button" onClick={() => setConfirming(false)} disabled={deleting}>Cancel</button>
+            <button type="button" className="danger" disabled={driveRunning || deleting} onClick={() => void confirmDelete()}>{deleting ? 'Deleting…' : 'Delete site'}</button>
+          </div>
+        </div>
+      )}
       <CameraPanel site={site} readOnly={readOnly} canRecord={recordingSiteId == null || recordingSiteId === site.id} onSite={(next) => void onChange(next)} />
       {!readOnly && (
         <label>

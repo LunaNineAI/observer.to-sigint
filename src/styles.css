@@ -968,22 +968,24 @@ th, td { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--bord
   border-radius: 16px;
   flex: 0 1 auto;
   min-height: 0;
-  max-height: 520px;
-  max-height: min(520px, 100%);
-  overflow: hidden;
+  max-height: 640px;
+  max-height: min(640px, 100%);
+  overflow: auto;
 }
 .anchor-copy, .anchor-actions { flex: 0 0 auto; }
 .anchor-copy { padding: 14px 14px 0; }
 .anchor-prompt h2 { margin: 0; font-size: 18px; }
 .anchor-prompt p { margin: 4px 0 0; color: var(--text-secondary); }
 .anchor-scroll {
-  flex: 1 1 auto;
-  min-height: 140px;
-  max-height: 280px;
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 160px;
   overflow: auto;
   overscroll-behavior: contain;
   padding: 10px 14px;
 }
+.anchor-pin { flex: 0 0 auto; padding: 0 14px 10px; }
+.anchor-pin .anchor-map { margin-top: 8px; }
 .anchor-actions {
   display: grid;
   gap: 8px;
@@ -992,7 +994,7 @@ th, td { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--bord
   background: var(--surface);
 }
 .anchor-selected { margin: 0; color: var(--text); }
-.anchor-map { height: 220px; }
+.anchor-map { height: 200px; }
 .anchor-choices { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
 .anchor-choices button {
   display: grid;
@@ -1077,7 +1079,8 @@ th, td { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--bord
 }
 .site-detail { display: grid; gap: 8px; margin-top: 12px; }
 .site-launch { display: grid; gap: 12px; max-width: 40rem; }
-.site-launch select, .site-launch input {
+.site-launch select, .site-launch input,
+.site-create select {
   background: var(--background);
   color: var(--text);
   border: 1px solid var(--border);
@@ -1085,6 +1088,22 @@ th, td { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--bord
   padding: 6px 8px;
   font: inherit;
 }
+.site-address {
+  display: grid;
+  gap: 8px;
+  flex: 1 1 100%;
+  min-width: min(100%, 18rem);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.site-address legend { font-weight: 650; }
+.site-address .place-kinds { display: flex; flex-wrap: wrap; gap: 12px; }
+.site-address .place-kinds label { display: flex; flex-direction: row; align-items: center; gap: 6px; }
+.site-address .place-kinds input { width: auto; }
+.site-address > label { display: grid; gap: 4px; }
+.site-address input,
+.site-address select { width: 100%; box-sizing: border-box; }
 .location-prompt { margin: 12px 0; }
 .location-prompt h3 { margin: 0; font-size: 16px; font-weight: 650; }
 .ask button {
