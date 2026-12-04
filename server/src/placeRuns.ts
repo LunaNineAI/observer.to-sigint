@@ -14,13 +14,13 @@ export async function savePlaceRecord(db: Db, userId: string, run: PlaceRecordRu
   )
 }
 
-export async function listPlaceRecords(db: Db, userId: string, limit = 24): Promise<PlaceRecordRun[]> {
+export async function listPlaceRecords(db: Db, userId: string, limit = 24, siteId: string | null = null): Promise<PlaceRecordRun[]> {
   const result = await db.query<{ payload: Buffer; nonce: Buffer }>(
     `SELECT payload, nonce FROM place_records
-     WHERE user_id = $1
+     WHERE user_id = $1 AND ($3::text IS NULL OR site_id = $3)
      ORDER BY built_at DESC
      LIMIT $2`,
-    [userId, limit],
+    [userId, limit, siteId],
   )
   return result.rows.flatMap((row) => {
     try {

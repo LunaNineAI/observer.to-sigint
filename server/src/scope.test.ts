@@ -207,14 +207,14 @@ try {
     bluetooth: [],
   })
   await pool.query(
-    `INSERT INTO scans (user_id, scan_id, drive_id, scanner_id, observed_at, payload, nonce)
-     VALUES ($1, $2, null, null, now(), $3, $4)`,
-    [userA.id, scanId, archived.payload, archived.nonce],
+    `INSERT INTO scans (user_id, scan_id, drive_id, scanner_id, observed_at, payload, nonce, site_id, site_checked)
+     VALUES ($1, $2, null, null, now(), $3, $4, $5, true)`,
+    [userA.id, scanId, archived.payload, archived.nonce, site.id],
   )
-  const before = await store.replay(userA.id, new Date(Date.now() - 60_000).toISOString(), new Date(Date.now() + 60_000).toISOString())
+  const before = await store.replay(userA.id, new Date(Date.now() - 60_000).toISOString(), new Date(Date.now() + 60_000).toISOString(), site.id)
   assert.equal(before.some((scan) => scan.wifi.some((network) => network.bssid === 'aa:bb:cc:dd:ee:99')), true)
   await store.removeRadio(userA.id, 'aa:bb:cc:dd:ee:99')
-  const after = await store.replay(userA.id, new Date(Date.now() - 60_000).toISOString(), new Date(Date.now() + 60_000).toISOString())
+  const after = await store.replay(userA.id, new Date(Date.now() - 60_000).toISOString(), new Date(Date.now() + 60_000).toISOString(), site.id)
   assert.equal(after.some((scan) => scan.wifi.some((network) => network.bssid === 'aa:bb:cc:dd:ee:99')), false)
 
   const questions = await store.questions(userA.id)
@@ -269,12 +269,12 @@ try {
     cells: [{ radio: 'lte', registered: true, mcc: '310', mnc: '260', area: '4321', cellId: '77', pci: 3, rssi: -70, timingAdvanceM: null }],
   })
   assert.equal(wide.applied, true)
-  const replay = await store.replay(userA.id, new Date(origin - 60_000).toISOString(), new Date(Date.now() + 60_000).toISOString())
+  const replay = await store.replay(userA.id, new Date(origin - 60_000).toISOString(), new Date(Date.now() + 60_000).toISOString(), logSite.id)
   const wideScan = replay.find((scan) => scan.wifi.some((network) => network.bssid === wideMac))
   assert.equal(wideScan?.wifi.length, 201)
   assert.equal(wideScan?.cells?.[0]?.key, 'lte:310:260:4321:77')
   await store.ingest(userB.id, logScan('aa:bb:cc:dd:ee:5b', new Date().toISOString(), 'Only B Reading'))
-  const archive = Buffer.from(await findingsArchiveFor(store, userA.id, userA.email))
+  const archive = Buffer.from(await findingsArchiveFor(store, userA.id, userA.email, logSite.id))
   const files = readStoredZip(archive)
   const findingLog = files.find((file) => file.name === 'finding-log.md')?.text ?? ''
   const readingFile = files.find((file) => file.name.startsWith('readings/'))?.text ?? ''

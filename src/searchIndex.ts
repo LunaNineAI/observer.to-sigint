@@ -73,7 +73,7 @@ export function catalogSearchHits(input: CatalogSearchInput): SearchHit[] {
   ]
 }
 
-export async function loadAccountHits(): Promise<SearchHit[]> {
+export async function loadAccountHits(siteId: string | null = null): Promise<SearchHit[]> {
   try {
     if (isDemoMode()) {
       return [
@@ -84,7 +84,7 @@ export async function loadAccountHits(): Promise<SearchHit[]> {
     if (!sessionToken()) return []
     const [sites, log] = await Promise.all([
       api.sites().catch(() => [] as SiteRecord[]),
-      api.changes().catch(() => null),
+      siteId ? api.changes(siteId).catch(() => null) : Promise.resolve(null),
     ])
     return [
       ...siteHits(sites),

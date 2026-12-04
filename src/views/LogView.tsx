@@ -56,6 +56,7 @@ export function LogView({
   nameForGroup,
   draftFor,
   rename,
+  siteId = null,
 }: {
   focusId?: string | null
   count: number
@@ -77,6 +78,7 @@ export function LogView({
   nameForGroup: (ids: string[], fallback: string) => string
   draftFor: (id: string, fallback: string) => string
   rename: (id: string, value: string) => void
+  siteId?: string | null
 }) {
   const readOnly = isDemoMode()
   const [query, setQuery] = useState(controlledQuery)
@@ -195,7 +197,7 @@ export function LogView({
   async function download() {
     let blob: Blob
     try {
-      blob = await api.csv()
+      blob = siteId ? await api.csv(siteId) : await Promise.reject(new Error('site'))
     } catch {
       blob = new Blob([catalogBundleCsv(networks, { devices, cells, rooms })], { type: 'text/csv; charset=utf-8' })
     }
@@ -207,7 +209,7 @@ export function LogView({
     const extras = { devices, cells, rooms }
     let blob: Blob
     try {
-      blob = await api.forensics()
+      blob = siteId ? await api.forensics(siteId) : await Promise.reject(new Error('site'))
     } catch {
       const markdown = await catalogForensicsMarkdown(networks, extras, new Date().toISOString())
       blob = new Blob([markdown], { type: 'text/markdown; charset=utf-8' })

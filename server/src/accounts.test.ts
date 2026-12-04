@@ -87,7 +87,13 @@ const userB = await store.upsertUser(`accounts-test-${stamp}-b@example.com`)
 const createdIds = [userA.id, userB.id]
 
 try {
-  const applied = await store.ingest(userA.id, scan('Cafe WiFi', 'aa:bb:cc:dd:ee:91'))
+  const desk = await store.createSite(userA.id, {
+    name: 'Accounts desk',
+    boundary: { kind: 'radius', lat: 47.6205, lon: -122.3493, radiusM: 150 },
+    claims: [],
+  })
+  assert.ok(desk)
+  const applied = await store.ingest(userA.id, { ...scan('Cafe WiFi', 'aa:bb:cc:dd:ee:91'), siteId: desk.id })
   assert.equal(applied.applied, true)
   await store.ingest(userB.id, scan('Other Cafe', 'aa:bb:cc:dd:ee:91'))
   const catalogA = await store.catalog(userA.id)
@@ -96,7 +102,7 @@ try {
   assert.deepEqual(catalogB.map((network) => network.ssid), ['Other Cafe'])
   assert.equal((await store.open(userA.id)).some((row) => row.ssid === 'Other Cafe'), false)
 
-  const cached = await redis.get(`u:${userA.id}:range:heard`)
+  const cached = await redis.get(`u:${userA.id}:range:heard:${desk.id}`)
   assert.ok(cached)
   assert.equal(cached!.includes('Cafe WiFi'), false)
   assert.equal(await redis.get('range:heard'), null)
@@ -104,7 +110,8 @@ try {
   await store.wipe(userB.id)
   assert.equal((await store.catalog(userB.id)).length, 0)
   assert.equal((await store.catalog(userA.id)).length, 1)
-  assert.equal((await store.range(userA.id)).heard.length, 1)
+  assert.equal((await store.range(userA.id, desk.id)).heard.length, 1)
+  assert.equal(await store.deleteSite(userA.id, desk.id), true)
 
   const link = loginToken()
   await store.saveLoginToken(userA.id, link.hmac, new Date(Date.now() + 60_000))

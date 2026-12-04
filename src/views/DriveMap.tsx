@@ -473,6 +473,7 @@ export function DriveMap({
   rename,
   building = null,
   sites = [],
+  siteId = null,
 }: {
   map: MapState | null
   focus: { lat: number; lon: number; label: string } | null
@@ -483,6 +484,7 @@ export function DriveMap({
   subscribed: boolean
   building?: BuildingFootprint | null
   sites?: SiteRecord[]
+  siteId?: string | null
   nameFor: (id: string, fallback: string) => string
   nameForGroup: (ids: string[], fallback: string) => string
   draftFor: (id: string, fallback: string) => string
@@ -1268,7 +1270,8 @@ export function DriveMap({
     event.preventDefault()
     setReplayNote('')
     try {
-      const scans = await api.replay(new Date(replayFrom).toISOString(), new Date(replayTo).toISOString())
+      if (!siteId) throw new Error('Choose a site before replaying it')
+      const scans = await api.replay(siteId, new Date(replayFrom).toISOString(), new Date(replayTo).toISOString())
       setReplay(scans)
       setReplayFrame(0)
       setReplayPlaying(scans.length > 1)

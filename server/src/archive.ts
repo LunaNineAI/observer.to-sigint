@@ -73,8 +73,8 @@ export async function saveCompactScan(db: Db, userId: string, scan: {
   const sealed = encryptJson(compact)
   await rememberScanner(db, userId, compact.scannerId, compact.scannerLabel)
   await db.query(
-    `INSERT INTO scans (user_id, scan_id, drive_id, scanner_id, observed_at, payload, nonce, actor_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+    `INSERT INTO scans (user_id, scan_id, drive_id, scanner_id, observed_at, payload, nonce, actor_id, site_checked)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, true)
      ON CONFLICT (user_id, scan_id) DO NOTHING`,
     [userId, scan.scanId, compact.driveId, compact.scannerId, scan.observedAt, sealed.payload, sealed.nonce, actorId],
   )
@@ -82,20 +82,20 @@ export async function saveCompactScan(db: Db, userId: string, scan: {
 
 const ANCHOR_LOOKBACK_MS = 24 * 60 * 60 * 1000
 
-export async function recentAnchorScans(db: Db, userId: string, now = new Date()): Promise<CompactScan[]> {
+export async function recentAnchorScans(db: Db, userId: string, siteId: string, now = new Date()): Promise<CompactScan[]> {
   const from = new Date(now.getTime() - ANCHOR_LOOKBACK_MS).toISOString()
   const to = new Date(now.getTime() + 5 * 60 * 1000).toISOString()
-  return replayScans(db, userId, from, to)
+  return replayScans(db, userId, from, to, siteId)
 }
 
-export async function replayScans(db: Db, userId: string, from: string, to: string): Promise<CompactScan[]> {
+export async function replayScans(db: Db, userId: string, from: string, to: string, siteId: string): Promise<CompactScan[]> {
   const hidden = await tombstoneSet(db, userId)
   const result = await db.query<{ payload: Buffer; nonce: Buffer }>(
     `SELECT payload, nonce FROM scans
-     WHERE user_id = $1 AND observed_at >= $2 AND observed_at <= $3
+     WHERE user_id = $1 AND site_id = $4 AND observed_at >= $2 AND observed_at <= $3
      ORDER BY observed_at ASC
      LIMIT 500`,
-    [userId, from, to],
+    [userId, from, to, siteId],
   )
   return result.rows.flatMap((row) => {
     try {
@@ -107,13 +107,13 @@ export async function replayScans(db: Db, userId: string, from: string, to: stri
   })
 }
 
-export async function trackFixes(db: Db, userId: string, from: string, to: string): Promise<TrackFix[]> {
+export async function trackFixes(db: Db, userId: string, from: string, to: string, siteId: string): Promise<TrackFix[]> {
   const result = await db.query<{ payload: Buffer; nonce: Buffer }>(
     `SELECT payload, nonce FROM scans
-     WHERE user_id = $1 AND observed_at >= $2 AND observed_at <= $3
+     WHERE user_id = $1 AND site_id = $5 AND observed_at >= $2 AND observed_at <= $3
      ORDER BY observed_at ASC
      LIMIT $4`,
-    [userId, from, to, TRACK_FETCH_LIMIT],
+    [userId, from, to, TRACK_FETCH_LIMIT, siteId],
   )
   const fixes: TrackFix[] = []
   for (const row of result.rows) {
@@ -235,14 +235,14 @@ export async function pruneRetention(db: Db): Promise<void> {
 
 const SCAN_PAGE = 200
 
-export async function readingSummaries(db: Db, userId: string, limit: number): Promise<ReadingSummary[]> {
+export async function readingSummaries(db: Db, userId: string, limit: number, siteId: string | null = null): Promise<ReadingSummary[]> {
   const hidden = await tombstoneSet(db, userId)
   const result = await db.query<{ payload: Buffer; nonce: Buffer }>(
     `SELECT payload, nonce FROM scans
-     WHERE user_id = $1
+     WHERE user_id = $1 AND ($3::uuid IS NULL OR site_id = $3)
      ORDER BY observed_at DESC
      LIMIT $2`,
-    [userId, limit],
+    [userId, limit, siteId],
   )
   return result.rows.flatMap((row) => {
     const summary = summaryFrom(row.payload, row.nonce, hidden)
@@ -250,7 +250,7 @@ export async function readingSummaries(db: Db, userId: string, limit: number): P
   })
 }
 
-export async function collectCompactScans(db: Db, userId: string): Promise<CompactScan[]> {
+export async function collectCompactScans(db: Db, userId: string, siteId: string | null = null): Promise<CompactScan[]> {
   const hidden = await tombstoneSet(db, userId)
   const scans: CompactScan[] = []
   let afterTime: string | null = null
@@ -259,17 +259,18 @@ export async function collectCompactScans(db: Db, userId: string): Promise<Compa
     const result: { rows: { scan_id: string; observed_at: Date; payload: Buffer; nonce: Buffer }[] } = afterTime
       ? await db.query(
         `SELECT scan_id, observed_at, payload, nonce FROM scans
-         WHERE user_id = $1 AND (observed_at, scan_id) > ($2::timestamptz, $3::uuid)
+         WHERE user_id = $1 AND ($2::uuid IS NULL OR site_id = $2)
+           AND (observed_at, scan_id) > ($3::timestamptz, $4::uuid)
          ORDER BY observed_at ASC, scan_id ASC
-         LIMIT $4`,
-        [userId, afterTime, afterId, SCAN_PAGE],
+         LIMIT $5`,
+        [userId, siteId, afterTime, afterId, SCAN_PAGE],
       )
       : await db.query(
         `SELECT scan_id, observed_at, payload, nonce FROM scans
-         WHERE user_id = $1
+         WHERE user_id = $1 AND ($2::uuid IS NULL OR site_id = $2)
          ORDER BY observed_at ASC, scan_id ASC
-         LIMIT $2`,
-        [userId, SCAN_PAGE],
+         LIMIT $3`,
+        [userId, siteId, SCAN_PAGE],
       )
     if (result.rows.length === 0) break
     for (const row of result.rows) {

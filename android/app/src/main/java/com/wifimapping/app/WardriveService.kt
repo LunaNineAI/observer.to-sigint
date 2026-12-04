@@ -307,9 +307,13 @@ class WardriveService : Service() {
 
     private fun onLocation(location: Location) {
         if (isMockLocation(location)) return
+        val ageMs = System.currentTimeMillis() - location.time
+        val accuracy = if (location.hasAccuracy()) location.accuracy.toDouble() else null
+        if (ageMs < 0 || ageMs > 5_000 || accuracy == null || accuracy < 0 || accuracy > 50.0) return
         lastLat = location.latitude
         lastLon = location.longitude
-        lastAccuracy = if (location.hasAccuracy()) location.accuracy.toDouble() else null
+        lastAccuracy = accuracy
+        lastFixAt = location.time
         altitudeM = if (location.hasAltitude()) location.altitude else null
         verticalAccuracyM = if (location.hasVerticalAccuracy()) location.verticalAccuracyMeters.toDouble() else null
         if (!location.hasSpeed()) return
@@ -379,9 +383,13 @@ class WardriveService : Service() {
         body.put("driveId", driveId ?: JSONObject.NULL)
         body.put("scannerId", scannerId())
         body.put("scannerLabel", Build.MODEL)
-        body.put("lat", lastLat ?: JSONObject.NULL)
-        body.put("lon", lastLon ?: JSONObject.NULL)
-        body.put("accuracy", lastAccuracy ?: JSONObject.NULL)
+        val fixAt = lastFixAt
+        val ageMs = if (fixAt == null) null else System.currentTimeMillis() - fixAt
+        val fresh = lastLat != null && lastLon != null && ageMs != null && ageMs in 0..5_000 && lastAccuracy != null && lastAccuracy!! <= 50.0
+        body.put("lat", if (fresh) lastLat else JSONObject.NULL)
+        body.put("lon", if (fresh) lastLon else JSONObject.NULL)
+        body.put("accuracy", if (fresh) lastAccuracy else JSONObject.NULL)
+        if (fresh && ageMs != null) body.put("locationAgeMs", ageMs)
         body.put("altitudeM", altitudeM ?: JSONObject.NULL)
         body.put("verticalAccuracyM", verticalAccuracyM ?: JSONObject.NULL)
         body.put("relativeM", relativeM ?: JSONObject.NULL)
@@ -659,6 +667,7 @@ class WardriveService : Service() {
         @Volatile var lastLat: Double? = null
         @Volatile var lastLon: Double? = null
         @Volatile var lastAccuracy: Double? = null
+        @Volatile var lastFixAt: Long? = null
 
         fun foregroundTypes(): Int {
             val location = ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION

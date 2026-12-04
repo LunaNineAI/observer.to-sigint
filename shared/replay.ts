@@ -1,4 +1,5 @@
 import { cellKeyOf } from './radios.js'
+import { cleanSiteId } from './siteScope.js'
 import { classifySecurity } from './security.js'
 import type { ScanAp, ScanCell, ScanDevice, SecurityLabel } from './types.js'
 
@@ -53,6 +54,7 @@ export interface CompactScan {
   verticalAccuracyM?: number | null
   relativeM?: number | null
   speedMps?: number | null
+  siteId?: string | null
   wifi: CompactWifi[]
   bluetooth: CompactBle[]
   cells?: CompactCell[]
@@ -70,6 +72,7 @@ export function compactScan(input: {
   verticalAccuracyM?: number | null
   relativeM?: number | null
   speedMps?: number | null
+  siteId?: string | null
   networks?: ScanAp[]
   devices?: ScanDevice[]
   cells?: ScanCell[]
@@ -86,6 +89,7 @@ export function compactScan(input: {
     verticalAccuracyM: finite(input.verticalAccuracyM),
     relativeM: finite(input.relativeM),
     speedMps: finite(input.speedMps),
+    siteId: cleanSiteId(input.siteId),
     wifi: (input.networks ?? []).flatMap((network) => {
       const bssid = network.bssid?.trim().toLowerCase()
       if (!bssid || !Number.isFinite(network.rssi)) return []

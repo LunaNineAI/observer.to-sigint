@@ -47,6 +47,8 @@ export function SitesView({
   onDisposition,
   paid = false,
   recordingSiteId = null,
+  launchSiteId = null,
+  onCreated,
 }: {
   focusId?: string | null
   selectedId?: string | null
@@ -56,6 +58,8 @@ export function SitesView({
   onDisposition: (kind: DispositionKind, id: string, status: DispositionStatus | null, note: string) => Promise<void>
   paid?: boolean
   recordingSiteId?: string | null
+  launchSiteId?: string | null
+  onCreated?: (site: SiteRecord) => Promise<void>
 }) {
   const demo = isDemoMode()
   const [sites, setSites] = useState<SiteRecord[]>(() => (demo ? [demoSite()] : []))
@@ -128,6 +132,7 @@ export function SitesView({
       setCreating(false)
       await load()
       setSelected(created.id)
+      if (onCreated) await onCreated(created)
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : 'The site could not be saved')
     } finally {
@@ -139,8 +144,9 @@ export function SitesView({
     setError('')
     try {
       const local = await Wardrive.getLocalCatalog()
-      const scans = JSON.parse(local.journal || '[]') as { lat?: number | null; lon?: number | null }[]
-      const next = walkBoundary(scans.flatMap((scan) => (
+      const scans = JSON.parse(local.journal || '[]') as { lat?: number | null; lon?: number | null; siteId?: string | null }[]
+      const mine = launchSiteId ? scans.filter((scan) => scan.siteId === launchSiteId) : []
+      const next = walkBoundary(mine.flatMap((scan) => (
         scan.lat != null && scan.lon != null ? [{ lat: scan.lat, lon: scan.lon }] : []
       )))
       if (!next) throw new Error('This drive has no GPS points yet')

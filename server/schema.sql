@@ -634,3 +634,61 @@ CREATE TABLE IF NOT EXISTS api_tokens (
   last_used_at timestamptz,
   revoked_at timestamptz
 );
+
+ALTER TABLE scans ADD COLUMN IF NOT EXISTS site_id uuid;
+ALTER TABLE scans ADD COLUMN IF NOT EXISTS site_checked boolean NOT NULL DEFAULT false;
+CREATE INDEX IF NOT EXISTS scans_user_site_time ON scans (user_id, site_id, observed_at DESC);
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS site_catalog_ready boolean NOT NULL DEFAULT false;
+
+CREATE TABLE IF NOT EXISTS site_catalog (
+  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  site_id uuid NOT NULL,
+  kind text NOT NULL CHECK (kind IN ('network', 'device', 'cell')),
+  item_hmac bytea NOT NULL,
+  payload bytea NOT NULL,
+  nonce bytea NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, site_id, kind, item_hmac),
+  FOREIGN KEY (user_id, site_id) REFERENCES sites(user_id, site_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS site_catalog_site ON site_catalog (user_id, site_id, kind, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS site_anchors (
+  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  site_id uuid NOT NULL,
+  payload bytea NOT NULL,
+  nonce bytea NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, site_id),
+  FOREIGN KEY (user_id, site_id) REFERENCES sites(user_id, site_id) ON DELETE CASCADE
+);
+
+ALTER TABLE range_snapshot ADD COLUMN IF NOT EXISTS site_id uuid;
+
+DO $$
+DECLARE
+  pk_cols text;
+BEGIN
+  SELECT string_agg(a.attname, ',' ORDER BY u.ord)
+    INTO pk_cols
+  FROM pg_constraint c
+  JOIN unnest(c.conkey) WITH ORDINALITY AS u(attnum, ord) ON true
+  JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = u.attnum
+  WHERE c.conrelid = 'public.range_snapshot'::regclass AND c.contype = 'p';
+  IF pk_cols = 'user_id' THEN
+    DELETE FROM range_snapshot;
+    ALTER TABLE range_snapshot DROP CONSTRAINT range_snapshot_pkey;
+    ALTER TABLE range_snapshot ALTER COLUMN site_id SET NOT NULL;
+    ALTER TABLE range_snapshot ADD PRIMARY KEY (user_id, site_id);
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'range_snapshot_site_fkey'
+  ) THEN
+    DELETE FROM range_snapshot WHERE site_id IS NULL;
+    ALTER TABLE range_snapshot
+      ADD CONSTRAINT range_snapshot_site_fkey
+      FOREIGN KEY (user_id, site_id) REFERENCES sites(user_id, site_id) ON DELETE CASCADE;
+  END IF;
+END $$;

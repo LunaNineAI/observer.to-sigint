@@ -212,12 +212,12 @@ export const api = {
       const body = await response.json() as { url: string }
       return body.url
     }),
-  anchor: async (): Promise<StoredAnchor> => request('/api/anchor').then((response) => response.json()),
-  saveAnchor: async (body: AnchorDraft): Promise<StoredAnchor> =>
-    request('/api/anchor', { method: 'POST', body: JSON.stringify(body) }).then((response) => response.json()),
-  range: async (): Promise<RangeSnapshot> => request('/api/range').then((response) => response.json()),
-  map: async (): Promise<Omit<MapState, 'accessPoints' | 'advertisers'>> => request('/api/map').then((response) => response.json()),
-  open: async (): Promise<OpenRow[]> => request('/api/open').then(async (response) => {
+  anchor: async (siteId: string): Promise<StoredAnchor> => request(`/api/anchor?siteId=${encodeURIComponent(siteId)}`).then((response) => response.json()),
+  saveAnchor: async (siteId: string, body: AnchorDraft): Promise<StoredAnchor> =>
+    request('/api/anchor', { method: 'POST', body: JSON.stringify({ ...body, siteId }) }).then((response) => response.json()),
+  range: async (siteId: string): Promise<RangeSnapshot> => request(`/api/range?siteId=${encodeURIComponent(siteId)}`).then((response) => response.json()),
+  map: async (siteId: string): Promise<Omit<MapState, 'accessPoints' | 'advertisers'>> => request(`/api/map?siteId=${encodeURIComponent(siteId)}`).then((response) => response.json()),
+  open: async (siteId: string): Promise<OpenRow[]> => request(`/api/open?siteId=${encodeURIComponent(siteId)}`).then(async (response) => {
     const body = await response.json() as { networks: OpenRow[] }
     return body.networks
   }),
@@ -233,8 +233,8 @@ export const api = {
     request('/api/postal', { method: 'POST', body: JSON.stringify(body) }).then((response) => response.json()),
   place: async (body: { bssid?: string; lat: number; lon: number }): Promise<{ place: PlaceInfo | null; building: BuildingFootprint | null; network?: NetworkRecord; postalCodes?: string[] }> =>
     request('/api/place', { method: 'POST', body: JSON.stringify(body) }).then((response) => response.json()),
-  csv: async (): Promise<Blob> => request('/api/export.csv').then((response) => response.blob()),
-  forensics: async (): Promise<Blob> => request('/api/export.md').then((response) => response.blob()),
+  csv: async (siteId: string): Promise<Blob> => request(`/api/export.csv?siteId=${encodeURIComponent(siteId)}`).then((response) => response.blob()),
+  forensics: async (siteId: string): Promise<Blob> => request(`/api/export.md?siteId=${encodeURIComponent(siteId)}`).then((response) => response.blob()),
   legal: async (): Promise<LegalDocuments> => request('/api/legal').then((response) => response.json()),
   acceptLegal: (body: { bornOn: string; tosVersion: string; privacyVersion: string }): Promise<void> =>
     request('/api/legal/accept', { method: 'POST', body: JSON.stringify(body) }).then(() => undefined),
@@ -394,9 +394,9 @@ export const api = {
   },
   buildReview: async (): Promise<{ id: string; builtAt: string; digest: WeeklyReview }> =>
     request('/api/review', { method: 'POST' }).then((response) => response.json()),
-  changes: (): Promise<ChangeLog> => request('/api/changes').then((response) => response.json()),
-  placeRecords: async (): Promise<PlaceRecordRun[]> => {
-    const body = await request('/api/place-records').then((response) => response.json() as Promise<{ records: PlaceRecordRun[] }>)
+  changes: (siteId: string): Promise<ChangeLog> => request(`/api/changes?siteId=${encodeURIComponent(siteId)}`).then((response) => response.json()),
+  placeRecords: async (siteId: string): Promise<PlaceRecordRun[]> => {
+    const body = await request(`/api/place-records?siteId=${encodeURIComponent(siteId)}`).then((response) => response.json() as Promise<{ records: PlaceRecordRun[] }>)
     return body.records
   },
   writePlaceRecord: async (macChecks: { id: string; secure: false }[] | null): Promise<PlaceRecordRun[]> => {
@@ -412,14 +412,14 @@ export const api = {
     request('/api/lan', { method: 'POST', body: JSON.stringify({ ...catalog, siteId }) }).then((response) => response.json()),
   reviewFile: (id: string, kind: 'md' | 'csv'): Promise<Blob> =>
     request(`/api/review.${kind}?id=${encodeURIComponent(id)}`).then((response) => response.blob()),
-  findingsArchive: (): Promise<Blob> => request('/api/findings.zip').then((response) => response.blob()),
+  findingsArchive: (siteId: string): Promise<Blob> => request(`/api/findings.zip?siteId=${encodeURIComponent(siteId)}`).then((response) => response.blob()),
   score: async (): Promise<AccountScore> => request('/api/score').then((response) => response.json()),
-  track: async (): Promise<TrackFix[]> => {
-    const body = await request('/api/track').then((response) => response.json() as Promise<{ fixes: TrackFix[] }>)
+  track: async (siteId: string): Promise<TrackFix[]> => {
+    const body = await request(`/api/track?siteId=${encodeURIComponent(siteId)}`).then((response) => response.json() as Promise<{ fixes: TrackFix[] }>)
     return body.fixes
   },
-  replay: async (from: string, to: string) => {
-    const params = new URLSearchParams({ from, to })
+  replay: async (siteId: string, from: string, to: string) => {
+    const params = new URLSearchParams({ from, to, siteId })
     const body = await request(`/api/replay?${params}`).then((response) => response.json() as Promise<{ scans: import('../shared/replay').CompactScan[] }>)
     return body.scans
   },

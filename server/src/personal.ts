@@ -401,6 +401,8 @@ export async function wipePersonal(db: Db, userId: string, held: ReadonlySet<str
       'critical_alerts',
       'scans',
       'scanners',
+      'site_catalog',
+      'site_anchors',
       'tombstones',
       'site_walks',
       'labels',
@@ -489,20 +491,68 @@ export async function anchorFor(db: Db, userId: string): Promise<StoredAnchor> {
   }
 }
 
+export async function siteAnchorFor(db: Db, userId: string, siteId: string): Promise<StoredAnchor> {
+  const result = await db.query<{ payload: Buffer; nonce: Buffer }>(
+    'SELECT payload, nonce FROM site_anchors WHERE user_id = $1 AND site_id = $2',
+    [userId, siteId],
+  )
+  const row = result.rows[0]
+  if (!row) return unsetAnchor()
+  try {
+    return storedAnchor(decryptJson<unknown>(row.payload, row.nonce))
+  } catch {
+    return unsetAnchor()
+  }
+}
+
+export async function siteAnchorsFor(db: Db, userId: string): Promise<Map<string, StoredAnchor>> {
+  const result = await db.query<{ site_id: string; payload: Buffer; nonce: Buffer }>(
+    'SELECT site_id::text AS site_id, payload, nonce FROM site_anchors WHERE user_id = $1',
+    [userId],
+  )
+  const anchors = new Map<string, StoredAnchor>()
+  for (const row of result.rows) {
+    try {
+      anchors.set(row.site_id, storedAnchor(decryptJson<unknown>(row.payload, row.nonce)))
+    } catch {
+      continue
+    }
+  }
+  return anchors
+}
+
+export async function saveSiteAnchor(db: Db, userId: string, siteId: string, draft: AnchorDraft): Promise<StoredAnchor> {
+  const stored = anchorRecord(draft)
+  const sealed = encryptJson(stored)
+  await db.query(
+    `INSERT INTO site_anchors (user_id, site_id, payload, nonce, updated_at)
+     VALUES ($1, $2, $3, $4, now())
+     ON CONFLICT (user_id, site_id) DO UPDATE
+     SET payload = EXCLUDED.payload, nonce = EXCLUDED.nonce, updated_at = now()`,
+    [userId, siteId, sealed.payload, sealed.nonce],
+  )
+  return stored
+}
+
+function anchorRecord(draft: AnchorDraft): StoredAnchor {
+  if (draft.status === 'skipped') {
+    return { status: 'skipped', ssid: null, bssid: null, lat: null, lon: null, deviceLat: null, deviceLon: null, deviceObservedAt: null, placedAt: null }
+  }
+  return {
+    status: 'placed',
+    ssid: draft.ssid,
+    bssid: draft.bssid,
+    lat: draft.lat,
+    lon: draft.lon,
+    deviceLat: draft.deviceLat ?? null,
+    deviceLon: draft.deviceLon ?? null,
+    deviceObservedAt: draft.deviceObservedAt ?? null,
+    placedAt: new Date().toISOString(),
+  }
+}
+
 export async function saveAnchor(db: Db, userId: string, draft: AnchorDraft): Promise<StoredAnchor> {
-  const stored: StoredAnchor = draft.status === 'skipped'
-    ? { status: 'skipped', ssid: null, bssid: null, lat: null, lon: null, deviceLat: null, deviceLon: null, deviceObservedAt: null, placedAt: null }
-    : {
-        status: 'placed',
-        ssid: draft.ssid,
-        bssid: draft.bssid,
-        lat: draft.lat,
-        lon: draft.lon,
-        deviceLat: draft.deviceLat ?? null,
-        deviceLon: draft.deviceLon ?? null,
-        deviceObservedAt: draft.deviceObservedAt ?? null,
-        placedAt: new Date().toISOString(),
-      }
+  const stored = anchorRecord(draft)
   const sealed = encryptJson(stored)
   await db.query(
     'UPDATE users SET anchor_payload = $2, anchor_nonce = $3 WHERE id = $1',

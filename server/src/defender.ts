@@ -431,13 +431,13 @@ export async function listLanInventories(db: Db, userId: string, siteId: string 
   })
 }
 
-export async function readLanChanges(db: Db, userId: string): Promise<OwnedChange[]> {
+export async function readLanChanges(db: Db, userId: string, siteId: string | null = null): Promise<OwnedChange[]> {
   const result = await db.query<{ payload: Buffer; nonce: Buffer }>(
     `SELECT DISTINCT ON (site_id) payload, nonce
      FROM lan_inventories
-     WHERE user_id = $1
+     WHERE user_id = $1 AND ($2::uuid IS NULL OR site_id = $2)
      ORDER BY site_id, observed_at DESC`,
-    [userId],
+    [userId, siteId],
   )
   if (result.rowCount) {
     return result.rows.flatMap((row) => {
@@ -449,6 +449,7 @@ export async function readLanChanges(db: Db, userId: string): Promise<OwnedChang
       }
     })
   }
+  if (siteId) return []
   const legacy = await db.query<{ payload: Buffer; nonce: Buffer }>(
     'SELECT payload, nonce FROM lan_changes WHERE user_id = $1',
     [userId],

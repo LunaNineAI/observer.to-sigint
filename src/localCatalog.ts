@@ -16,6 +16,7 @@ import {
 import { accountIdFromToken, scansForToken } from '../shared/driveSync'
 import { packScanBatches } from '../shared/scanBatch'
 import { emptyAnchorOverlay, type AnchorOverlay } from '../shared/anchor'
+import { pointInSite, type SiteBoundary } from '../shared/sites'
 import { mergeStationaryFixes } from '../shared/stationary'
 import { unionPostalCodes } from '../shared/postal'
 import type { MapState, OpenRow, RangeSnapshot } from './types'
@@ -54,6 +55,7 @@ export function parseCatalog(text: string): LocalCatalog {
     rooms: roomsOf(value.rooms),
     accountId: typeof value.accountId === 'string' ? value.accountId : undefined,
     recorderAccountId: typeof value.recorderAccountId === 'string' ? value.recorderAccountId : undefined,
+    scopeSiteId: typeof value.scopeSiteId === 'string' ? value.scopeSiteId : undefined,
   }
 }
 
@@ -144,7 +146,7 @@ async function stampPhonePostalCode(catalog: LocalCatalog): Promise<LocalCatalog
   }
 }
 
-async function fetchServer(): Promise<{
+async function fetchServer(siteId: string): Promise<{
   networks: LocalCatalog['networks']
   devices: LocalCatalog['devices']
   cells: LocalCatalog['cells']
@@ -152,7 +154,7 @@ async function fetchServer(): Promise<{
   overlay: AnchorOverlay
 } | null> {
   try {
-    const [snapshot, map] = await Promise.all([api.range(), api.map()])
+    const [snapshot, map] = await Promise.all([api.range(siteId), api.map(siteId)])
     return {
       networks: map.networks,
       devices: map.devices ?? [],
@@ -205,12 +207,19 @@ function presentedView(
   }
 }
 
-export async function loadView(mode: RefreshMode): Promise<LocalView> {
+export async function loadView(
+  mode: RefreshMode,
+  siteId: string | null,
+  siteCenter: { lat: number; lon: number } | null = null,
+  boundary: SiteBoundary | null = null,
+): Promise<LocalView> {
   if (isDemoMode()) return presentedView(foldScans(emptyCatalog(), demoScans()), 0, 0)
-  if (!sessionToken()) cachedOverlay = emptyAnchorOverlay()
+  if (!sessionToken() || !siteId) cachedOverlay = emptyAnchorOverlay()
   const first = await readState()
   let journal = first.journal
-  let catalog = foldScans(first.catalog, journal)
+  const siteJournal = siteId ? journal.filter((scan) => scan.siteId === siteId && insideBoundary(scan, boundary)) : []
+  const saved = siteId && first.catalog.scopeSiteId === siteId ? first.catalog : emptyCatalog()
+  let catalog = foldScans({ ...saved, scopeSiteId: siteId ?? undefined }, siteJournal)
   let syncedNow = 0
   let nextMode = mode
   if (nextMode === 'sync' && (await Wardrive.getStatus()).running) nextMode = 'local'
@@ -224,27 +233,51 @@ export async function loadView(mode: RefreshMode): Promise<LocalView> {
         syncedBssids: normalizeBssids([...catalog.syncedBssids, ...uploaded.bssids]),
       }
     }
-    if (nextMode === 'sync' || nextMode === 'pull') {
-      const remote = await fetchServer()
+    if (siteId && (nextMode === 'sync' || nextMode === 'pull')) {
+      const remote = await fetchServer(siteId)
       const latest = await readState()
+      const latestSite = latest.journal.filter((scan) => scan.siteId === siteId && insideBoundary(scan, boundary))
       catalog = reconcileCatalog(
-        { ...catalog, syncedBssids: normalizeBssids([...catalog.syncedBssids, ...latest.catalog.syncedBssids]) },
-        latest.journal,
+        { ...catalog, scopeSiteId: siteId, syncedBssids: normalizeBssids([...catalog.syncedBssids, ...latest.catalog.syncedBssids]) },
+        latestSite,
         remote,
       )
+      catalog = { ...catalog, scopeSiteId: siteId }
       if (remote) cachedOverlay = remote.overlay
       journal = latest.journal
+    }
+    if (!siteId) {
+      catalog = emptyCatalog()
+      cachedOverlay = emptyAnchorOverlay()
     }
     catalog = await stampPhonePostalCode(catalog)
   }
   const presented = presentCatalog(catalog)
-  catalog = { ...catalog, rooms: presented.range.rooms }
+  catalog = { ...catalog, rooms: presented.range.rooms, scopeSiteId: siteId ?? undefined }
   await Wardrive.saveLocalCatalog({ catalog: JSON.stringify(catalog) })
-  return presentedView(
-    catalog,
-    journal.filter((scan) => !scan.uploaded).length,
-    syncedNow,
-    sessionToken() ? cachedOverlay : emptyAnchorOverlay(),
-    presented,
+  return centerView(
+    presentedView(
+      catalog,
+      journal.filter((scan) => !scan.uploaded).length,
+      syncedNow,
+      sessionToken() && siteId ? cachedOverlay : emptyAnchorOverlay(),
+      presented,
+    ),
+    siteCenter,
   )
+}
+
+function insideBoundary(scan: { lat?: number | null; lon?: number | null }, boundary: SiteBoundary | null): boolean {
+  if (!boundary || scan.lat == null || scan.lon == null) return false
+  return pointInSite(scan.lat, scan.lon, boundary)
+}
+
+function centerView(view: LocalView, center: { lat: number; lon: number } | null): LocalView {
+  if (!center || view.range.phone.lat != null || view.range.phone.lon != null) return view
+  const phone = { ...view.range.phone, lat: center.lat, lon: center.lon }
+  return {
+    ...view,
+    range: { ...view.range, phone },
+    map: { ...view.map, phone },
+  }
 }

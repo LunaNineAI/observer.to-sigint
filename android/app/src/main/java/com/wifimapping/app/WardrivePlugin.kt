@@ -59,6 +59,10 @@ class WardrivePlugin : Plugin() {
             parkDrive(clearToken = false)
             context.stopService(Intent(context, WardriveService::class.java))
         }
+        WardriveService.lastLat = null
+        WardriveService.lastLon = null
+        WardriveService.lastAccuracy = null
+        WardriveService.lastFixAt = null
         DriveCredentials(context).update { current ->
             current.copy(
                 siteId = if (viewer) "" else siteId,

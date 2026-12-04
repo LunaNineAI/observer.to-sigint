@@ -71,15 +71,15 @@ import { readScore } from './scores.js'
 import {
   acceptLegal,
   adminProfiles,
-  anchorFor,
   consentFor,
   deleteUser,
   ownedConsentFor,
   profileFor,
   saveDeviceProfile,
   saveOwnedConsent,
-  saveAnchor,
   saveProfile,
+  saveSiteAnchor,
+  siteAnchorFor,
   searchWifi,
   wipePersonal,
 } from './personal.js'
@@ -249,6 +249,23 @@ function userKey(userId: string, suffix: string): string {
   return `u:${userId}:${suffix}`
 }
 
+function emptyRange(): RangeSnapshot {
+  const timing = timingFor(DEFAULT_RADIUS_M, null)
+  return {
+    heard: [],
+    heardDevices: [],
+    radiusM: DEFAULT_RADIUS_M,
+    phone: { lat: null, lon: null, accuracy: null, altitudeM: null, verticalAccuracyM: null, relativeM: null },
+    speedMps: null,
+    dwellSeconds: timing.dwellSeconds,
+    scanPeriodSeconds: timing.scanPeriodSeconds,
+    rooms: [],
+    movers: [],
+    history: [],
+    postalCodes: [],
+  }
+}
+
 const MIGRATION_LOCK = 81420126
 
 function deadlock(error: unknown): boolean {
@@ -355,6 +372,8 @@ export class Store {
       const sql = readFileSync(new URL('../schema.sql', import.meta.url), 'utf8')
       for (const statement of splitSql(sql)) await db.query(statement)
       await sealPlaintextColumns(db)
+      const { backfillSiteScope } = await import('./siteBackfill.js')
+      await backfillSiteScope(db)
       await this.redis.config('SET', 'save', '').catch(() => undefined)
       await this.redis.config('SET', 'appendonly', 'no').catch(() => undefined)
     } finally {
@@ -394,7 +413,9 @@ export class Store {
 
   async ingestMany(userId: string, scans: ScanInput[], actorId = userId): Promise<{ applied: number; snapshot: RangeSnapshot; evilTwins: EvilTwinNotice[]; pendingEnrichment: PendingEnrichment }> {
     const ordered = [...scans].sort((a, b) => Date.parse(a.observedAt) - Date.parse(b.observedAt)).slice(0, SCAN_BATCH_COUNT)
-    const previous = await this.readSnapshot(userId)
+    const siteIds = [...new Set(ordered.flatMap((scan) => typeof scan.siteId === 'string' && scan.siteId ? [scan.siteId] : []))]
+    const previous = new Map<string, RangeSnapshot>()
+    for (const siteId of siteIds) previous.set(siteId, await this.readSnapshot(userId, siteId))
     const prepared = []
     for (const scan of ordered) {
       prepared.push({ scan, placeParts: await this.cachedPlaceParts(userId, scan.lat, scan.lon) })
@@ -403,45 +424,62 @@ export class Store {
     const emptyEnrichment: PendingEnrichment = { networks: [], devices: [] }
     try {
       await client.query('BEGIN')
+      const history = new Map<string, RangeSnapshot['history']>()
+      for (const [siteId, snapshot] of previous) history.set(siteId, snapshot.history)
       const batch = await applyScanBatch(
         client,
         userId,
         prepared,
         actorId,
         async (lat, lon) => (await this.cachedPlaceParts(userId, lat, lon))?.postalCode ?? null,
-        previous.history,
+        history,
       )
       if (batch.applied.length === 0) {
         await client.query('ROLLBACK')
-        return { applied: 0, snapshot: await this.readSnapshot(userId), evilTwins: [], pendingEnrichment: emptyEnrichment }
+        const siteId = siteIds[0]
+        return { applied: 0, snapshot: siteId ? await this.readSnapshot(userId, siteId) : emptyRange(), evilTwins: [], pendingEnrichment: emptyEnrichment }
       }
-      let history = previous.history.map(stripPing)
-      let postalCodes = previous.postalCodes
-      const rawPings = []
+      const filed = new Map<string, typeof batch.applied>()
       for (const outcome of batch.applied) {
-        rawPings.push(outcome.rawPing)
-        history = trimHistory([...history, stripPing(outcome.rawPing)])
-        postalCodes = addPostalCode(postalCodes, outcome.postalCode)
+        if (!outcome.siteId) continue
+        const list = filed.get(outcome.siteId) ?? []
+        list.push(outcome)
+        filed.set(outcome.siteId, list)
       }
-      const last = batch.applied[batch.applied.length - 1]
-      const scene = inferScene(trimHistory([...previous.history, ...rawPings]), previous.rooms)
-      const snapshot = {
-        ...snapshotFrom(last.heard, last.fix, last.speedMps, postalCodes),
-        heardDevices: last.devices,
-        rooms: scene.rooms,
-        movers: scene.movers,
-        history,
+      let snapshot = emptyRange()
+      for (const [siteId, outcomes] of filed) {
+        const prior = previous.get(siteId) ?? emptyRange()
+        let siteHistory = prior.history.map(stripPing)
+        let postalCodes = prior.postalCodes
+        const rawPings = []
+        for (const outcome of outcomes) {
+          rawPings.push(outcome.rawPing)
+          siteHistory = trimHistory([...siteHistory, stripPing(outcome.rawPing)])
+          postalCodes = addPostalCode(postalCodes, outcome.postalCode)
+        }
+        const last = outcomes[outcomes.length - 1]
+        const scene = inferScene(trimHistory([...prior.history, ...rawPings]), prior.rooms)
+        snapshot = {
+          ...snapshotFrom(last.heard, last.fix, last.speedMps, postalCodes),
+          heardDevices: last.devices,
+          rooms: scene.rooms,
+          movers: scene.movers,
+          history: siteHistory,
+        }
+        const sealedSnapshot = encryptJson(snapshot)
+        await client.query(
+          `INSERT INTO range_snapshot (user_id, site_id, payload, nonce, updated_at)
+           VALUES ($1, $2, $3, $4, now())
+           ON CONFLICT (user_id, site_id) DO UPDATE
+           SET payload = EXCLUDED.payload, nonce = EXCLUDED.nonce, updated_at = now()`,
+          [userId, siteId, sealedSnapshot.payload, sealedSnapshot.nonce],
+        )
       }
-      const sealedSnapshot = encryptJson(snapshot)
-      await client.query(
-        `INSERT INTO range_snapshot (user_id, payload, nonce, updated_at)
-         VALUES ($1, $2, $3, now())
-         ON CONFLICT (user_id) DO UPDATE
-         SET payload = EXCLUDED.payload, nonce = EXCLUDED.nonce, updated_at = now()`,
-        [userId, sealedSnapshot.payload, sealedSnapshot.nonce],
-      )
       await client.query('COMMIT')
-      await this.cacheHeard(userId, snapshot)
+      for (const siteId of filed.keys()) {
+        const stored = await this.readSnapshot(userId, siteId)
+        await this.cacheHeard(userId, siteId, stored)
+      }
       return {
         applied: batch.applied.length,
         snapshot,
@@ -456,26 +494,26 @@ export class Store {
     }
   }
 
-  async range(userId: string): Promise<RangeSnapshot> {
-    const cached = await this.redis.get(userKey(userId, 'range:heard'))
+  async range(userId: string, siteId: string): Promise<RangeSnapshot> {
+    const cached = await this.redis.get(userKey(userId, `range:heard:${siteId}`))
     if (cached) return completeSnapshot(unpack<RangeSnapshot>(cached))
-    const snapshot = await this.readSnapshot(userId)
-    await this.cacheRange(userId, snapshot, snapshot.heard)
+    const snapshot = await this.readSnapshot(userId, siteId)
+    await this.cacheRange(userId, siteId, snapshot, snapshot.heard)
     return snapshot
   }
 
-  async map(userId: string): Promise<{
+  async map(userId: string, siteId: string): Promise<{
     snapshot: RangeSnapshot
     circle: NetworkRecord[]
     networks: NetworkRecord[]
     devices: DeviceRecord[]
     cells: CellRecord[]
   }> {
-    const networks = await this.catalog(userId)
-    const devices = await this.devices(userId)
-    const cells = await this.cells(userId)
-    const snapshot = await this.range(userId)
-    const circleKey = userKey(userId, 'range:circle')
+    const networks = await this.siteNetworks(userId, siteId)
+    const devices = await this.siteDevices(userId, siteId)
+    const cells = await this.siteCells(userId, siteId)
+    const snapshot = await this.range(userId, siteId)
+    const circleKey = userKey(userId, `range:circle:${siteId}`)
     const cached = await this.redis.get(circleKey)
     const circle = cached ? unpack<NetworkRecord[]>(cached) : circleFor(networks, snapshot)
     if (!cached) {
@@ -485,8 +523,52 @@ export class Store {
     return { snapshot, circle, networks, devices, cells }
   }
 
+  async siteOpen(userId: string, siteId: string): Promise<OpenRow[]> {
+    return openRows(await this.siteNetworks(userId, siteId))
+  }
+
   async open(userId: string): Promise<OpenRow[]> {
     return openRows(await this.catalog(userId))
+  }
+
+  async siteNetworks(userId: string, siteId: string): Promise<NetworkRecord[]> {
+    const records = await this.rawSiteRows<NetworkRecord>(userId, siteId, 'network')
+    const enrichments = await this.enrichmentResultMap()
+    return records.map((record) => {
+      const input = inputForNetwork(record)
+      const enrichment = input ? this.enrichmentFor(input, enrichments) : null
+      return { ...record, enrichment }
+    })
+  }
+
+  async siteDevices(userId: string, siteId: string): Promise<DeviceRecord[]> {
+    const records = await this.rawSiteRows<DeviceRecord>(userId, siteId, 'device')
+    const enrichments = await this.enrichmentResultMap()
+    return records.map((record) => {
+      const input = inputForDevice(record)
+      const enrichment = input ? this.enrichmentFor(input, enrichments) : null
+      return { ...record, enrichment }
+    })
+  }
+
+  async siteCells(userId: string, siteId: string): Promise<CellRecord[]> {
+    return this.rawSiteRows<CellRecord>(userId, siteId, 'cell')
+  }
+
+  private async rawSiteRows<T>(userId: string, siteId: string, kind: 'network' | 'device' | 'cell'): Promise<T[]> {
+    const result = await this.db.query<{ payload: Buffer; nonce: Buffer }>(
+      `SELECT payload, nonce FROM site_catalog
+       WHERE user_id = $1 AND site_id = $2 AND kind = $3
+       ORDER BY updated_at DESC`,
+      [userId, siteId, kind],
+    )
+    return result.rows.flatMap((row) => {
+      try {
+        return [decryptJson<T>(row.payload, row.nonce)]
+      } catch {
+        return []
+      }
+    })
   }
 
   async catalog(userId: string): Promise<NetworkRecord[]> {
@@ -892,21 +974,7 @@ export class Store {
 
   async savePhonePlace(userId: string, place: PlaceInfo, postalCode: string | null): Promise<string[]> {
     await this.redis.set(userKey(userId, 'place:phone'), pack(place), 'EX', 86_400)
-    const snapshot = await this.readSnapshot(userId)
-    const postalCodes = addPostalCode(snapshot.postalCodes, postalCode)
-    if (postalCodes.join('\n') !== (snapshot.postalCodes ?? []).join('\n')) {
-      const next = { ...snapshot, postalCodes }
-      const sealed = encryptJson(next)
-      await this.db.query(
-        `INSERT INTO range_snapshot (user_id, payload, nonce, updated_at)
-         VALUES ($1, $2, $3, now())
-         ON CONFLICT (user_id) DO UPDATE
-         SET payload = EXCLUDED.payload, nonce = EXCLUDED.nonce, updated_at = now()`,
-        [userId, sealed.payload, sealed.nonce],
-      )
-      await this.cacheRange(userId, next, next.heard)
-    }
-    return postalCodes
+    return addPostalCode([], postalCode)
   }
 
   async upsertUser(email: string): Promise<{ id: string; email: string }> {
@@ -1636,6 +1704,8 @@ export class Store {
       await this.db.query('DELETE FROM cells WHERE user_id = $1', [userId])
       await this.db.query('DELETE FROM applied_scans WHERE user_id = $1', [userId])
       await this.db.query('DELETE FROM range_snapshot WHERE user_id = $1', [userId])
+      await this.db.query('DELETE FROM site_catalog WHERE user_id = $1', [userId])
+      await this.db.query('DELETE FROM site_anchors WHERE user_id = $1', [userId])
     }
     await wipePersonal(this.db, userId, held)
     return [...held]
@@ -1657,16 +1727,18 @@ export class Store {
     return saveProfile(this.db, userId, profile)
   }
 
-  async anchorFor(userId: string) {
-    return anchorFor(this.db, userId)
+  async anchorFor(userId: string, siteId: string) {
+    return siteAnchorFor(this.db, userId, siteId)
   }
 
-  async saveAnchor(userId: string, draft: AnchorDraft) {
-    return saveAnchor(this.db, userId, draft)
+  async saveAnchor(userId: string, siteId: string, draft: AnchorDraft) {
+    const owned = (await this.sites(userId)).some((site) => site.id === siteId)
+    if (!owned) return null
+    return saveSiteAnchor(this.db, userId, siteId, draft)
   }
 
-  async anchorScans(userId: string) {
-    return recentAnchorScans(this.db, userId)
+  async anchorScans(userId: string, siteId: string) {
+    return recentAnchorScans(this.db, userId, siteId)
   }
 
   async adminProfiles() {
@@ -1708,8 +1780,8 @@ export class Store {
     return replaceLanInventory(this.db, userId, hosts, siteId)
   }
 
-  async lanChanges(userId: string) {
-    return readLanChanges(this.db, userId)
+  async lanChanges(userId: string, siteId: string | null = null) {
+    return readLanChanges(this.db, userId, siteId)
   }
 
   async lanHosts(userId: string) {
@@ -1871,16 +1943,16 @@ export class Store {
     return listReviews(this.db, userId)
   }
 
-  async findingEvents(userId: string, limit: number | null) {
-    return listFindingEvents(this.db, userId, limit)
+  async findingEvents(userId: string, limit: number | null, siteId: string | null = null) {
+    return listFindingEvents(this.db, userId, limit, siteId)
   }
 
-  async readingSummaries(userId: string, limit: number) {
-    return readingSummaries(this.db, userId, limit)
+  async readingSummaries(userId: string, limit: number, siteId: string | null = null) {
+    return readingSummaries(this.db, userId, limit, siteId)
   }
 
-  async compactScans(userId: string) {
-    return collectCompactScans(this.db, userId)
+  async compactScans(userId: string, siteId: string | null = null) {
+    return collectCompactScans(this.db, userId, siteId)
   }
 
   async tombstones(userId: string): Promise<Set<string>> {
@@ -1891,8 +1963,8 @@ export class Store {
     return saveReview(this.db, userId, digest)
   }
 
-  async placeRecords(userId: string) {
-    return listPlaceRecords(this.db, userId)
+  async placeRecords(userId: string, siteId: string | null = null) {
+    return listPlaceRecords(this.db, userId, 24, siteId)
   }
 
   async savePlaceRecord(userId: string, run: Parameters<typeof savePlaceRecord>[2]) {
@@ -1907,12 +1979,12 @@ export class Store {
     return listLanInventories(this.db, userId, siteId)
   }
 
-  async replay(userId: string, from: string, to: string) {
-    return replayScans(this.db, userId, from, to)
+  async replay(userId: string, from: string, to: string, siteId: string) {
+    return replayScans(this.db, userId, from, to, siteId)
   }
 
-  async track(userId: string, from: string, to: string) {
-    return trackFixes(this.db, userId, from, to)
+  async track(userId: string, from: string, to: string, siteId: string) {
+    return trackFixes(this.db, userId, from, to, siteId)
   }
 
   async score(userId: string) {
@@ -2011,59 +2083,40 @@ export class Store {
     return buildAskExcerpt({ question, wifi, bluetooth, cells, networks, devices, owned })
   }
 
-  async summary(userId: string): Promise<{
+  async summary(userId: string, siteId: string): Promise<{
     count: number
     openCount: number
     snapshot: RangeSnapshot
   }> {
-    const count = await this.db.query<{ count: string }>(
-      'SELECT count(*)::text AS count FROM networks WHERE user_id = $1',
-      [userId],
-    )
-    const snapshot = await this.range(userId)
-    const openCount = (await this.open(userId)).length
-    return { count: Number(count.rows[0]?.count ?? 0), openCount, snapshot }
+    const networks = await this.siteNetworks(userId, siteId)
+    const snapshot = await this.range(userId, siteId)
+    return { count: networks.length, openCount: openRows(networks).length, snapshot }
   }
 
-  private async cacheHeard(userId: string, snapshot: RangeSnapshot): Promise<void> {
+  private async cacheHeard(userId: string, siteId: string, snapshot: RangeSnapshot): Promise<void> {
     const ttl = Math.max(1, Math.ceil(snapshot.scanPeriodSeconds))
-    await this.redis.set(userKey(userId, 'range:heard'), pack(snapshot), 'EX', ttl)
-    await this.redis.del(userKey(userId, 'range:circle'))
+    await this.redis.set(userKey(userId, `range:heard:${siteId}`), pack(snapshot), 'EX', ttl)
+    await this.redis.del(userKey(userId, `range:circle:${siteId}`))
   }
 
-  private async cacheRange(userId: string, snapshot: RangeSnapshot, heard: NetworkRecord[]): Promise<void> {
+  private async cacheRange(userId: string, siteId: string, snapshot: RangeSnapshot, heard: NetworkRecord[]): Promise<void> {
     const ttl = Math.max(1, Math.ceil(snapshot.scanPeriodSeconds))
-    const networks = await this.catalog(userId)
+    const networks = await this.siteNetworks(userId, siteId)
     const circle = circleFor(networks, snapshot)
-    await this.redis.set(userKey(userId, 'range:heard'), pack(snapshot), 'EX', ttl)
-    await this.redis.set(userKey(userId, 'range:circle'), pack(circle), 'EX', ttl)
+    await this.redis.set(userKey(userId, `range:heard:${siteId}`), pack(snapshot), 'EX', ttl)
+    await this.redis.set(userKey(userId, `range:circle:${siteId}`), pack(circle), 'EX', ttl)
     for (const network of heard) {
       const hmac = bssidHmac(network.bssid).toString('hex')
-      await this.redis.set(userKey(userId, `ap:${hmac}`), pack(network), 'EX', 300)
+      await this.redis.set(userKey(userId, `ap:${siteId}:${hmac}`), pack(network), 'EX', 300)
     }
   }
 
-  private async readSnapshot(userId: string): Promise<RangeSnapshot> {
+  private async readSnapshot(userId: string, siteId: string): Promise<RangeSnapshot> {
     const result = await this.db.query<{ payload: Buffer; nonce: Buffer }>(
-      'SELECT payload, nonce FROM range_snapshot WHERE user_id = $1',
-      [userId],
+      'SELECT payload, nonce FROM range_snapshot WHERE user_id = $1 AND site_id = $2',
+      [userId, siteId],
     )
-    if (!result.rowCount) {
-      const timing = timingFor(DEFAULT_RADIUS_M, null)
-      return {
-        heard: [],
-        heardDevices: [],
-        radiusM: DEFAULT_RADIUS_M,
-        phone: { lat: null, lon: null, accuracy: null, altitudeM: null, verticalAccuracyM: null, relativeM: null },
-        speedMps: null,
-        dwellSeconds: timing.dwellSeconds,
-        scanPeriodSeconds: timing.scanPeriodSeconds,
-        rooms: [],
-        movers: [],
-        history: [],
-        postalCodes: [],
-      }
-    }
+    if (!result.rowCount) return emptyRange()
     return completeSnapshot(decryptJson<RangeSnapshot>(result.rows[0].payload, result.rows[0].nonce))
   }
 

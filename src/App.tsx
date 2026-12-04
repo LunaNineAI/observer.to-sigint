@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { groupAccessPoints } from '../shared/accessPoints'
 import { catalogAccessPointId, heardPresence, newlyHeard, presenceKey } from '../shared/presence'
-import { arrivalNotice, asSiteDraft, DEFAULT_SITE_RADIUS_M, joinedSiteDraft, pointInSite, siteClaimingBssid, siteRadiusFromBuilding, type SiteRecord, type SiteWalk } from '../shared/sites'
+import { arrivalNotice, asSiteDraft, boundaryCenter, DEFAULT_SITE_RADIUS_M, joinedSiteDraft, pointInSite, siteClaimingBssid, siteRadiusFromBuilding, type SiteRecord, type SiteWalk } from '../shared/sites'
 import { ringContains, type BuildingFootprint } from '../shared/building'
 import type { Disposition, DispositionKind, DispositionStatus } from '../shared/disposition'
 import { useLabels } from './labels'
@@ -29,11 +29,12 @@ import { SitesView } from './views/SitesView'
 import { ChangesView } from './views/ChangesView'
 import { RecordView } from './views/RecordView'
 import { SiteLaunch } from './views/SiteLaunch'
-import { isViewerOnly } from './workspace'
+import { isViewerOnly, storedWorkspaceId } from './workspace'
 import { HostScan } from './views/HostScan'
 import { MacSecurity } from './views/MacSecurity'
 import { AnchorPrompt } from './AnchorPrompt'
-import { scanOffer, type StoredAnchor } from '../shared/anchor'
+import { scanOffer, unsetAnchor, type StoredAnchor } from '../shared/anchor'
+import { writeMapCamera } from './viewPrefs'
 
 type Tab = SearchTab | 'record'
 
@@ -211,11 +212,16 @@ export function App() {
   useEffect(() => {
     if (demo || !sessionToken()) return
     let stop = false
-    void api.anchor().then((next) => {
+    const siteId = sessionSite?.id
+    if (!siteId) {
+      setAnchor(unsetAnchor())
+      return
+    }
+    void api.anchor(siteId).then((next) => {
       if (!stop) setAnchor(next)
     }).catch(() => undefined)
     return () => { stop = true }
-  }, [demo])
+  }, [demo, sessionSite?.id])
   useEffect(() => {
     if (demo || embed || !anchor || anchor.status !== 'unset' || !anchorOffer || anchorAsked.current) return
     anchorAsked.current = true
@@ -273,7 +279,7 @@ export function App() {
 
   const refreshRemote = useCallback(() => {
     const ticket = ++remoteTicket.current
-    void Promise.all([loadAccountHits(), loadMacHits()]).then(([accountHits, macHits]) => {
+    void Promise.all([loadAccountHits(sessionSiteRef.current?.id ?? null), loadMacHits()]).then(([accountHits, macHits]) => {
       if (ticket !== remoteTicket.current) return
       setRemoteHits([...accountHits, ...macHits])
     })
@@ -432,7 +438,13 @@ export function App() {
   }
 
   const refresh = useCallback((mode: RefreshMode) => {
-    const run = queue.current.then(() => loadView(mode))
+    const site = sessionSiteRef.current
+    const run = queue.current.then(() => loadView(
+      mode,
+      site?.id ?? null,
+      site ? boundaryCenter(site.boundary) : null,
+      site?.boundary ?? null,
+    ))
     queue.current = run.then(() => undefined, () => undefined)
     return run.then((view) => {
       setRange(view.range)
@@ -526,7 +538,12 @@ export function App() {
     setArchiveBusy(true)
     setError('')
     try {
-      const blob = await api.findingsArchive()
+      const siteId = sessionSiteRef.current?.id
+      if (!siteId) {
+        setError('Choose a site before downloading its findings.')
+        return
+      }
+      const blob = await api.findingsArchive(siteId)
       const url = URL.createObjectURL(blob)
       const link = document.createElement('a')
       link.href = url
@@ -541,11 +558,21 @@ export function App() {
     }
   }
 
+  function clearSitePicture(): void {
+    writeMapCamera(null)
+    setAnchor(null)
+    anchorAsked.current = false
+    setRange(null)
+    setMap(null)
+    setOpenRows([])
+  }
+
   async function changeSite() {
     setError('')
     sessionSiteRef.current = null
     setSessionSite(null)
     setPreferredSiteId(null)
+    clearSitePicture()
     await Wardrive.disarmSite().catch(() => undefined)
     setRunning(false)
     setNote('Choose the site for this launch.')
@@ -556,8 +583,10 @@ export function App() {
     sessionSiteRef.current = site
     setSessionSite(site)
     setPreferredSiteId(site.id)
+    clearSitePicture()
     setSites((list) => [site, ...list.filter((item) => item.id !== site.id)])
     setNote(`${site.name} is the site for this launch.`)
+    await refresh('pull')
     if (keepSensing && macApp) await startDrive()
   }
 
@@ -749,6 +778,7 @@ export function App() {
       ) : note && (embed || !syncingNote(note)) && <p className="note">{note}</p>}
       {!demo && !embed && anchorOpen && (
         <AnchorPrompt
+          siteId={sessionSite?.id ?? null}
           history={range?.history ?? []}
           anchor={anchor}
           initialFloor={anchor?.bssid ? siteClaimingBssid(demo ? [demoSite()] : sites, anchor.bssid)?.floor ?? null : null}
@@ -814,6 +844,7 @@ export function App() {
           heardDevices={range?.heardDevices ?? NO_DEVICES}
           sites={demo ? [demoSite()] : sites}
           preferredSiteId={preferredSiteId}
+          siteId={preferredSiteId}
           building={building}
           nameFor={nameFor}
           nameForGroup={nameForGroup}
@@ -841,6 +872,7 @@ export function App() {
           rename={rename}
           building={building}
           sites={demo ? [demoSite()] : sites}
+          siteId={preferredSiteId}
         />
       )}
       {tab === 'open' && (
@@ -879,6 +911,7 @@ export function App() {
           nameForGroup={nameForGroup}
           draftFor={draftFor}
           rename={rename}
+          siteId={preferredSiteId}
         />
       )}
       {tab === 'sites' && (
@@ -891,6 +924,8 @@ export function App() {
           onDisposition={saveDisposition}
           paid={paidAccount(account)}
           recordingSiteId={sessionSite?.id ?? null}
+          launchSiteId={preferredSiteId}
+          onCreated={(site) => confirmSite(site, storedWorkspaceId() || account?.id || '')}
         />
       )}
       {tab === 'mac' && (
@@ -905,6 +940,7 @@ export function App() {
           revision={syncedCount}
           dispositions={dispositions}
           onDisposition={saveDisposition}
+          siteId={preferredSiteId}
         />
       )}
       {tab === 'record' && (

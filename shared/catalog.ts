@@ -1,6 +1,6 @@
 import { groupAccessPoints, groupAdvertisers, type AccessPoint, type AdvertiserGroup } from './accessPoints.js'
 import { stampMobility } from './mobility.js'
-import { collapseScan, mergeRecord, normalizeBssid } from './merge.js'
+import { collapseScan, mergeSiteRecord, normalizeBssid } from './merge.js'
 import { addPostalCode, cleanPostalCode, samePostalCell } from './postal.js'
 import { circleFor, snapshotFrom } from './range.js'
 import { cellKeyOf, mergeCell, mergeDevice, normalizeMac } from './radios.js'
@@ -45,6 +45,7 @@ export interface LocalCatalog {
   rooms: Room[]
   accountId?: string
   recorderAccountId?: string
+  scopeSiteId?: string
 }
 
 export interface PresentedCatalog {
@@ -189,6 +190,7 @@ export function foldScans(catalog: LocalCatalog, scans: JournalScan[]): LocalCat
   let heardBssids = catalog.heardBssids
   let trusted = lastAdopted(history.map(sampleFromPing))
   let trustedAccuracy = phone.accuracy
+  let trustedSite: string | null | undefined
   if (trusted?.lat != null && trusted.lon != null) {
     const shifted = phone.lat !== trusted.lat || phone.lon !== trusted.lon
     if (shifted) trustedAccuracy = null
@@ -199,6 +201,15 @@ export function foldScans(catalog: LocalCatalog, scans: JournalScan[]): LocalCat
   }
   for (const scan of scans) {
     if (!scan.scanId || folded.has(scan.scanId)) continue
+    const scanSite = scan.siteId ?? null
+    if (trustedSite !== undefined && scanSite !== trustedSite) {
+      trusted = null
+      trustedAccuracy = null
+      phone = emptyFix()
+      speedMps = null
+      history = []
+    }
+    trustedSite = scanSite
     const collapsed = collapseSafe(scan.networks ?? [])
     const fix = fixFrom(scan)
     const seenAt = seenAtOf(scan.observedAt)
@@ -216,7 +227,7 @@ export function foldScans(catalog: LocalCatalog, scans: JournalScan[]): LocalCat
     for (const ap of collapsed) {
       const index = networks.findIndex((network) => network.bssid === ap.bssid)
       const existing = index >= 0 ? networks[index] : null
-      const merged = mergeRecord(existing, ap, stored, seenAt)
+      const merged = mergeSiteRecord(existing, ap, stored, seenAt)
       if (index >= 0) networks[index] = merged
       else networks.unshift(merged)
       heard.push(merged.bssid)
@@ -274,6 +285,7 @@ export function foldScans(catalog: LocalCatalog, scans: JournalScan[]): LocalCat
     rooms: catalog.rooms ?? [],
     accountId: catalog.accountId,
     recorderAccountId: catalog.recorderAccountId,
+    scopeSiteId: catalog.scopeSiteId,
   }
 }
 
@@ -312,6 +324,7 @@ export function reconcileCatalog(
     rooms: server.snapshot.rooms ?? [],
     accountId: catalog.accountId,
     recorderAccountId: catalog.recorderAccountId,
+    scopeSiteId: catalog.scopeSiteId,
   }
   return foldScans(base, journal.filter((scan) => !scan.uploaded))
 }

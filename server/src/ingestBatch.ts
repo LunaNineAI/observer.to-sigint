@@ -1,6 +1,7 @@
 import type pg from 'pg'
 import { cellKeyOf, collapseCells, collapseDevices, mergeCell, mergeDevice } from '../../shared/radios.js'
-import { collapseScan, mergeRecord } from '../../shared/merge.js'
+import { collapseScan, mergeRecord, mergeSiteRecord } from '../../shared/merge.js'
+import { adoptStationaryPins, cleanSiteId, filedSiteId } from '../../shared/siteScope.js'
 import { addPostalCode, postalCellKey, samePostalCell } from '../../shared/postal.js'
 import { compactScan } from '../../shared/replay.js'
 import { pingFrom, trimHistory } from '../../shared/scene.js'
@@ -23,7 +24,7 @@ import { isHidden, optionalUuid, tombstoneSet } from './archive.js'
 import { bssidHmac, decryptJson, encryptJson } from './crypto.js'
 import { listSites } from './defender.js'
 import type { PlaceParts } from './geocode.js'
-import { anchorFor, nextBluetoothPlace, nextWifiPlace, worldPlace, type StoredBluetoothPlace, type StoredWifiPlace } from './personal.js'
+import { nextBluetoothPlace, nextWifiPlace, siteAnchorsFor, worldPlace, type StoredBluetoothPlace, type StoredWifiPlace } from './personal.js'
 import { stampMobility } from '../../shared/mobility.js'
 import { dwellRssi } from '../../shared/stationary.js'
 import { lastAdopted, resolveFix, STILL_MPS, type HeardPin, type TravelSample } from '../../shared/travel.js'
@@ -98,12 +99,19 @@ export interface AppliedObservation {
   postalCode: string | null
   fix: Fix
   speedMps: number | null
+  siteId: string | null
   rawPing: ReturnType<typeof pingFrom>
 }
 
 interface SealedRow {
   payload: Buffer
   nonce: Buffer
+}
+
+interface SiteBundle {
+  networks: Map<string, NetworkRecord>
+  devices: Map<string, DeviceRecord>
+  cells: Map<string, CellRecord>
 }
 
 interface PlaceUpdate<T> {
@@ -118,7 +126,7 @@ export async function applyScanBatch(
   prepared: PreparedScan[],
   actorId: string,
   postalAt: (lat: number, lon: number) => Promise<string | null>,
-  history: ScenePing[] = [],
+  siteHistory: ReadonlyMap<string, ScenePing[]> = new Map(),
 ): Promise<{
   applied: AppliedObservation[]
   enrichNetworks: NetworkRecord[]
@@ -158,9 +166,8 @@ export async function applyScanBatch(
   const wifiPlaces = await loadSealed(client, 'wifi_places', 'bssid_hmac', userId, networkHmacs)
   const bluetoothPlaces = await loadSealed(client, 'bluetooth_places', 'address_hmac', userId, deviceHmacs)
   const siteState = await loadSites(client, userId)
-  const anchor = await anchorFor(client, actorId)
+  const siteAnchors = await siteAnchorsFor(client, userId)
   const placeClaims = [...siteState.sites.values()].flatMap((site) => site.claims)
-  const anchorBssid = anchor.status === 'placed' ? anchor.bssid : null
   const score = await lockScore(client, userId)
 
   const networkRows = decodeRows<NetworkRecord>(networks)
@@ -191,15 +198,42 @@ export async function applyScanBatch(
   const changedSites = new Map<string, SiteRecord>()
   const walkSnapshots = new Map<string, { siteId: string; walk: SiteWalk; name: string }>()
   const loggedFindings: FindingInsert[] = []
-  let dwellHistory = history
-  let trusted = lastAdopted(dwellHistory.map(sampleFromPing))
-  if (trusted == null && scoreState.last?.lat != null && scoreState.last.lon != null) trusted = scoreState.last
-  if (trusted) scoreState = { ...scoreState, last: trusted }
+  const declaredSites = [...new Set(collapsed.flatMap((scan) => {
+    const siteId = cleanSiteId(scan.item.scan.siteId)
+    return siteId && siteState.sites.has(siteId) ? [siteId] : []
+  }))]
+  const siteBundles = new Map<string, SiteBundle>()
+  for (const siteId of declaredSites) {
+    siteBundles.set(siteId, {
+      networks: decodeRows(await loadSiteSealed(client, userId, siteId, 'network', networkHmacs)),
+      devices: decodeRows(await loadSiteSealed(client, userId, siteId, 'device', deviceHmacs)),
+      cells: decodeRows(await loadSiteSealed(client, userId, siteId, 'cell', cellHmacs)),
+    })
+  }
+  const siteTouched = new Map<string, { networks: Set<string>; devices: Set<string>; cells: Set<string> }>()
+  const siteDwell = new Map<string, ScenePing[]>()
+  let activeSite: string | null | undefined
+  let dwellHistory: ScenePing[] = []
+  let trusted = lastAdopted([])
   let trustedAccuracy: number | null = null
   const resolved = new Map<string, Pick<Fix, 'lat' | 'lon' | 'altitudeM' | 'verticalAccuracyM' | 'relativeM'> & { speedMps: number | null }>()
+  const filedByScan = new Map<string, string | null>()
+
+  function enterSite(next: string | null): void {
+    if (next === activeSite) return
+    if (typeof activeSite === 'string') siteDwell.set(activeSite, dwellHistory)
+    activeSite = next
+    dwellHistory = next ? [...(siteDwell.get(next) ?? siteHistory.get(next) ?? [])] : []
+    trusted = lastAdopted(dwellHistory.map(sampleFromPing))
+    trustedAccuracy = null
+    if (!next && trusted == null && scoreState.last?.lat != null && scoreState.last.lon != null) trusted = scoreState.last
+    if (trusted) scoreState = { ...scoreState, last: trusted }
+  }
 
   for (const scan of collapsed) {
     const source = scan.item.scan
+    const declared = cleanSiteId(source.siteId)
+    enterSite(declared && siteState.sites.has(declared) ? declared : null)
     const seenAt = new Date(source.observedAt).toISOString()
     const candidate: Fix = {
       lat: source.lat,
@@ -209,14 +243,15 @@ export async function applyScanBatch(
       verticalAccuracyM: source.verticalAccuracyM,
       relativeM: source.relativeM,
     }
+    const pinBundle = declared ? siteBundles.get(declared) : null
     const choice = resolveFix(
       trusted,
       sampleFromFix(candidate, seenAt, source.speedMps),
       staticPins(
         scan.networks.filter((ap) => !isHidden(hidden, 'ap', ap.bssid)),
         scan.devices.filter((device) => !isHidden(hidden, 'adv', device.address)),
-        networkRows,
-        deviceRows,
+        pinBundle?.networks ?? networkRows,
+        pinBundle?.devices ?? deviceRows,
       ),
     )
     const held = choice.held
@@ -240,6 +275,17 @@ export async function applyScanBatch(
       speedMps,
     })
     const postalCode = choice.adopted ? scan.item.placeParts?.postalCode ?? null : null
+    const filed = choice.adopted
+      ? filedSiteId([...siteState.sites.values()], { lat: fix.lat, lon: fix.lon, siteId: declared })
+      : null
+    filedByScan.set(source.scanId, filed)
+    const siteAnchor = filed ? siteAnchors.get(filed) : null
+    const anchorBssid = siteAnchor?.status === 'placed' ? siteAnchor.bssid : null
+    const bundle = filed ? siteBundles.get(filed) ?? null : null
+    const touched = filed
+      ? siteTouched.get(filed) ?? { networks: new Set<string>(), devices: new Set<string>(), cells: new Set<string>() }
+      : null
+    if (filed && touched && !siteTouched.has(filed)) siteTouched.set(filed, touched)
     const heard: NetworkRecord[] = []
     const observedDevices: DeviceRecord[] = []
     const newBssids: string[] = []
@@ -267,6 +313,14 @@ export async function applyScanBatch(
       networkRows.set(hmac, merged)
       heardNetworks.add(hmac)
       heard.push(merged)
+      if (bundle && touched) {
+        const siteMerged = mergeSiteRecord(bundle.networks.get(hmac) ?? null, ap, fix, seenAt, {
+          still: phoneStill,
+          medianRssi: phoneStill ? dwellRssi(dwellHistory, [ap.bssid]) : null,
+        })
+        bundle.networks.set(hmac, siteMerged)
+        touched.networks.add(hmac)
+      }
     }
     for (const device of scan.devices) {
       if (isHidden(hidden, 'adv', device.address)) continue
@@ -283,6 +337,10 @@ export async function applyScanBatch(
       deviceRows.set(hmac, merged)
       heardDevices.add(hmac)
       observedDevices.push(merged)
+      if (bundle && touched) {
+        bundle.devices.set(hmac, mergeDevice(bundle.devices.get(hmac) ?? null, device, fix, seenAt))
+        touched.devices.add(hmac)
+      }
     }
     for (const cell of scan.cells) {
       const key = cellKeyOf(cell)
@@ -291,6 +349,10 @@ export async function applyScanBatch(
       if (!existing) newCellKeys.push(key)
       cellRows.set(hmac, mergeCell(existing, cell, fix, seenAt))
       heardCells.add(hmac)
+      if (bundle && touched) {
+        bundle.cells.set(hmac, mergeCell(bundle.cells.get(hmac) ?? null, cell, fix, seenAt))
+        touched.cells.add(hmac)
+      }
     }
     const place = choice.adopted ? worldPlace(scan.item.placeParts) : null
     for (const network of heard) {
@@ -364,13 +426,15 @@ export async function applyScanBatch(
       newCellKeys,
     })
     scoreState = step.state
-    if (choice.adopted) {
-      trusted = choice.sample
-      trustedAccuracy = source.accuracy
-    } else if (held && trusted) {
-      trusted = { ...trusted, observedAt: seenAt }
+    if (filed || !declared) {
+      if (choice.adopted) {
+        trusted = choice.sample
+        trustedAccuracy = source.accuracy
+      } else if (held && trusted) {
+        trusted = { ...trusted, observedAt: seenAt }
+      }
+      if (trusted && (choice.adopted || held)) scoreState = { ...scoreState, last: trusted }
     }
-    if (trusted && (choice.adopted || held)) scoreState = { ...scoreState, last: trusted }
     awards.push(...step.awards)
     applied.push({
       heard,
@@ -379,8 +443,10 @@ export async function applyScanBatch(
       postalCode,
       fix,
       speedMps,
+      siteId: filed,
       rawPing: pingFrom({
         ...source,
+        siteId: filed,
         lat: fix.lat,
         lon: fix.lon,
         altitudeM: fix.altitudeM,
@@ -391,7 +457,23 @@ export async function applyScanBatch(
         cells: scan.cells,
       }),
     })
-    dwellHistory = trimHistory([...dwellHistory, applied[applied.length - 1].rawPing])
+    if (filed || !declared) dwellHistory = trimHistory([...dwellHistory, applied[applied.length - 1].rawPing])
+  }
+  if (typeof activeSite === 'string') siteDwell.set(activeSite, dwellHistory)
+
+  for (const [siteId, touched] of siteTouched) {
+    const bundle = siteBundles.get(siteId)
+    if (!bundle) continue
+    const shifted = new Map(adoptStationaryPins([...bundle.networks.values()], siteDwell.get(siteId) ?? []).map((record) => [
+      bssidHmac(record.bssid).toString('hex'),
+      record,
+    ]))
+    for (const [hmac, record] of shifted) {
+      if (touched.networks.has(hmac)) bundle.networks.set(hmac, record)
+    }
+    await writeSiteCatalog(client, userId, siteId, 'network', touched.networks, bundle.networks)
+    await writeSiteCatalog(client, userId, siteId, 'device', touched.devices, bundle.devices)
+    await writeSiteCatalog(client, userId, siteId, 'cell', touched.cells, bundle.cells)
   }
 
   const labeled = stampMobility(
@@ -415,7 +497,8 @@ export async function applyScanBatch(
   await writePlaces(client, 'bluetooth_places', 'address_hmac', userId, bluetoothTouched)
   await writeScans(client, userId, actorId, scans.map((item) => {
     const fix = resolved.get(item.scan.scanId)
-    return fix ? { ...item.scan, ...fix } : item.scan
+    const siteId = filedByScan.get(item.scan.scanId) ?? null
+    return { ...(fix ? { ...item.scan, ...fix } : item.scan), siteId }
   }))
   await writeSites(client, userId, [...changedSites.values()], [...walkSnapshots.values()])
   await insertFindingEvents(client, userId, loggedFindings)
@@ -660,6 +743,7 @@ async function writeScans(client: pg.PoolClient, userId: string, actorId: string
   const observed: string[] = []
   const payloads: string[] = []
   const nonces: string[] = []
+  const siteIds: string[] = []
   for (const scan of scans) {
     const compact = compactScan({
       scanId: scan.scanId,
@@ -673,6 +757,7 @@ async function writeScans(client: pg.PoolClient, userId: string, actorId: string
       verticalAccuracyM: scan.verticalAccuracyM,
       relativeM: scan.relativeM,
       speedMps: scan.speedMps,
+      siteId: scan.siteId,
       networks: scan.networks,
       devices: scan.devices,
       cells: scan.cells,
@@ -687,6 +772,7 @@ async function writeScans(client: pg.PoolClient, userId: string, actorId: string
     observed.push(scan.observedAt)
     payloads.push(sealed.payload)
     nonces.push(sealed.nonce)
+    siteIds.push(cleanSiteId(scan.siteId) ?? '')
   }
   for (const [scannerId, sealed] of scanners) {
     scannerIds.push(scannerId)
@@ -705,14 +791,71 @@ async function writeScans(client: pg.PoolClient, userId: string, actorId: string
   )
   await queryChunks(
     client,
-    `INSERT INTO scans (user_id, scan_id, drive_id, scanner_id, observed_at, payload, nonce, actor_id)
+    `INSERT INTO scans (user_id, scan_id, drive_id, scanner_id, observed_at, payload, nonce, actor_id, site_id, site_checked)
      SELECT $1, t.scan_id::uuid, NULLIF(t.drive_id, '')::uuid, NULLIF(t.scanner_id, '')::uuid,
-            t.observed_at::timestamptz, decode(t.payload, 'hex'), decode(t.nonce, 'hex'), $2::uuid
-     FROM unnest($3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[])
-       AS t(scan_id, drive_id, scanner_id, observed_at, payload, nonce)
+            t.observed_at::timestamptz, decode(t.payload, 'hex'), decode(t.nonce, 'hex'), $2::uuid,
+            NULLIF(t.site_id, '')::uuid, true
+     FROM unnest($3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[])
+       AS t(scan_id, drive_id, scanner_id, observed_at, payload, nonce, site_id)
      ON CONFLICT (user_id, scan_id) DO NOTHING`,
     [userId, actorId],
-    [scanIds, driveIds, scanScannerIds, observed, payloads, nonces],
+    [scanIds, driveIds, scanScannerIds, observed, payloads, nonces, siteIds],
+  )
+}
+
+async function loadSiteSealed(
+  client: pg.PoolClient,
+  userId: string,
+  siteId: string,
+  kind: 'network' | 'device' | 'cell',
+  hmacs: string[],
+): Promise<Map<string, SealedRow>> {
+  const rows = await queryChunks(
+    client,
+    `SELECT encode(item_hmac, 'hex') AS hmac, payload, nonce
+     FROM site_catalog
+     WHERE user_id = $1 AND site_id = $2::uuid AND kind = $3
+       AND item_hmac IN (SELECT decode(x, 'hex') FROM unnest($4::text[]) AS x)
+     ORDER BY item_hmac
+     FOR UPDATE`,
+    [userId, siteId, kind],
+    [hmacs],
+  )
+  const loaded = new Map<string, SealedRow>()
+  for (const row of rows) {
+    loaded.set(String(row.hmac), { payload: row.payload as Buffer, nonce: row.nonce as Buffer })
+  }
+  return loaded
+}
+
+async function writeSiteCatalog<T>(
+  client: pg.PoolClient,
+  userId: string,
+  siteId: string,
+  kind: 'network' | 'device' | 'cell',
+  keys: Set<string>,
+  rows: Map<string, T>,
+): Promise<void> {
+  const hmacs: string[] = []
+  const payloads: string[] = []
+  const nonces: string[] = []
+  for (const hmac of keys) {
+    const row = rows.get(hmac)
+    if (!row) continue
+    const sealed = hexSeal(row)
+    hmacs.push(hmac)
+    payloads.push(sealed.payload)
+    nonces.push(sealed.nonce)
+  }
+  await queryChunks(
+    client,
+    `INSERT INTO site_catalog (user_id, site_id, kind, item_hmac, payload, nonce, updated_at)
+     SELECT $1, $2::uuid, $3, decode(t.hmac, 'hex'), decode(t.payload, 'hex'), decode(t.nonce, 'hex'), now()
+     FROM unnest($4::text[], $5::text[], $6::text[]) AS t(hmac, payload, nonce)
+     ON CONFLICT (user_id, site_id, kind, item_hmac) DO UPDATE
+     SET payload = EXCLUDED.payload, nonce = EXCLUDED.nonce, updated_at = now()`,
+    [userId, siteId, kind],
+    [hmacs, payloads, nonces],
   )
 }
 

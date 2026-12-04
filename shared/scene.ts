@@ -1,4 +1,5 @@
 import { haversineMeters } from './geo.js'
+import { cleanSiteId } from './siteScope.js'
 import { eastNorthMeters } from './height.js'
 import { distanceFromRssi } from './pathloss.js'
 import { LOCAL_AP_DBM, median, rssiMonotone, stillAccessPoints, trailingDwell } from './stationary.js'
@@ -34,6 +35,7 @@ export function pingFrom(scan: {
   wifiOn?: boolean
   bluetoothOn?: boolean
   cellOn?: boolean
+  siteId?: string | null
   networks?: { bssid: string; ssid: string; rssi: number }[]
   devices?: ScanDevice[]
   cells?: ScanCell[]
@@ -49,6 +51,7 @@ export function pingFrom(scan: {
     wifiOn: Boolean(scan.wifiOn),
     bluetoothOn: Boolean(scan.bluetoothOn),
     cellOn: Boolean(scan.cellOn),
+    siteId: cleanSiteId(scan.siteId),
     networks: (scan.networks ?? []).map((network) => ({
       bssid: network.bssid,
       ssid: network.ssid,

@@ -26,11 +26,13 @@ export function ChangesView({
   revision = 0,
   dispositions,
   onDisposition,
+  siteId = null,
 }: {
   focusId?: string | null
   revision?: number
   dispositions: Disposition[]
   onDisposition: (kind: DispositionKind, id: string, status: DispositionStatus | null, note: string) => Promise<void>
+  siteId?: string | null
 }) {
   const [sample] = useState(() => (isDemoMode() ? demoChangeLog() : null))
   const [log, setLog] = useState<ChangeLog | null>(sample)
@@ -40,9 +42,12 @@ export function ChangesView({
   useScrollToSearch(focusId)
 
   useEffect(() => {
-    if (sample || !signedIn) return
+    if (sample || !signedIn || !siteId) {
+      if (!sample && !siteId) setLog(null)
+      return
+    }
     let stop = false
-    void api.changes().then((next) => {
+    void api.changes(siteId).then((next) => {
       if (stop) return
       setLog(next)
       setError('')
@@ -56,7 +61,7 @@ export function ChangesView({
     return () => {
       stop = true
     }
-  }, [signedIn, sample, revision])
+  }, [signedIn, sample, revision, siteId])
 
   if (!signedIn && !sample) {
     return <section className="card"><h2>Changes</h2><p>Sign in to see findings and readings.</p></section>

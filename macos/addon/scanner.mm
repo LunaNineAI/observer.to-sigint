@@ -422,14 +422,26 @@ static BOOL AsksFor(NSString *status, NSString *permission) {
   });
 }
 
+- (void)forgetLocation {
+  @synchronized (self) {
+    self.location = nil;
+  }
+  if (self.locationManager && LocationGranted(self.locationManager.authorizationStatus)) {
+    [self.locationManager requestLocation];
+  }
+}
+
 - (void)addLocation:(NSMutableDictionary *)payload {
   CLLocation *fix = nil;
   @synchronized (self) {
     fix = self.location;
   }
   if (!fix) return;
+  NSTimeInterval age = -[fix.timestamp timeIntervalSinceNow];
+  if (age < 0 || age > 5.0 || fix.horizontalAccuracy < 0 || fix.horizontalAccuracy > 50.0) return;
   payload[@"lat"] = @(fix.coordinate.latitude);
   payload[@"lon"] = @(fix.coordinate.longitude);
+  payload[@"locationAgeMs"] = @(age * 1000.0);
   if (fix.horizontalAccuracy >= 0) payload[@"accuracy"] = @(fix.horizontalAccuracy);
   if (fix.verticalAccuracy >= 0) {
     payload[@"altitudeM"] = @(fix.altitude);
@@ -685,6 +697,10 @@ static void PromptLocation(const Napi::CallbackInfo &) {
   [SharedScanner() promptLocation];
 }
 
+static void ForgetLocation(const Napi::CallbackInfo &) {
+  [SharedScanner() forgetLocation];
+}
+
 static Napi::Value LocationStatus(const Napi::CallbackInfo &info) {
   return Napi::String::New(info.Env(), [SharedScanner() locationStatus].UTF8String);
 }
@@ -708,6 +724,7 @@ Napi::Object Init(Napi::Env env, Napi::Object exports) {
   exports.Set("stop", Napi::Function::New(env, Stop));
   exports.Set("setPeriod", Napi::Function::New(env, SetPeriod));
   exports.Set("promptLocation", Napi::Function::New(env, PromptLocation));
+  exports.Set("forgetLocation", Napi::Function::New(env, ForgetLocation));
   exports.Set("locationStatus", Napi::Function::New(env, LocationStatus));
   exports.Set("joinedNetwork", Napi::Function::New(env, JoinedNetwork));
   return exports;

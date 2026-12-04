@@ -1,4 +1,5 @@
 import { notedMobility } from './mobility.js'
+import { PIN_REFRESH_MS } from './siteScope.js'
 import { RSSI_HOLD_DB } from './stationary.js'
 import { classifySecurity } from './security.js'
 import type { Fix, NetworkRecord, ScanAp } from './types.js'
@@ -106,4 +107,36 @@ export function mergeRecord(
       { lat: fix.lat, lon: fix.lon, rssi: incoming.rssi },
     ], { staticWhenLocated: true }),
   }
+}
+
+export function mergeSiteRecord(
+  existing: NetworkRecord | null,
+  incoming: ScanAp,
+  fix: Fix,
+  seenAt: string,
+  hold?: { still: boolean; medianRssi: number | null },
+): NetworkRecord {
+  const merged = mergeRecord(existing, incoming, fix, seenAt, hold)
+  const located = fix.lat != null && fix.lon != null
+  if (!located) return merged
+  const moved = merged.bestLat === fix.lat && merged.bestLon === fix.lon
+    && (existing?.bestLat !== fix.lat || existing?.bestLon !== fix.lon)
+  if (moved) return { ...merged, bestObservedAt: seenAt }
+  const bestAt = Date.parse(existing?.bestObservedAt ?? '')
+  const seen = Date.parse(seenAt)
+  const age = Number.isFinite(bestAt) && Number.isFinite(seen) ? seen - bestAt : Number.POSITIVE_INFINITY
+  const close = existing != null && existing.bestRssi - incoming.rssi <= RSSI_HOLD_DB
+  if (existing?.bestLat != null && existing.bestLon != null && age >= PIN_REFRESH_MS && close) {
+    return {
+      ...merged,
+      bestLat: fix.lat,
+      bestLon: fix.lon,
+      bestAccuracy: fix.accuracy ?? existing.bestAccuracy ?? null,
+      bestAltitudeM: fix.altitudeM,
+      bestVerticalAccuracyM: fix.verticalAccuracyM,
+      bestRelativeM: fix.relativeM,
+      bestObservedAt: seenAt,
+    }
+  }
+  return { ...merged, bestObservedAt: existing?.bestObservedAt ?? null }
 }

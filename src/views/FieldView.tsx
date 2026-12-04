@@ -942,6 +942,7 @@ export function FieldView({
   heardDevices = [],
   sites = [],
   preferredSiteId = null,
+  siteId = null,
   building = null,
   nameFor,
   nameForGroup,
@@ -957,6 +958,7 @@ export function FieldView({
   heardDevices?: DeviceRecord[]
   sites?: SiteRecord[]
   preferredSiteId?: string | null
+  siteId?: string | null
   building?: BuildingFootprint | null
   nameFor: (id: string, fallback: string) => string
   nameForGroup: (ids: string[], fallback: string) => string
@@ -1141,9 +1143,13 @@ export function FieldView({
     }
     let stop = false
     setScoreNote('')
-    void api.track().then((fixes) => {
-      if (!stop) setTrack(fixes)
-    }).catch(() => undefined)
+    if (siteId) {
+      void api.track(siteId).then((fixes) => {
+        if (!stop) setTrack(fixes)
+      }).catch(() => undefined)
+    } else {
+      setTrack([])
+    }
     void api.score().then((next) => {
       if (!stop) setScore(next)
     }).catch(() => {
@@ -1152,7 +1158,7 @@ export function FieldView({
     return () => {
       stop = true
     }
-  }, [demo, map, samples])
+  }, [demo, map, samples, siteId])
 
   const liveEmpty = liveLayout.spheres.length === 0 && !liveLayout.phone
   useEffect(() => {

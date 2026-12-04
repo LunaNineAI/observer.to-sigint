@@ -2,21 +2,21 @@ import { findingsArchive } from '../../shared/findingsArchive.js'
 import { isHidden } from './archive.js'
 import type { Store } from './store.js'
 
-export async function findingsArchiveFor(store: Store, userId: string, email: string): Promise<Uint8Array> {
-  const [networks, devices, cells, range, sites, dispositions, openNetworks, ownedChanges, occupantAlerts, listed, hidden, findingLog, readings] = await Promise.all([
-    store.catalog(userId),
-    store.devices(userId),
-    store.cells(userId),
-    store.range(userId),
-    store.sites(userId),
+export async function findingsArchiveFor(store: Store, userId: string, email: string, siteId: string): Promise<Uint8Array> {
+  const site = (await store.sites(userId)).find((item) => item.id === siteId) ?? null
+  const [networks, devices, cells, range, dispositions, openNetworks, ownedChanges, occupantAlerts, listed, hidden, findingLog, readings] = await Promise.all([
+    store.siteNetworks(userId, siteId),
+    store.siteDevices(userId, siteId),
+    store.siteCells(userId, siteId),
+    store.range(userId, siteId),
     store.dispositions(userId),
-    store.open(userId),
-    store.lanChanges(userId),
-    store.occupantAlerts(userId, null, null),
+    store.siteOpen(userId, siteId),
+    store.lanChanges(userId, siteId),
+    store.occupantAlerts(userId, siteId, null),
     store.reviews(userId),
     store.tombstones(userId),
-    store.findingEvents(userId, null),
-    store.compactScans(userId),
+    store.findingEvents(userId, null, siteId),
+    store.compactScans(userId, siteId),
   ])
   const reviews = []
   for (const row of listed) {
@@ -31,7 +31,7 @@ export async function findingsArchiveFor(store: Store, userId: string, email: st
     devices,
     cells,
     rooms: range.rooms,
-    sites,
+    sites: site ? [site] : [],
     dispositions,
     openNetworks,
     ownedChanges,

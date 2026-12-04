@@ -33,9 +33,12 @@ export function RecordView({
   const signedIn = Boolean(sessionToken())
 
   useEffect(() => {
-    if (demo || !signedIn) return
+    if (demo || !signedIn || !lockedSiteId) {
+      if (!demo && !lockedSiteId) setRecords([])
+      return
+    }
     let stop = false
-    void api.placeRecords().then((next) => {
+    void api.placeRecords(lockedSiteId).then((next) => {
       if (stop) return
       setRecords(next)
       writeCache(account?.id ?? '', next)
@@ -46,7 +49,7 @@ export function RecordView({
     return () => {
       stop = true
     }
-  }, [account?.id, demo, signedIn])
+  }, [account?.id, demo, signedIn, lockedSiteId])
 
   useEffect(() => {
     if (!macApp) return

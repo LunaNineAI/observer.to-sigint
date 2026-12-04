@@ -18,14 +18,14 @@ import { asOwnedDevice, asOwnedLan, asPlaceFilter } from './intake.js'
 import { DeepSeekEnrichmentClient } from './enrichment/deepseek.js'
 import { enrichmentIdentityHmac } from './enrichment/input.js'
 import { EnrichmentWorker } from './enrichment/worker.js'
-import { bssidMayTakePlace } from '../../shared/sites.js'
+import { bssidMayTakePlace, pointInSite } from '../../shared/sites.js'
 import { lookupBuilding, lookupPlace } from './geocode.js'
 import { ApiError } from './http.js'
 import { INCLUDED_VIEWERS, isPaidPlan, SESSION_ELSEWHERE } from '../../shared/plans.js'
 import { clientIp } from './clientIp.js'
 import { deviceAddressRefresh } from './sessionLife.js'
 import { asAccountProfile } from '../../shared/profile.js'
-import { anchorDraft, emptyAnchorOverlay, placedAnchor, rotatingBluetoothAddresses, solveAnchor } from '../../shared/anchor.js'
+import { anchorDraft, emptyAnchorOverlay, placedAnchor, rotatingBluetoothAddresses, solveAnchor, unsetAnchor } from '../../shared/anchor.js'
 import { mergeStationaryFixes } from '../../shared/stationary.js'
 import { requireOperatingAccount } from './access.js'
 import { handleAccountCamera, handleStaffCamera, stampSiteRegion } from './cameraRoutes.js'
@@ -134,6 +134,14 @@ function optionalOrgId(value: unknown): string | null {
   if (value == null || value === '') return null
   if (typeof value !== 'string' || !UUID.test(value)) throw new ApiError(400, 'scan workspace is invalid')
   return value
+}
+
+async function ownedSiteId(store: Store, userId: string, raw: string | null): Promise<string> {
+  const siteId = (raw ?? '').trim()
+  if (!UUID.test(siteId)) throw new ApiError(400, 'site is invalid')
+  const owned = (await store.sites(userId)).some((site) => site.id === siteId)
+  if (!owned) throw new ApiError(404, 'site not found')
+  return siteId
 }
 
 function assertScanWorkspace(scan: ScanInput, dataUser: string): void {
@@ -260,6 +268,7 @@ function viewerBlocked(pathname: string): boolean {
     '/api/scans/batch',
     '/api/postal',
     '/api/place',
+    '/api/anchor',
     '/api/sites',
     '/api/sites/update',
     '/api/sites/delete',
@@ -468,16 +477,6 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     send(res, 200, await store.saveProfile(user.id, profile))
     return
   }
-  if (req.method === 'GET' && url.pathname === '/api/anchor') {
-    send(res, 200, await store.anchorFor(user.id))
-    return
-  }
-  if (req.method === 'POST' && url.pathname === '/api/anchor') {
-    const draft = anchorDraft(JSON.parse(await readBody(req)))
-    if (!draft) throw new ApiError(400, 'anchor is invalid')
-    send(res, 200, await store.saveAnchor(user.id, draft))
-    return
-  }
   if (req.method === 'GET' && url.pathname === '/api/analytics/open') {
     requireOperatingAccount(user.email, 'analytics is limited to operating accounts')
     const code = await store.issueAnalyticsCode(user.id)
@@ -519,6 +518,21 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
   }
   if (req.method === 'POST' && scope.role === 'viewer' && viewerBlocked(url.pathname)) {
     throw new ApiError(403, 'viewers can read this workspace')
+  }
+  if (req.method === 'GET' && url.pathname === '/api/anchor') {
+    const siteId = await ownedSiteId(store, dataUser, url.searchParams.get('siteId'))
+    send(res, 200, await store.anchorFor(dataUser, siteId))
+    return
+  }
+  if (req.method === 'POST' && url.pathname === '/api/anchor') {
+    const raw = JSON.parse(await readBody(req)) as { siteId?: unknown }
+    const siteId = await ownedSiteId(store, dataUser, typeof raw.siteId === 'string' ? raw.siteId : null)
+    const draft = anchorDraft(raw)
+    if (!draft) throw new ApiError(400, 'anchor is invalid')
+    const saved = await store.saveAnchor(dataUser, siteId, draft)
+    if (!saved) throw new ApiError(404, 'site not found')
+    send(res, 200, saved)
+    return
   }
   if (req.method === 'POST' && url.pathname === '/api/orgs/accept') {
     const body = JSON.parse(await readBody(req)) as { token?: unknown }
@@ -645,10 +659,9 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     const lon = numberOrNull(body.lon)
     if (lat == null || lon == null) throw new ApiError(400, 'lat and lon are required')
     if (typeof body.bssid === 'string' && body.bssid.trim()) {
-      const [sites, anchor] = await Promise.all([
-        store.sites(dataUser),
-        store.anchorFor(user.id),
-      ])
+      const sites = await store.sites(dataUser)
+      const here = sites.filter((site) => pointInSite(lat, lon, site.boundary))
+      const anchor = here.length === 1 ? await store.anchorFor(dataUser, here[0].id) : unsetAnchor()
       const anchorBssid = anchor.status === 'placed' ? anchor.bssid : null
       if (!bssidMayTakePlace(body.bssid, sites.flatMap((site) => site.claims), anchorBssid)) {
         send(res, 200, { place: null, building: null, postalCodes: [] })
@@ -683,17 +696,19 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     return
   }
   if (req.method === 'GET' && url.pathname === '/api/range') {
-    send(res, 200, await store.range(dataUser))
+    const siteId = await ownedSiteId(store, dataUser, url.searchParams.get('siteId'))
+    send(res, 200, await store.range(dataUser, siteId))
     return
   }
   if (req.method === 'GET' && url.pathname === '/api/map') {
-    const map = await store.map(dataUser)
+    const siteId = await ownedSiteId(store, dataUser, url.searchParams.get('siteId'))
+    const map = await store.map(dataUser, siteId)
     const overlay = emptyAnchorOverlay()
-    const placed = placedAnchor(await store.anchorFor(user.id))
+    const placed = placedAnchor(await store.anchorFor(dataUser, siteId))
     if (placed) {
       overlay.anchor = placed
       try {
-        const scans = await store.anchorScans(dataUser)
+        const scans = await store.anchorScans(dataUser, siteId)
         const rotating = rotatingBluetoothAddresses(scans)
         for (const device of map.devices) {
           if (device.addressType === 'public') rotating.delete(device.address.trim().toLowerCase())
@@ -726,11 +741,13 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     return
   }
   if (req.method === 'GET' && url.pathname === '/api/open') {
-    send(res, 200, { networks: await store.open(dataUser) })
+    const siteId = await ownedSiteId(store, dataUser, url.searchParams.get('siteId'))
+    send(res, 200, { networks: await store.siteOpen(dataUser, siteId) })
     return
   }
   if (req.method === 'GET' && url.pathname === '/api/summary') {
-    send(res, 200, await store.summary(dataUser))
+    const siteId = await ownedSiteId(store, dataUser, url.searchParams.get('siteId'))
+    send(res, 200, await store.summary(dataUser, siteId))
     return
   }
   if (req.method === 'GET' && url.pathname === '/api/enrichment/status') {
@@ -882,7 +899,8 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     return
   }
   if (req.method === 'GET' && url.pathname === '/api/changes') {
-    send(res, 200, await changesFor(store, dataUser))
+    const siteId = await ownedSiteId(store, dataUser, url.searchParams.get('siteId'))
+    send(res, 200, await changesFor(store, dataUser, siteId))
     return
   }
   if (req.method === 'GET' && url.pathname === '/api/review') {
@@ -926,16 +944,18 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     return
   }
   if (req.method === 'GET' && url.pathname === '/api/track') {
+    const siteId = await ownedSiteId(store, dataUser, url.searchParams.get('siteId'))
     const to = Date.now()
-    send(res, 200, { fixes: await store.track(dataUser, new Date(to - TRACK_WINDOW_MS).toISOString(), new Date(to).toISOString()) })
+    send(res, 200, { fixes: await store.track(dataUser, new Date(to - TRACK_WINDOW_MS).toISOString(), new Date(to).toISOString(), siteId) })
     return
   }
   if (req.method === 'GET' && url.pathname === '/api/replay') {
+    const siteId = await ownedSiteId(store, dataUser, url.searchParams.get('siteId'))
     const from = Date.parse(url.searchParams.get('from') ?? '')
     const to = Date.parse(url.searchParams.get('to') ?? '')
     if (!Number.isFinite(from) || !Number.isFinite(to) || to < from) throw new ApiError(400, 'time range is invalid')
     if (to - from > 90 * 24 * 60 * 60 * 1000) throw new ApiError(400, 'time range is too long')
-    send(res, 200, { scans: await store.replay(dataUser, new Date(from).toISOString(), new Date(to).toISOString()) })
+    send(res, 200, { scans: await store.replay(dataUser, new Date(from).toISOString(), new Date(to).toISOString(), siteId) })
     return
   }
   if (req.method === 'GET' && url.pathname === '/api/retention') {
@@ -1018,7 +1038,8 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     return
   }
   if (req.method === 'GET' && url.pathname === '/api/place-records') {
-    send(res, 200, { records: await store.placeRecords(dataUser) })
+    const siteId = await ownedSiteId(store, dataUser, url.searchParams.get('siteId'))
+    send(res, 200, { records: await store.placeRecords(dataUser, siteId) })
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/place-records') {
@@ -1036,26 +1057,29 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
   }
   if (req.method === 'GET' && url.pathname === '/api/findings.zip') {
     if (!paid) throw new ApiError(402, 'subscription required')
-    const zip = await findingsArchiveFor(store, dataUser, user.email)
+    const siteId = await ownedSiteId(store, dataUser, url.searchParams.get('siteId'))
+    const zip = await findingsArchiveFor(store, dataUser, user.email, siteId)
     res.setHeader('Content-Disposition', 'attachment; filename="findings.zip"')
     send(res, 200, Buffer.from(zip), 'application/zip')
     return
   }
   if (req.method === 'GET' && url.pathname === '/api/export.csv') {
-    const snapshot = await store.range(dataUser)
-    send(res, 200, catalogBundleCsv(await store.catalog(dataUser), {
-      devices: await store.devices(dataUser),
-      cells: await store.cells(dataUser),
+    const siteId = await ownedSiteId(store, dataUser, url.searchParams.get('siteId'))
+    const snapshot = await store.range(dataUser, siteId)
+    send(res, 200, catalogBundleCsv(await store.siteNetworks(dataUser, siteId), {
+      devices: await store.siteDevices(dataUser, siteId),
+      cells: await store.siteCells(dataUser, siteId),
       rooms: snapshot.rooms,
     }), 'text/csv; charset=utf-8')
     return
   }
   if (req.method === 'GET' && url.pathname === '/api/export.md') {
     if (!paid) throw new ApiError(402, 'subscription required')
-    const snapshot = await store.range(dataUser)
-    const markdown = await catalogForensicsMarkdown(await store.catalog(dataUser), {
-      devices: await store.devices(dataUser),
-      cells: await store.cells(dataUser),
+    const siteId = await ownedSiteId(store, dataUser, url.searchParams.get('siteId'))
+    const snapshot = await store.range(dataUser, siteId)
+    const markdown = await catalogForensicsMarkdown(await store.siteNetworks(dataUser, siteId), {
+      devices: await store.siteDevices(dataUser, siteId),
+      cells: await store.siteCells(dataUser, siteId),
       rooms: snapshot.rooms,
     }, new Date().toISOString())
     res.setHeader('Content-Disposition', 'attachment; filename="digital-forensics.md"')

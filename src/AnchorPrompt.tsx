@@ -8,6 +8,7 @@ import { streetTiles } from './tiles'
 import type { ScenePing } from './types'
 
 export function AnchorPrompt({
+  siteId,
   history,
   anchor,
   initialFloor = null,
@@ -15,6 +16,7 @@ export function AnchorPrompt({
   onClose,
   onSaved,
 }: {
+  siteId: string | null
   history: ScenePing[]
   anchor: StoredAnchor | null
   initialFloor?: number | null
@@ -131,7 +133,8 @@ export function AnchorPrompt({
     setBusy(true)
     setError('')
     try {
-      const saved = await api.saveAnchor({
+      if (!siteId) throw new Error('Choose a site before placing the joined network')
+      const saved = await api.saveAnchor(siteId, {
         status: 'placed',
         ssid: selected.ssid,
         bssid: selected.bssid,
@@ -153,7 +156,8 @@ export function AnchorPrompt({
     setBusy(true)
     setError('')
     try {
-      onSaved(await api.saveAnchor({ status: 'skipped' }), null)
+      if (!siteId) throw new Error('Choose a site before placing the joined network')
+      onSaved(await api.saveAnchor(siteId, { status: 'skipped' }), null)
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : 'The prompt could not be skipped')
     } finally {

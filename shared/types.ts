@@ -219,6 +219,7 @@ export interface NetworkRecord {
   bestAltitudeM: number | null
   bestVerticalAccuracyM: number | null
   bestRelativeM: number | null
+  bestObservedAt?: string | null
   seenCount: number
   channels: number[]
   place: PlaceInfo | null

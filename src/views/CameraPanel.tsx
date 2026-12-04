@@ -197,7 +197,7 @@ export function CameraPanel({
       const [blob, scans] = await Promise.all([
         api.clipVideo(clipId),
         Number.isFinite(end)
-          ? api.replay(new Date(start).toISOString(), new Date(end).toISOString()).catch(() => null)
+          ? api.replay(site.id, new Date(start).toISOString(), new Date(end).toISOString()).catch(() => null)
           : Promise.resolve([] as CompactScan[]),
       ])
       if (ticket !== playTicket.current) return

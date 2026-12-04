@@ -70,7 +70,7 @@ export async function insertFindingEvents(db: Db, userId: string, rows: FindingI
   }
 }
 
-export async function listFindingEvents(db: Db, userId: string, limit: number | null): Promise<LoggedFinding[]> {
+export async function listFindingEvents(db: Db, userId: string, limit: number | null, siteId: string | null = null): Promise<LoggedFinding[]> {
   const found: LoggedFinding[] = []
   let beforeTime: string | null = null
   let beforeId: string | null = null
@@ -79,17 +79,18 @@ export async function listFindingEvents(db: Db, userId: string, limit: number | 
     const result: { rows: { event_id: string; site_id: string; observed_at: Date; payload: Buffer; nonce: Buffer }[] } = beforeTime
       ? await db.query(
         `SELECT event_id, site_id, observed_at, payload, nonce FROM finding_events
-         WHERE user_id = $1 AND (observed_at, event_id) < ($2::timestamptz, $3::uuid)
+         WHERE user_id = $1 AND ($2::uuid IS NULL OR site_id = $2)
+           AND (observed_at, event_id) < ($3::timestamptz, $4::uuid)
          ORDER BY observed_at DESC, event_id DESC
-         LIMIT $4`,
-        [userId, beforeTime, beforeId, take],
+         LIMIT $5`,
+        [userId, siteId, beforeTime, beforeId, take],
       )
       : await db.query(
         `SELECT event_id, site_id, observed_at, payload, nonce FROM finding_events
-         WHERE user_id = $1
+         WHERE user_id = $1 AND ($2::uuid IS NULL OR site_id = $2)
          ORDER BY observed_at DESC, event_id DESC
-         LIMIT $2`,
-        [userId, take],
+         LIMIT $3`,
+        [userId, siteId, take],
       )
     if (result.rows.length === 0) break
     for (const row of result.rows) {

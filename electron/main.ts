@@ -9,6 +9,7 @@ import { app, BrowserWindow, ipcMain, nativeImage, Notification, powerSaveBlocke
 import { clipOwnerPath } from '../shared/cameras.js'
 import { heardRadios, sweepFromNative } from '../shared/channel.js'
 import { scanPeriodFor } from '../shared/dwell.js'
+import { locationIsFresh } from '../shared/siteScope.js'
 import { accountIdFromToken, afterUpload, groupScansByOrg, scansForToken } from '../shared/driveSync.js'
 import { packScanBatches } from '../shared/scanBatch.js'
 import { CatalogStore, type StoredScan } from './catalog'
@@ -39,6 +40,7 @@ interface ScannerModule {
   stop(): void
   setPeriod(ms: number): void
   promptLocation(): void
+  forgetLocation?: () => void
   locationStatus(): string
   joinedNetwork?: () => { ssid?: string; bssid?: string } | null
   captureSilent?: (seconds: number, callback: (json: string) => void) => void
@@ -55,6 +57,7 @@ interface NativeScan {
   verticalAccuracyM?: number | null
   relativeM?: number | null
   speedMps?: number | null
+  locationAgeMs?: number | null
   wifiOn?: boolean
   bluetoothOn?: boolean
   cellOn?: boolean
@@ -658,12 +661,22 @@ function maybePromptLocation(text: string): void {
   scanner.promptLocation()
 }
 
+function freshCoordinates(payload: NativeScan): { lat: number | null; lon: number | null } {
+  const lat = numberOrNull(payload.lat)
+  const lon = numberOrNull(payload.lon)
+  const age = numberOrNull(payload.locationAgeMs)
+  if (age == null) return { lat, lon }
+  if (!locationIsFresh({ ageMs: age, accuracyM: numberOrNull(payload.accuracy) })) return { lat: null, lon: null }
+  return { lat, lon }
+}
+
 function toScan(payload: NativeScan): StoredScan {
+  const fix = freshCoordinates(payload)
   return {
     scanId: randomUUID(),
     observedAt: new Date().toISOString(),
-    lat: numberOrNull(payload.lat),
-    lon: numberOrNull(payload.lon),
+    lat: fix.lat,
+    lon: fix.lon,
     accuracy: numberOrNull(payload.accuracy),
     altitudeM: numberOrNull(payload.altitudeM),
     verticalAccuracyM: numberOrNull(payload.verticalAccuracyM),
@@ -1014,6 +1027,7 @@ function registerIpc(): void {
       viewerPass = false
       armedSiteId = siteId
       armedOrgId = orgId
+      scanner?.forgetLocation?.()
     })
   })
   ipcMain.handle('wardrive:disarm', async () => {
