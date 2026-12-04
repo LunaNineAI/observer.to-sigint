@@ -25,13 +25,12 @@ import { api, type WifiPlace } from '../api'
 import { AskBox } from '../AskBox'
 import { isDemoMode } from '../demo'
 import { onMacApp } from '../native/drive'
-import { signalPlace } from '../../shared/stationary'
+import { placeAround } from '../../shared/stationary'
 import { advertiserPlot, apPlot, type DeviceFix, RadioDetail } from '../RadioDetail'
 import { useScrollToSearch } from '../searchFocus'
 import { streetTiles } from '../tiles'
 import { SITE_FILTER_COLOR, ViewFilterBar } from '../ViewFilterBar'
 import { readMapPref, writeMapCamera, writeMapFilters } from '../viewPrefs'
-import type { RadioFix } from '../../shared/anchor'
 import type { MapState, Mobility, ScenePing } from '../types'
 
 type MapPin = {
@@ -163,27 +162,6 @@ function leadReading(records: { id: string; rssi: number }[]): { id: string; rss
   const match = records.find((record) => record.id.trim().toLowerCase() === id)
   if (!match || !Number.isFinite(match.rssi)) return null
   return { id, rssi: match.rssi }
-}
-
-type DrawnPlot = {
-  lat: number
-  lon: number
-  fix: RadioFix | null
-  distanceM: number | null
-  anchored: boolean
-  moving: boolean
-}
-
-function placeAround<T extends DrawnPlot>(
-  plot: T | null,
-  origin: { lat: number; lon: number } | null,
-  id: string,
-  rssi: number | null,
-): T | null {
-  if (!plot || plot.anchored || !origin || rssi == null) return plot
-  const place = signalPlace(origin, id, rssi)
-  if (!place) return plot
-  return { ...plot, lat: place.lat, lon: place.lon, fix: null, distanceM: place.radiusM }
 }
 
 function markerColor(marker: L.CircleMarker): string {

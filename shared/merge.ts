@@ -48,6 +48,8 @@ export function mergeRecord(
   const beatsDwell = !hold?.still || hold.medianRssi == null || incoming.rssi > hold.medianRssi + RSSI_HOLD_DB
   const stronger = !existing || (incoming.rssi > existing.bestRssi && beatsDwell)
   const located = fix.lat != null && fix.lon != null
+  const unpinned = existing?.bestLat == null || existing?.bestLon == null
+  const adoptPin = located && (stronger || unpinned)
   const hadHeight = existing?.bestAltitudeM != null || existing?.bestRelativeM != null
   const takeHeight = stronger || (!hadHeight && incoming.rssi >= (existing?.bestRssi ?? incoming.rssi))
   return {
@@ -88,9 +90,9 @@ export function mergeRecord(
     lastLat: fix.lat,
     lastLon: fix.lon,
     lastAccuracy: fix.accuracy ?? existing?.lastAccuracy ?? null,
-    bestLat: stronger && located ? fix.lat : existing?.bestLat ?? null,
-    bestLon: stronger && located ? fix.lon : existing?.bestLon ?? null,
-    bestAccuracy: stronger && located ? (fix.accuracy ?? existing?.bestAccuracy ?? null) : existing?.bestAccuracy ?? null,
+    bestLat: adoptPin ? fix.lat : existing?.bestLat ?? null,
+    bestLon: adoptPin ? fix.lon : existing?.bestLon ?? null,
+    bestAccuracy: adoptPin ? (fix.accuracy ?? existing?.bestAccuracy ?? null) : existing?.bestAccuracy ?? null,
     lastAltitudeM: fix.altitudeM,
     lastVerticalAccuracyM: fix.verticalAccuracyM,
     lastRelativeM: fix.relativeM,

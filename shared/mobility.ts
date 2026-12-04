@@ -117,6 +117,15 @@ export function lastPlace<T extends { lastSeen: string; lastLat: number | null; 
   return null
 }
 
+export function staticPlace<T extends { bestLat: number | null; bestLon: number | null; lastSeen: string; lastLat: number | null; lastLon: number | null }>(
+  items: readonly T[],
+): { lat: number; lon: number } | null {
+  for (const item of items) {
+    if (item.bestLat != null && item.bestLon != null) return { lat: item.bestLat, lon: item.bestLon }
+  }
+  return lastPlace(items)
+}
+
 function located(points: readonly PlacePoint[]): { lat: number; lon: number; rssi: number }[] {
   return points.flatMap((point) => (
     point.lat != null && point.lon != null ? [{ lat: point.lat, lon: point.lon, rssi: point.rssi }] : []

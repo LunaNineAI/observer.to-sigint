@@ -6,6 +6,15 @@ import { distanceFromRssi } from './pathloss.js'
 import { STILL_MPS } from './travel.js'
 import type { ScenePing } from './types.js'
 
+export interface DrawnRadio {
+  lat: number
+  lon: number
+  fix: RadioFix | null
+  distanceM: number | null
+  anchored: boolean
+  moving: boolean
+}
+
 const SPAN_M = 12
 
 function still(speed: number | null): boolean {
@@ -80,6 +89,29 @@ export function signalPlace(
   const radians = (bearingDeg(address) * Math.PI) / 180
   const place = latLonFromEastNorth(origin.lat, origin.lon, Math.sin(radians) * radiusM, Math.cos(radians) * radiusM)
   return { lat: place.lat, lon: place.lon, radiusM }
+}
+
+// Draw a radio around the corrected device. A stored coordinate stays put when
+// that device is missing. The result is a picture only.
+export function placeAround<T extends DrawnRadio>(
+  plot: T | null,
+  origin: { lat: number; lon: number } | null,
+  id: string,
+  rssi: number | null,
+): T | DrawnRadio | null {
+  if (plot?.anchored || !origin || rssi == null) return plot
+  const place = signalPlace(origin, id, rssi)
+  if (!place) return plot
+  const drawn = {
+    lat: place.lat,
+    lon: place.lon,
+    fix: null,
+    distanceM: place.radiusM,
+    anchored: false,
+    moving: plot?.moving ?? false,
+  }
+  if (!plot) return drawn
+  return { ...plot, ...drawn }
 }
 
 interface Hearing {

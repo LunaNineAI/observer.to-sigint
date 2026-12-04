@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { labelIds } from '../shared/accessPoints'
 import type { RadioFix } from '../shared/anchor'
 import { floorLabel, gpsGround, plottedHeight } from './height'
-import { lastPlace } from '../shared/mobility'
+import { lastPlace, staticPlace } from '../shared/mobility'
 import { channelLoadText } from '../shared/qbss'
 import { placeCovers, postalCellKey, postalLabel, samePostalCell, unionPostalCodes } from '../shared/postal'
 import { roomSignals, stackFor, stackSignals, type SignalRow } from '../shared/sources'
@@ -101,9 +101,9 @@ export function apPlot(map: MapState, ap: MapState['accessPoints'][number], mobi
     if (next && (!fix || next.radiusM < fix.radiusM)) fix = next
   }
   if (fix) return { lat: fix.lat, lon: fix.lon, fix, distanceM, anchored: false, moving: false }
-  const spot = located(ap.networks)
+  const spot = staticPlace(ap.networks)
   if (!spot) return null
-  return { lat: spot.bestLat, lon: spot.bestLon, fix, distanceM, anchored: false, moving: false }
+  return { lat: spot.lat, lon: spot.lon, fix, distanceM, anchored: false, moving: false }
 }
 
 export function advertiserPlot(map: MapState, advertiser: MapState['advertisers'][number], mobility: Mobility) {
@@ -119,9 +119,9 @@ export function advertiserPlot(map: MapState, advertiser: MapState['advertisers'
     if (next && (!fix || next.radiusM < fix.radiusM)) fix = next
   }
   if (fix) return { lat: fix.lat, lon: fix.lon, fix, distanceM, anchored: false, moving: false }
-  const spot = located(advertiser.devices)
+  const spot = staticPlace(advertiser.devices)
   if (!spot) return null
-  return { lat: spot.bestLat, lon: spot.bestLon, fix, distanceM, anchored: false, moving: false }
+  return { lat: spot.lat, lon: spot.lon, fix, distanceM, anchored: false, moving: false }
 }
 
 function pinForCard(map: MapState, pinKey: string, mobility: Mobility = 'static'): PinTarget | null {
