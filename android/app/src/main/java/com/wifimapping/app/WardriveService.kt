@@ -45,7 +45,6 @@ import java.util.ArrayDeque
 import java.util.UUID
 import javax.net.ssl.HttpsURLConnection
 import kotlin.math.max
-import kotlin.math.round
 
 class WardriveService : Service() {
     private val handler = Handler(Looper.getMainLooper())
@@ -58,9 +57,8 @@ class WardriveService : Service() {
     private var authParked = false
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var speedMps: Double? = null
-    private var periodMs = 1_000L
+    private var periodMs = 3_000L
     private var throttleUntil = 0L
-    private var lastFingerprint = ""
     private var flushing = false
     private var flushAgain = false
     private var locationCallback: LocationCallback? = null
@@ -271,8 +269,8 @@ class WardriveService : Service() {
     @SuppressLint("MissingPermission")
     private fun startLocation() {
         val client = LocationServices.getFusedLocationProviderClient(this)
-        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 5_000L)
-            .setMinUpdateIntervalMillis(2_000L)
+        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 3_000L)
+            .setMinUpdateIntervalMillis(3_000L)
             .build()
         val callback = object : LocationCallback() {
             override fun onLocationResult(result: LocationResult) {
@@ -369,23 +367,22 @@ class WardriveService : Service() {
     private fun publish(results: List<android.net.wifi.ScanResult>) {
         if (!running || !uploadsOpen) return
         val generation = Outbox.generation
-        val fingerprint = results.joinToString("|") { "${it.BSSID}:${it.level}:${it.timestamp}" }
-        if (fingerprint.isEmpty() || fingerprint == lastFingerprint) return
-        lastFingerprint = fingerprint
         val networks = JSONArray()
         for (result in results) {
             if (result.BSSID.isNullOrBlank()) continue
             networks.put(scanResultJson(result))
         }
+        val fixAt = lastFixAt
+        val ageMs = if (fixAt == null) null else System.currentTimeMillis() - fixAt
+        val fresh = lastLat != null && lastLon != null && ageMs != null && ageMs in 0..5_000 && lastAccuracy != null && lastAccuracy!! <= 50.0
+        val heardBluetooth = synchronized(adverts) { adverts.isNotEmpty() }
+        if (networks.length() == 0 && !heardBluetooth && !fresh) return
         val body = JSONObject()
         body.put("scanId", UUID.randomUUID().toString())
         body.put("observedAt", java.time.Instant.now().toString())
         body.put("driveId", driveId ?: JSONObject.NULL)
         body.put("scannerId", scannerId())
         body.put("scannerLabel", Build.MODEL)
-        val fixAt = lastFixAt
-        val ageMs = if (fixAt == null) null else System.currentTimeMillis() - fixAt
-        val fresh = lastLat != null && lastLon != null && ageMs != null && ageMs in 0..5_000 && lastAccuracy != null && lastAccuracy!! <= 50.0
         body.put("lat", if (fresh) lastLat else JSONObject.NULL)
         body.put("lon", if (fresh) lastLon else JSONObject.NULL)
         body.put("accuracy", if (fresh) lastAccuracy else JSONObject.NULL)
@@ -395,20 +392,20 @@ class WardriveService : Service() {
         body.put("relativeM", relativeM ?: JSONObject.NULL)
         body.put("speedMps", speedMps ?: JSONObject.NULL)
         body.put("networks", networks)
-        val radios = radioPayload()
-        body.put("devices", radios.first)
-        body.put("cells", radios.second)
         body.put("wifiOn", wifiManager.isWifiEnabled)
         body.put("bluetoothOn", bluetoothEnabled(this))
-        body.put("cellOn", radios.second.let { cells ->
-            (0 until cells.length()).any { index -> cells.getJSONObject(index).optBoolean("registered") }
-        })
         val owner = recorderAccount.ifBlank { accountId }
         if (owner.isNotBlank()) body.put("accountId", owner)
         if (siteId.isNotBlank()) body.put("siteId", siteId)
         if (orgId.isNotBlank()) body.put("orgId", orgId)
         synchronized(Outbox.lock) {
             if (!running || !uploadsOpen || Outbox.generation != generation) return
+            val radios = radioPayload()
+            body.put("devices", radios.first)
+            body.put("cells", radios.second)
+            body.put("cellOn", radios.second.let { cells ->
+                (0 until cells.length()).any { index -> cells.getJSONObject(index).optBoolean("registered") }
+            })
             outbox.append(body)
         }
         WardrivePlugin.emitScanQueued()
@@ -679,8 +676,8 @@ class WardriveService : Service() {
         }
 
         fun periodFor(speedMps: Double?): Long {
-            if (speedMps == null || !speedMps.isFinite() || speedMps <= 10.0) return 1_000L
-            return round(max(0.1, 10.0 / speedMps) * 1000.0).toLong()
+            if (speedMps != null && !speedMps.isFinite()) return 3_000L
+            return 3_000L
         }
     }
 }

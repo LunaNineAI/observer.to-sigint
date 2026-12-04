@@ -1,5 +1,3 @@
-import { RUN_LIMIT_MPS } from './types.js'
-
 export const V_SLOW_MPS = 0.82
 export const V_MAX_MPS = 44.704
 export const SCAN_FLOOR_SECONDS = 3
@@ -18,10 +16,21 @@ export function clampSpeed(speedMps: number | null): number {
   return Math.min(V_MAX_MPS, Math.max(V_SLOW_MPS, speedMps))
 }
 
-/** Three seconds at a run or slower. Shorter as speed rises, and never under a tenth of a second. */
+/** GPS, Wi-Fi, and Bluetooth are one sample, every three seconds, at any speed. */
 export function scanPeriodFor(speedMps: number | null): number {
-  if (speedMps == null || !Number.isFinite(speedMps) || speedMps <= RUN_LIMIT_MPS) return SCAN_FLOOR_SECONDS
-  return Math.max(SCAN_MIN_SECONDS, SCAN_FLOOR_SECONDS * (RUN_LIMIT_MPS / speedMps))
+  void speedMps
+  return SCAN_FLOOR_SECONDS
+}
+
+export function keepSweep(input: {
+  networks: readonly { bssid?: string | null }[]
+  devices: readonly { address?: string | null }[]
+  lat: number | null
+  lon: number | null
+}): boolean {
+  if (input.networks.some((network) => Boolean(network.bssid?.trim()))) return true
+  if (input.devices.some((device) => Boolean(device.address?.trim()))) return true
+  return input.lat != null && input.lon != null && Number.isFinite(input.lat) && Number.isFinite(input.lon)
 }
 
 export function timingFor(radiusM: number, speedMps: number | null): {

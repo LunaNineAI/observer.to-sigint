@@ -8,10 +8,10 @@ import {
   accessPointMobility,
   advertiserMobility,
   cellInRange,
-  insideRadius,
   isBroadcasting,
   lastPlace,
   layerVisible,
+  sweepHeard,
   radioVisible,
   roomLayerVisible,
   sceneLabels,
@@ -26,6 +26,7 @@ import { asSiteDraft, parseSiteFloor, pointInSite, radioAreas, securitiesInCatal
 import { MAX_RADIUS_M } from '../../shared/dwell'
 import { eastNorthMeters } from '../../shared/height'
 import { SELECTED_COLOR, SIGNAL_COLORS, type SignalKind } from '../../shared/sources'
+import { rangeDrawPoint } from '../../shared/stationary'
 import { layoutVolume, radioPoint, type VolumeLayout, type VolumeMarkInput, type VolumeRadio, type VolumeRoom, type VolumeRoomInput, type VolumeSphere } from '../../shared/volume'
 import type { TravelKind, TravelSample } from '../../shared/travel'
 import type { DeviceRecord, Mobility, MotionKind, NetworkRecord, ScenePing, SecurityLabel } from '../../shared/types'
@@ -78,6 +79,13 @@ interface MoveKeys {
   right: boolean
 }
 
+function leadSignal(records: { id: string; rssi: number }[], fallback: number): { id: string; rssi: number } {
+  const id = records.map((record) => record.id.trim().toLowerCase()).filter(Boolean).sort()[0] ?? ''
+  const match = records.find((record) => record.id.trim().toLowerCase() === id)
+  const rssi = match && Number.isFinite(match.rssi) ? match.rssi : fallback
+  return { id, rssi: Number.isFinite(rssi) ? rssi : -100 }
+}
+
 interface GatheredRadio {
   radio: VolumeRadio
   mobility: Mobility
@@ -99,16 +107,21 @@ function gatheredRadios(input: {
   history: ScenePing[]
 }): GatheredRadio[] {
   const labels = sceneLabels(input.history)
-  const wifiHeard = new Set(input.heard.map((network) => network.bssid.toLowerCase()))
-  const bleHeard = new Set(input.heardDevices.map((device) => device.address.toLowerCase()))
-  if (input.anchor) wifiHeard.add(input.anchor.bssid.toLowerCase())
+  const live = sweepHeard(
+    input.history,
+    [...input.heard.map((network) => network.bssid), ...(input.anchor ? [input.anchor.bssid] : [])],
+    input.heardDevices.map((device) => device.address),
+  )
   const anchor = input.anchor ? { bssid: input.anchor.bssid, lat: input.anchor.lat, lon: input.anchor.lon } : null
+  const origin = input.phone?.lat != null && input.phone.lon != null && Number.isFinite(input.phone.lat) && Number.isFinite(input.phone.lon)
+    ? { lat: input.phone.lat, lon: input.phone.lon }
+    : null
   const radios: GatheredRadio[] = []
   for (const ap of input.accessPoints) {
     const addresses = ap.networks.map((network) => network.bssid)
     const anchored = Boolean(anchor && addresses.some((address) => address.toLowerCase() === anchor.bssid.toLowerCase()))
     const mobility = accessPointMobility(ap.networks, labels, anchored)
-    const broadcasting = isBroadcasting(addresses, wifiHeard)
+    const broadcasting = isBroadcasting(addresses, live.wifi)
     const saved = mobility === 'moving'
       ? lastPlace(ap.networks)
       : radioPoint({
@@ -118,8 +131,18 @@ function gatheredRadios(input: {
         fixes: input.fixes,
         spots: ap.networks.map((network) => ({ lat: network.bestLat, lon: network.bestLon, rssi: network.bestRssi })),
       })
-    if (!broadcasting && !insideRadius(saved?.lat ?? null, saved?.lon ?? null, input.phone, input.radiusM)) continue
     const latest = ap.networks.reduce((current, network) => network.lastSeen > current.lastSeen ? network : current)
+    const lead = leadSignal(ap.networks.map((network) => ({ id: network.bssid, rssi: network.lastRssi })), latest.lastRssi)
+    const drawn = rangeDrawPoint({
+      broadcasting,
+      anchored,
+      saved,
+      origin,
+      radiusM: input.radiusM,
+      id: lead.id,
+      rssi: lead.rssi,
+    })
+    if (!drawn && !broadcasting) continue
     radios.push({
       mobility,
       broadcasting,
@@ -131,8 +154,8 @@ function gatheredRadios(input: {
         rssi: latest.lastRssi,
         bssids: addresses,
         security: ap.best.security,
-        lat: saved?.lat ?? null,
-        lon: saved?.lon ?? null,
+        lat: drawn?.lat ?? null,
+        lon: drawn?.lon ?? null,
         altitudeM: ap.best.bestAltitudeM,
         verticalAccuracyM: ap.best.bestVerticalAccuracyM,
         relativeM: ap.best.bestRelativeM,
@@ -166,7 +189,7 @@ function gatheredRadios(input: {
   for (const group of input.advertisers) {
     const addresses = group.devices.map((device) => device.address)
     const mobility = advertiserMobility(group.devices, labels)
-    const broadcasting = isBroadcasting(addresses, bleHeard)
+    const broadcasting = isBroadcasting(addresses, live.bluetooth)
     const saved = mobility === 'moving'
       ? lastPlace(group.devices)
       : radioPoint({
@@ -176,7 +199,17 @@ function gatheredRadios(input: {
         fixes: input.fixes,
         spots: group.devices.map((device) => ({ lat: device.bestLat, lon: device.bestLon, rssi: device.bestRssi })),
       })
-    if (!broadcasting && !insideRadius(saved?.lat ?? null, saved?.lon ?? null, input.phone, input.radiusM)) continue
+    const lead = leadSignal(group.devices.map((device) => ({ id: device.address, rssi: device.lastRssi })), group.best.bestRssi)
+    const drawn = rangeDrawPoint({
+      broadcasting,
+      anchored: false,
+      saved,
+      origin,
+      radiusM: input.radiusM,
+      id: lead.id,
+      rssi: lead.rssi,
+    })
+    if (!drawn && !broadcasting) continue
     radios.push({
       mobility,
       broadcasting,
@@ -187,8 +220,8 @@ function gatheredRadios(input: {
         label: group.label,
         rssi: group.best.bestRssi,
         security: 'open',
-        lat: saved?.lat ?? null,
-        lon: saved?.lon ?? null,
+        lat: drawn?.lat ?? null,
+        lon: drawn?.lon ?? null,
         altitudeM: group.best.bestAltitudeM,
         verticalAccuracyM: group.best.bestVerticalAccuracyM,
         relativeM: group.best.bestRelativeM,

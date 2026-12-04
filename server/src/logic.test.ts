@@ -11,7 +11,7 @@ import { inferScene, stripPing } from '../../shared/scene.js'
 import { segmentSignals, stackSignals } from '../../shared/sources.js'
 import { estimateBuildings } from '../../shared/structure.js'
 import { decryptJson, encryptJson, bssidHmac } from './crypto.js'
-import { timingFor } from './dwell.js'
+import { keepSweep, scanPeriodFor, timingFor } from './dwell.js'
 import { eastNorthMeters, plottedHeight } from './height.js'
 import { collapseScan, mergeRecord } from './merge.js'
 import { classifySecurity, openRows } from './security.js'
@@ -134,12 +134,22 @@ assert.equal(classifySecurity('[ESS]', []), 'open')
 
 const drone = timingFor(91.4, 44.704)
 assert.ok(Math.abs(drone.dwellSeconds - 4.088) < 0.01)
-assert.ok(Math.abs(drone.scanPeriodSeconds - 30 / 44.704) < 0.001)
+assert.equal(drone.scanPeriodSeconds, 3)
 const walk = timingFor(91.4, 0.82)
 assert.ok(Math.abs(walk.dwellSeconds - 222.93) < 0.1)
 assert.equal(walk.scanPeriodSeconds, 3)
 assert.equal(timingFor(91.4, null).scanPeriodSeconds, 3)
-assert.equal(timingFor(91.4, 250).scanPeriodSeconds, 0.12)
+assert.equal(timingFor(91.4, 250).scanPeriodSeconds, 3)
+assert.equal(scanPeriodFor(null), 3)
+assert.equal(scanPeriodFor(0.82), 3)
+assert.equal(scanPeriodFor(44.704), 3)
+const sameWifi = [{ bssid: 'aa:bb:cc:dd:ee:01' }]
+assert.equal(keepSweep({ networks: sameWifi, devices: [], lat: null, lon: null }), true)
+assert.equal(keepSweep({ networks: sameWifi, devices: [], lat: null, lon: null }), true)
+assert.equal(keepSweep({ networks: [], devices: [{ address: 'aa:bb:cc:dd:ee:02' }], lat: null, lon: null }), true)
+assert.equal(keepSweep({ networks: [{ bssid: '  ' }], devices: [], lat: 47.62, lon: -122.35 }), true)
+assert.equal(keepSweep({ networks: [], devices: [], lat: null, lon: null }), false)
+assert.equal(keepSweep({ networks: [], devices: [{ address: '  ' }], lat: null, lon: null }), false)
 
 const records = [first, mergeRecord(null, ap({ ssid: 'Cafe', bssid: 'aa:bb:cc:dd:ee:02', rssi: -55, capabilities: '[ESS]' }), fix, '2026-01-01T00:00:00.000Z'), mergeRecord(null, ap({ ssid: 'Home', bssid: 'aa:bb:cc:dd:ee:03', rssi: -50, capabilities: '[WPA2-PSK-CCMP][ESS]' }), fix, '2026-01-01T00:00:00.000Z'), mergeRecord(null, ap({ ssid: '', bssid: 'aa:bb:cc:dd:ee:04', rssi: -65, capabilities: '[ESS]' }), fix, '2026-01-01T00:00:00.000Z')] as NetworkRecord[]
 const rows = openRows(records)

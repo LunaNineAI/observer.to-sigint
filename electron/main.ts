@@ -8,7 +8,7 @@ import { request as httpsRequest } from 'node:https'
 import { app, BrowserWindow, ipcMain, nativeImage, Notification, powerSaveBlocker, safeStorage } from 'electron'
 import { clipOwnerPath } from '../shared/cameras.js'
 import { heardRadios, sweepFromNative } from '../shared/channel.js'
-import { scanPeriodFor } from '../shared/dwell.js'
+import { keepSweep, scanPeriodFor } from '../shared/dwell.js'
 import { locationIsFresh } from '../shared/siteScope.js'
 import { accountIdFromToken, afterUpload, groupScansByOrg, scansForToken } from '../shared/driveSync.js'
 import { packScanBatches } from '../shared/scanBatch.js'
@@ -948,8 +948,16 @@ async function onNativeScan(json: string): Promise<void> {
   if (payload.message) message = payload.message
   lastSpeed = numberOrNull(payload.speedMps)
   applyPeriod()
-  const networks = (Array.isArray(payload.networks) ? payload.networks : []).filter((network) => network.bssid?.trim())
-  if (!networks.length) {
+  const networks = (Array.isArray(payload.networks) ? payload.networks : []).flatMap((network) => (
+    network.bssid?.trim() ? [{ bssid: network.bssid }] : []
+  ))
+  const devices = (Array.isArray(payload.devices) ? payload.devices : []).flatMap((device) => {
+    if (!device || typeof device !== 'object') return []
+    const address = (device as { address?: unknown }).address
+    return typeof address === 'string' ? [{ address }] : []
+  })
+  const fix = freshCoordinates(payload)
+  if (!keepSweep({ networks, devices, lat: fix.lat, lon: fix.lon })) {
     maybePromptLocation(message)
     window?.webContents.send('wardrive:queued', {})
     return

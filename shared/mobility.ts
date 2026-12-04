@@ -97,6 +97,34 @@ export function isBroadcasting(ids: readonly string[], heard: ReadonlySet<string
   return ids.some((id) => heard.has(id.toLowerCase()))
 }
 
+interface SweepPing {
+  networks?: readonly { bssid: string }[]
+  devices?: readonly { address: string }[]
+}
+
+function heardIds(values: readonly string[]): Set<string> {
+  const ids = new Set<string>()
+  for (const value of values) {
+    const id = value.trim().toLowerCase()
+    if (id) ids.add(id)
+  }
+  return ids
+}
+
+/** Latest sweep, unioned with ids already on the range snapshot. No sweep yet means nothing is quiet. */
+export function sweepHeard(
+  history: readonly SweepPing[],
+  extraWifi: readonly string[],
+  extraBluetooth: readonly string[],
+): { wifi: ReadonlySet<string> | null; bluetooth: ReadonlySet<string> | null } {
+  const latest = history.at(-1)
+  if (!latest) return { wifi: null, bluetooth: null }
+  return {
+    wifi: heardIds([...(latest.networks ?? []).map((network) => network.bssid), ...extraWifi]),
+    bluetooth: heardIds([...(latest.devices ?? []).map((device) => device.address), ...extraBluetooth]),
+  }
+}
+
 export function insideRadius(
   lat: number | null,
   lon: number | null,

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { haversineMeters } from '../../shared/geo.js'
+import { latLonFromEastNorth } from '../../shared/height.js'
 import { staticPlace } from '../../shared/mobility.js'
-import { placeAround, signalPlace } from '../../shared/stationary.js'
+import { placeAround, rangeDrawPoint, signalPlace } from '../../shared/stationary.js'
 
 const bssid = 'aa:bb:cc:dd:ee:21'
 
@@ -61,3 +62,49 @@ assert.equal(drawn?.fix, null)
 assert.equal(drawn?.anchored, false)
 assert.ok(haversineMeters(origin.lat, origin.lon, drawn?.lat ?? 0, drawn?.lon ?? 0) <= 30)
 assert.equal(placeAround(null, null, bssid, -55), null)
+
+const far = { lat: 47.7, lon: -122.35 }
+const live = rangeDrawPoint({
+  broadcasting: true,
+  anchored: false,
+  saved: far,
+  origin,
+  radiusM: 91.4,
+  id: bssid,
+  rssi: -50,
+})
+assert.ok(live)
+assert.ok(haversineMeters(origin.lat, origin.lon, live.lat, live.lon) <= 30)
+assert.ok(haversineMeters(far.lat, far.lon, live.lat, live.lon) > 30)
+const pinned = rangeDrawPoint({
+  broadcasting: true,
+  anchored: true,
+  saved: far,
+  origin,
+  radiusM: 91.4,
+  id: bssid,
+  rssi: -40,
+})
+assert.equal(pinned?.lat, far.lat)
+assert.equal(pinned?.lon, far.lon)
+assert.equal(rangeDrawPoint({
+  broadcasting: false,
+  anchored: false,
+  saved: far,
+  origin,
+  radiusM: 91.4,
+  id: bssid,
+  rssi: -50,
+}), null)
+const near = latLonFromEastNorth(origin.lat, origin.lon, 10, 0)
+const quiet = rangeDrawPoint({
+  broadcasting: false,
+  anchored: false,
+  saved: near,
+  origin,
+  radiusM: 91.4,
+  id: bssid,
+  rssi: -70,
+})
+assert.equal(quiet?.lat, near.lat)
+assert.equal(quiet?.lon, near.lon)

@@ -6,6 +6,7 @@ export {
   MIN_RADIUS_M,
   SCAN_FLOOR_SECONDS,
   SCAN_MIN_SECONDS,
+  keepSweep,
   scanPeriodFor,
   timingFor,
   V_MAX_MPS,

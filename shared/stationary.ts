@@ -114,6 +114,40 @@ export function placeAround<T extends DrawnRadio>(
   return { ...plot, ...drawn }
 }
 
+function insideDrawRadius(
+  lat: number | null,
+  lon: number | null,
+  origin: { lat: number; lon: number } | null,
+  radiusM: number,
+): boolean {
+  if (lat == null || lon == null || !origin) return false
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || !Number.isFinite(radiusM)) return false
+  return haversineMeters(origin.lat, origin.lon, lat, lon) <= radiusM
+}
+
+/** Picture position for In range. A live radio other than the pinned access point sits on the received-power ring. */
+export function rangeDrawPoint(input: {
+  broadcasting: boolean
+  anchored: boolean
+  saved: { lat: number; lon: number } | null
+  origin: { lat: number; lon: number } | null
+  radiusM: number
+  id: string
+  rssi: number | null
+}): { lat: number; lon: number } | null {
+  if (!input.broadcasting) {
+    if (!insideDrawRadius(input.saved?.lat ?? null, input.saved?.lon ?? null, input.origin, input.radiusM)) return null
+    return input.saved
+  }
+  if (input.anchored) return input.saved
+  const plot = input.saved
+    ? { lat: input.saved.lat, lon: input.saved.lon, fix: null, distanceM: null, anchored: false, moving: false }
+    : null
+  const drawn = placeAround(plot, input.origin, input.id, input.rssi)
+  if (!drawn) return null
+  return { lat: drawn.lat, lon: drawn.lon }
+}
+
 interface Hearing {
   lat: number | null
   lon: number | null

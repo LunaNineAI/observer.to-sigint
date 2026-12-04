@@ -10,6 +10,7 @@ import {
   roomLayerVisible,
   sceneLabels,
   stampMobility,
+  sweepHeard,
 } from '../../shared/mobility.js'
 import { mergeDevice } from '../../shared/radios.js'
 import type { DeviceRecord, Fix, NetworkRecord, ScanAp, ScanDevice, ScenePing } from '../../shared/types.js'
@@ -177,3 +178,16 @@ assert.equal(cellInRange({
   lastLat: farTower.lat,
   lastLon: farTower.lon,
 }, phone, 100), null)
+
+const openAir = sweepHeard([], ['aa:bb:cc:dd:ee:01'], [])
+assert.equal(openAir.wifi, null)
+assert.equal(openAir.bluetooth, null)
+const mixed = sweepHeard(
+  [{ networks: [{ bssid: 'AA:BB:CC:DD:EE:09' }], devices: [{ address: 'bb:00:00:00:00:01' }] }],
+  ['aa:bb:cc:dd:ee:01'],
+  ['bb:00:00:00:00:02'],
+)
+assert.equal(mixed.wifi?.has('aa:bb:cc:dd:ee:09'), true)
+assert.equal(mixed.wifi?.has('aa:bb:cc:dd:ee:01'), true)
+assert.equal(mixed.bluetooth?.has('bb:00:00:00:00:01'), true)
+assert.equal(mixed.bluetooth?.has('bb:00:00:00:00:02'), true)

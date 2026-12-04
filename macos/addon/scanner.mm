@@ -127,7 +127,7 @@ static BOOL AsksFor(NSString *status, NSString *permission) {
   if (!self) return nil;
   _adverts = [NSMutableDictionary dictionary];
   _bleRemote = [NSMutableArray array];
-  _periodMs = 1000;
+  _periodMs = 3000;
   _scanQueue = dispatch_queue_create("com.wifimapping.scan", DISPATCH_QUEUE_SERIAL);
   dispatch_async(dispatch_get_main_queue(), ^{
     self.central = [[CBCentralManager alloc] initWithDelegate:self queue:dispatch_get_main_queue() options:@{
@@ -761,7 +761,7 @@ static void Stop(const Napi::CallbackInfo &) {
 }
 
 static void SetPeriod(const Napi::CallbackInfo &info) {
-  int ms = info.Length() ? info[0].As<Napi::Number>().Int32Value() : 1000;
+  int ms = info.Length() ? info[0].As<Napi::Number>().Int32Value() : 3000;
   [SharedScanner() setPeriod:ms];
 }
 
