@@ -2,10 +2,10 @@ import { randomUUID } from 'node:crypto'
 import type pg from 'pg'
 import { chooseLanSite } from '../../shared/lanSite.js'
 import { diffOwnedInventory, type OwnedChange } from '../../shared/ownedDiff.js'
+import { lanDevicesFromInventories, type LanDeviceRow, type SubnetHost } from '../../shared/ownedNetwork.js'
 import { asDispositionDraft, isDispositionKind, type Disposition } from '../../shared/disposition.js'
 import type { WeeklyReview } from '../../shared/review.js'
 import { asStoredSite, asSiteDraft, evilTwinNotices, observeSite, sitesForSighting, walksBeforeSighting, type EvilTwinNotice, type SiteRecord, type SiteSighting, type SiteWalk } from '../../shared/sites.js'
-import type { SubnetHost } from '../../shared/ownedNetwork.js'
 import { closeAward, firmwareAward, walkAlreadyEarned, walkAward, type ScoreAward } from '../../shared/score.js'
 import { bssidHmac, decryptJson, encryptJson } from './crypto.js'
 import { replaceLanHosts } from './personal.js'
@@ -431,6 +431,31 @@ export async function listLanInventories(db: Db, userId: string, siteId: string 
       return []
     }
   })
+}
+
+export async function listLanDevices(db: Db, userId: string, siteId: string): Promise<LanDeviceRow[]> {
+  const result = await db.query<{ observed_at: Date; payload: Buffer; nonce: Buffer }>(
+    `SELECT observed_at, payload, nonce
+     FROM lan_inventories
+     WHERE user_id = $1 AND site_id = $2
+     ORDER BY observed_at DESC
+     LIMIT 50`,
+    [userId, siteId],
+  )
+  const inventories = result.rows.flatMap((row) => {
+    try {
+      const body = decryptJson<InventoryBody>(row.payload, row.nonce)
+      if (!Array.isArray(body.hosts)) return []
+      const hosts = body.hosts.flatMap((item) => {
+        const host = asHost(item)
+        return host ? [host] : []
+      })
+      return [{ observedAt: new Date(row.observed_at).toISOString(), hosts }]
+    } catch {
+      return []
+    }
+  })
+  return lanDevicesFromInventories(inventories)
 }
 
 export async function readLanChanges(db: Db, userId: string, siteId: string | null = null): Promise<OwnedChange[]> {

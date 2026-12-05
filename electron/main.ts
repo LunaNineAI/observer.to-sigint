@@ -17,6 +17,7 @@ import { scanThisMac } from './hostScan'
 import { CsiListener, validAllow } from './occupancy'
 import { applyMacSecurity, readMacSecurity } from './macSecurity'
 import { catalogThisLan, currentPrivateLan } from './ownedLan'
+import { announceOnce } from '../shared/intrusion.js'
 import { announceDecoys, startDecoys, type DecoySession } from './decoy'
 import { listen } from './server'
 import { parseSensor, serializeSensor, type SensorPrefs } from './sensorFile.js'
@@ -84,6 +85,8 @@ let occupancyOn = false
 let running = false
 let quitting = false
 let sleepBlocker = -1
+let probeBlocker = -1
+let stopProbeWatch: (() => Promise<void>) | null = null
 let message = 'Drive is stopped.'
 let apiUrl = ''
 let token = ''
@@ -623,6 +626,17 @@ function holdAwake(active: boolean): void {
   sleepBlocker = -1
 }
 
+function holdProbeAwake(active: boolean): void {
+  if (active) {
+    if (!powerSaveBlocker.isStarted(probeBlocker)) probeBlocker = powerSaveBlocker.start('prevent-app-suspension')
+    window?.webContents.setBackgroundThrottling(false)
+    return
+  }
+  if (powerSaveBlocker.isStarted(probeBlocker)) powerSaveBlocker.stop(probeBlocker)
+  probeBlocker = -1
+  window?.webContents.setBackgroundThrottling(true)
+}
+
 function pendingStatus(count: number): string {
   const noun = count === 1 ? 'scan' : 'scans'
   return `${count} ${noun} on this Mac still waiting to sync.`
@@ -925,6 +939,7 @@ async function shutdown(): Promise<void> {
   occupancyOn = false
   csi.stop()
   scanner?.stopWatch?.()
+  if (stopProbeWatch) await stopProbeWatch()
   const tokens = [...new Set([rendererToken, token, readSensor().token].filter((value) => value.length > 20))]
   holdAwake(true)
   try {
@@ -1021,12 +1036,23 @@ function registerIpc(): void {
   ipcMain.handle('owned-lan:catalog', async () => catalogThisLan())
   let decoySession: DecoySession | null = null
   let decoyNames: { stop(): void } | null = null
+  let decoyAddress: string | null = null
+  function probeStatus() {
+    return {
+      listening: decoySession?.bound ?? [],
+      address: decoyAddress,
+      interfaceAddress: currentPrivateLan()?.address ?? null,
+    }
+  }
   async function stopDecoys(): Promise<void> {
     decoyNames?.stop()
     decoyNames = null
     if (decoySession) await decoySession.stop()
     decoySession = null
+    decoyAddress = null
+    holdProbeAwake(false)
   }
+  stopProbeWatch = stopDecoys
   ipcMain.handle('probes:apply', async (_event, options: { decoys?: unknown }) => {
     const requested = Array.isArray(options?.decoys) ? options.decoys.flatMap((item) => {
       if (!item || typeof item !== 'object') return []
@@ -1040,12 +1066,15 @@ function registerIpc(): void {
     if (!lan) throw new Error('Connect to a private network you own.')
     await stopDecoys()
     decoySession = await startDecoys({ address: lan.address, prefix: lan.prefix, decoys: requested })
+    decoyAddress = lan.address
     decoyNames = announceDecoys(
       lan.name,
-      decoySession.bound.flatMap((item) => (item.name ? [{ name: item.name, port: item.port }] : [])),
+      announceOnce(decoySession.bound.flatMap((item) => (item.name ? [{ name: item.name, port: item.port, transport: item.transport }] : []))),
     )
-    return { listening: decoySession.bound }
+    holdProbeAwake(true)
+    return { listening: decoySession.bound, address: decoyAddress }
   })
+  ipcMain.handle('probes:status', () => probeStatus())
   ipcMain.handle('probes:drain', () => decoySession?.drain() ?? [])
   ipcMain.handle('probes:stop', async () => {
     await stopDecoys()

@@ -5,7 +5,7 @@ import { track } from './analytics'
 import type { Disposition, DispositionKind, DispositionStatus } from '../shared/disposition'
 import type { ChangeLog } from '../shared/changes'
 import type { PlaceRecordRun } from '../shared/placeRecord'
-import type { OwnedConsent, SubnetCatalog } from '../shared/ownedNetwork'
+import type { LanDeviceRow, OwnedConsent, SubnetCatalog } from '../shared/ownedNetwork'
 import type { WeeklyReview } from '../shared/review'
 import type { OccupantAlert, OccupantRoom, OccupantSettings } from '../shared/occupancy'
 import type { SiteDraft, SiteRecord } from '../shared/sites'
@@ -414,6 +414,10 @@ export const api = {
     request('/api/intrusion', { method: 'POST', body: JSON.stringify(body) }).then((response) => response.json()),
   saveLan: (catalog: SubnetCatalog, siteId: string): Promise<{ count: number }> =>
     request('/api/lan', { method: 'POST', body: JSON.stringify({ ...catalog, siteId }) }).then((response) => response.json()),
+  lanDevices: async (siteId: string): Promise<LanDeviceRow[]> => {
+    const body = await request(`/api/lan/devices?siteId=${encodeURIComponent(siteId)}`).then((response) => response.json() as Promise<{ devices: LanDeviceRow[] }>)
+    return body.devices
+  },
   reviewFile: (id: string, kind: 'md' | 'csv'): Promise<Blob> =>
     request(`/api/review.${kind}?id=${encodeURIComponent(id)}`).then((response) => response.blob()),
   findingsArchive: (siteId: string): Promise<Blob> => request(`/api/findings.zip?siteId=${encodeURIComponent(siteId)}`).then((response) => response.blob()),

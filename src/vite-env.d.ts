@@ -31,7 +31,8 @@ interface MacOwnedLanBridge {
 }
 
 interface MacProbeBridge {
-  apply(options: { decoys: { profileId: string; name: string | null }[] }): Promise<{ listening: { profileId: string; name: string | null; port: number; transport: 'tcp' | 'udp' }[] }>
+  apply(options: { decoys: { profileId: string; name: string | null }[] }): Promise<{ listening: { profileId: string; name: string | null; port: number; transport: 'tcp' | 'udp' }[]; address: string | null }>
+  status(): Promise<{ listening: { profileId: string; name: string | null; port: number; transport: 'tcp' | 'udp' }[]; address: string | null; interfaceAddress: string | null }>
   drain(): Promise<{ at: string; ip: string; profileId: string; decoyName: string; port: number; outcome: 'attempted' | 'hit'; bytes: number }[]>
   stop(): Promise<{ listening: [] }>
 }

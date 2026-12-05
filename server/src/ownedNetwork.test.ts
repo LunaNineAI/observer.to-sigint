@@ -3,6 +3,8 @@ import {
   assembleCatalog,
   allowOwned,
   formatBytes,
+  lanDevicesFromInventories,
+  mergeLiveLanDevices,
   normalizeOwnedConsent,
   parseArpTable,
   presentFrom,
@@ -138,5 +140,40 @@ assert.deepEqual(allowOwned({ addresses: false, details: false, intrusion: true 
 assert.deepEqual(normalizeOwnedConsent({ addresses: true, details: true, intrusion: true }), { addresses: true, details: true, intrusion: true })
 assert.deepEqual(normalizeOwnedConsent({ addresses: false, details: true, intrusion: true }), { addresses: false, details: false, intrusion: false })
 assert.deepEqual(normalizeOwnedConsent(null), { addresses: false, details: false, intrusion: false })
+const kitchenHost = { ip: '10.1.1.5', role: 'host' as const, present: true, mac: 'aa:bb:cc:dd:ee:10', name: 'kitchen', services: [], ports: [] }
+const spareHost = { ip: '10.1.1.8', role: 'host' as const, present: true, mac: 'aa:bb:cc:dd:ee:11', name: 'spare', services: [], ports: [] }
+const twinHost = { ip: '10.1.1.9', role: 'host' as const, present: true, mac: 'aa:bb:cc:dd:ee:12', name: 'kitchen', services: [], ports: [] }
+const listed = lanDevicesFromInventories([
+  { observedAt: '2026-12-05T00:00:00.000Z', hosts: [kitchenHost, twinHost] },
+  { observedAt: '2026-12-01T00:00:00.000Z', hosts: [kitchenHost, spareHost] },
+])
+assert.equal(listed.find((row) => row.mac === 'aa:bb:cc:dd:ee:10')?.active, true)
+assert.equal(listed.find((row) => row.mac === 'aa:bb:cc:dd:ee:11')?.active, false)
+assert.equal(listed.filter((row) => row.name === 'kitchen').length, 2)
+assert.equal(lanDevicesFromInventories([{ observedAt: '2026-12-05T00:00:00.000Z', hosts: [{ ...kitchenHost, ip: '8.8.8.8' }] }]).length, 0)
+assert.equal(lanDevicesFromInventories([{ observedAt: '2026-12-05T00:00:00.000Z', hosts: [{ ...kitchenHost, present: false }] }]).length, 0)
+const moved = lanDevicesFromInventories([
+  { observedAt: '2026-12-05T00:00:00.000Z', hosts: [{ ...kitchenHost, ip: '10.1.1.50' }] },
+  { observedAt: '2026-12-01T00:00:00.000Z', hosts: [kitchenHost] },
+])
+assert.equal(moved.length, 1)
+assert.equal(moved[0]?.ip, '10.1.1.50')
+const merged = mergeLiveLanDevices(listed, [{ ...spareHost, present: true }, { ...kitchenHost, present: false }], '2026-12-05T01:00:00.000Z')
+assert.equal(merged.find((row) => row.mac === 'aa:bb:cc:dd:ee:11')?.active, true)
+assert.equal(merged.find((row) => row.mac === 'aa:bb:cc:dd:ee:10')?.active, false)
+assert.equal(mergeLiveLanDevices(listed, null, '2026-12-05T01:00:00.000Z').find((row) => row.mac === 'aa:bb:cc:dd:ee:10')?.active, true)
+const crowded = lanDevicesFromInventories([{
+  observedAt: '2026-12-05T00:00:00.000Z',
+  hosts: Array.from({ length: 300 }, (_, index) => ({
+    ip: `10.1.1.${index % 200}`,
+    role: 'host' as const,
+    present: true,
+    mac: `aa:bb:cc:dd:${(index >> 8).toString(16).padStart(2, '0')}:${(index % 256).toString(16).padStart(2, '0')}`,
+    name: `host-${index}`,
+    services: [],
+    ports: [],
+  })),
+}])
+assert.equal(crowded.length, 256)
 assert.equal(formatBytes(8 * 1024 * 1024 * 1024), '8.0 GB')
 assert.equal(formatBytes(512 * 1024 * 1024), '512 MB')

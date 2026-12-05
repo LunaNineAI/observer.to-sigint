@@ -1,12 +1,17 @@
 import { useEffect, useState } from 'react'
 import { commonDecoyOffers, decoyName, decoySeed, responsibleAddress, utcDay, type DecoyConnection } from '../../shared/intrusion'
-import { OWNED_NETWORK_DISCLAIMER, type OwnedConsent } from '../../shared/ownedNetwork'
+import { mergeLiveLanDevices, OWNED_NETWORK_DISCLAIMER, type LanDeviceRow, type OwnedConsent, type SubnetCatalog } from '../../shared/ownedNetwork'
 import type { SiteRecord } from '../../shared/sites'
 import type { DeviceRecord, NetworkRecord } from '../../shared/types'
 import { api, type Account } from '../api'
 import { isDemoMode } from '../demo'
 
 const WATCH_COPY = 'This Mac announces a changing set of ordinary device names on a network you own and listens on their ports. It records the address, the time, the decoy, and the port. It does not record what was sent.'
+
+const DEMO_LAN: LanDeviceRow[] = [
+  { ip: '10.0.0.20', mac: 'aa:bb:cc:dd:ee:01', name: 'kitchen', active: true, lastSeen: '2026-12-05T15:00:00.000Z' },
+  { ip: '10.0.0.21', mac: 'aa:bb:cc:dd:ee:02', name: 'spare', active: false, lastSeen: '2026-12-01T15:00:00.000Z' },
+]
 
 export function ProbesView({
   account,
@@ -16,6 +21,8 @@ export function ProbesView({
   networks,
   devices,
   listening,
+  liveCatalog,
+  liveSeen,
   onConsent,
   onSite,
 }: {
@@ -26,6 +33,8 @@ export function ProbesView({
   networks: NetworkRecord[]
   devices: DeviceRecord[]
   listening: string[]
+  liveCatalog: SubnetCatalog | null
+  liveSeen: string
   onConsent: (consent: OwnedConsent) => void
   onSite: (site: SiteRecord) => void
 }) {
@@ -34,6 +43,10 @@ export function ProbesView({
   const [connections, setConnections] = useState<DecoyConnection[]>([])
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
+  const [savedDevices, setSavedDevices] = useState<LanDeviceRow[]>([])
+  const [deviceQuery, setDeviceQuery] = useState('')
+  const [showActive, setShowActive] = useState(true)
+  const [showPast, setShowPast] = useState(true)
   const [watching, setWatching] = useState(account?.owned?.intrusion === true)
   useEffect(() => {
     setWatching(account?.owned?.intrusion === true)
@@ -66,6 +79,29 @@ export function ProbesView({
       clearInterval(timer)
     }
   }, [demo, site])
+
+  useEffect(() => {
+    if (!site || demo || account?.owned?.addresses !== true) {
+      setSavedDevices([])
+      return
+    }
+    let stop = false
+    const siteId = site.id
+    async function load(): Promise<void> {
+      try {
+        const devices = await api.lanDevices(siteId)
+        if (!stop) setSavedDevices(devices)
+      } catch (reason: unknown) {
+        if (!stop) setNote(reason instanceof Error ? reason.message : 'The network devices could not be loaded')
+      }
+    }
+    void load()
+    const timer = setInterval(() => void load(), 15_000)
+    return () => {
+      stop = true
+      clearInterval(timer)
+    }
+  }, [account?.owned?.addresses, demo, site])
 
   async function setWatch(next: boolean) {
     setBusy(true)
@@ -105,6 +141,16 @@ export function ProbesView({
 
   const day = utcDay(new Date().toISOString())
   const seed = site ? decoySeed(site.id, day) : 0
+  const lanRows = demo
+    ? DEMO_LAN
+    : mergeLiveLanDevices(savedDevices, macApp && liveCatalog ? liveCatalog.hosts : null, liveSeen || new Date(0).toISOString())
+  const needle = deviceQuery.trim().toLowerCase()
+  const shownDevices = lanRows.filter((row) => {
+    if (row.active && !showActive) return false
+    if (!row.active && !showPast) return false
+    if (!needle) return true
+    return [row.name, row.ip, row.mac].some((value) => value?.toLowerCase().includes(needle))
+  })
 
   return (
     <section>
@@ -135,6 +181,36 @@ export function ProbesView({
           })}
         </ul>
       )}
+      {site && (
+        <div>
+          <h3>Local network</h3>
+          <div className="datasource-bar">
+            <input
+              type="search"
+              value={deviceQuery}
+              placeholder="Filter by name or address"
+              aria-label="Filter local network devices"
+              onChange={(event) => setDeviceQuery(event.target.value)}
+            />
+            <button type="button" className={showActive ? 'filter-chip active' : 'filter-chip'} aria-pressed={showActive} onClick={() => setShowActive((current) => !current)}>
+              Active
+            </button>
+            <button type="button" className={showPast ? 'filter-chip active' : 'filter-chip'} aria-pressed={showPast} onClick={() => setShowPast((current) => !current)}>
+              Past
+            </button>
+          </div>
+          {shownDevices.length > 0 && (
+            <ul className="diff-list">
+              {shownDevices.map((row) => (
+                <li key={`${row.mac ?? ''}:${row.ip}`}>
+                  {row.name || 'Unnamed'} · {row.ip}{row.mac ? ` · ${row.mac}` : ''} · {row.active ? 'Active' : 'Past'} · {seenLabel(row.lastSeen)}
+                </li>
+              ))}
+            </ul>
+          )}
+          {shownDevices.length === 0 && <p className="empty">{lanRows.length === 0 ? 'No devices on this network yet.' : 'No devices match this filter.'}</p>}
+        </div>
+      )}
       {connections.length > 0 && (
         <ul className="diff-list">
           {connections.map((row, index) => {
@@ -153,4 +229,10 @@ export function ProbesView({
       {note && <p className="note">{note}</p>}
     </section>
   )
+}
+
+function seenLabel(iso: string): string {
+  const time = Date.parse(iso)
+  if (Number.isNaN(time)) return iso
+  return new Date(time).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 }

@@ -41,6 +41,7 @@ import { MacSecurity } from './views/MacSecurity'
 import { AnchorPrompt } from './AnchorPrompt'
 import { unsetAnchor, type StoredAnchor } from '../shared/anchor'
 import { writeMapCamera } from './viewPrefs'
+import type { SubnetCatalog } from '../shared/ownedNetwork'
 
 type Tab = SearchTab | 'record' | 'probes'
 
@@ -140,6 +141,8 @@ export function App() {
   const [keepSensing, setKeepSensing] = useState(false)
   const [archiveBusy, setArchiveBusy] = useState(false)
   const [probeListening, setProbeListening] = useState<string[]>([])
+  const [probeCatalog, setProbeCatalog] = useState<SubnetCatalog | null>(null)
+  const [probeCatalogAt, setProbeCatalogAt] = useState('')
   const [probeAlert, setProbeAlert] = useState('')
   const [probeOn, setProbeOn] = useState(false)
   useEffect(() => {
@@ -855,6 +858,10 @@ export function App() {
           enabled={probeOn}
           site={sessionSite}
           onListening={setProbeListening}
+          onCatalog={(catalog) => {
+            setProbeCatalog(catalog)
+            setProbeCatalogAt(catalog ? new Date().toISOString() : '')
+          }}
           onAlert={setProbeAlert}
         />
       )}
@@ -1019,6 +1026,8 @@ export function App() {
           networks={map?.networks ?? []}
           devices={map?.devices ?? []}
           listening={probeListening}
+          liveCatalog={probeCatalog}
+          liveSeen={probeCatalogAt}
           onConsent={(consent) => setProbeOn(consent.intrusion)}
           onSite={(site) => {
             setSites((list) => list.map((item) => item.id === site.id ? site : item))

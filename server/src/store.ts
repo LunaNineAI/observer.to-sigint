@@ -93,6 +93,7 @@ import {
   deleteDisposition,
   deleteSite,
   listDispositions,
+  listLanDevices,
   listLanHosts,
   listLanInventories,
   listReviews,
@@ -1989,6 +1990,10 @@ export class Store {
 
   async lanInventories(userId: string, siteId: string | null) {
     return listLanInventories(this.db, userId, siteId)
+  }
+
+  async lanDevices(userId: string, siteId: string) {
+    return listLanDevices(this.db, userId, siteId)
   }
 
   async replay(userId: string, from: string, to: string, siteId: string) {

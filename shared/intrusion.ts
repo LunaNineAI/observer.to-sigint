@@ -1,7 +1,7 @@
 import { assumeBluetooth, assumeWifi, type AssumedProduct, type BluetoothIdentity, type WifiIdentity } from './assumedProduct.js'
 import type { SiteEvent, SiteEventKind } from './sites.js'
+import { joinedNetworkIsOwned, type SubnetHost } from './ownedNetwork.js'
 import { isPrivateIpv4, normalizeMac, parseIpv4 } from './subnet.js'
-import type { SubnetHost } from './ownedNetwork.js'
 
 export const DECOY_LOG_CAP = 500
 export const EXTRA_DECOY_CAP = 4
@@ -198,6 +198,54 @@ export function decoyName(profileId: string, seed: number, usedNames: readonly s
   const item = decoyProfile(profileId)
   if (!item) return null
   return free(item.label, used) ? item.label : null
+}
+
+export function decoyIdentity(name: string): string {
+  return name.toLowerCase().replace(/[\s-]+/g, '')
+}
+
+export function announceOnce(items: readonly { name: string; port: number; transport?: DecoyTransport }[]): { name: string; port: number }[] {
+  const chosen = new Map<string, { name: string; port: number; transport: DecoyTransport }>()
+  for (const item of items) {
+    const name = item.name.trim()
+    if (!name || item.port < 1024 || item.port > 65535) continue
+    const key = decoyIdentity(name)
+    if (!key) continue
+    const transport: DecoyTransport = item.transport === 'tcp' ? 'tcp' : 'udp'
+    const existing = chosen.get(key)
+    if (!existing || (existing.transport !== 'tcp' && transport === 'tcp')) {
+      chosen.set(key, { name, port: item.port, transport })
+    }
+  }
+  return [...chosen.values()].map(({ name, port }) => ({ name, port }))
+}
+
+export function listeningNames(items: readonly { name: string | null; port: number; transport?: DecoyTransport }[]): string[] {
+  return announceOnce(items.flatMap((item) => (
+    item.name ? [{ name: item.name, port: item.port, transport: item.transport }] : []
+  ))).map((item) => item.name)
+}
+
+export type ProbeWatchAction = 'keep' | 'stop' | 'run'
+
+export function probeWatchAction(input: {
+  joined: { ssid?: string | null; bssid?: string | null } | null
+  claims: readonly { ssid: string; bssid: string | null }[]
+  boundAddress: string | null
+  interfaceAddress: string | null
+}): ProbeWatchAction {
+  const bound = input.boundAddress
+  const current = input.interfaceAddress
+  const addressChanged = Boolean(bound) && Boolean(current) && current !== bound
+  const joined = input.joined
+  const empty = !(joined?.ssid?.trim()) && !(joined?.bssid?.trim())
+  if (addressChanged) {
+    if (!empty && joined && joinedNetworkIsOwned(joined, input.claims)) return 'run'
+    return 'stop'
+  }
+  if (empty) return 'keep'
+  if (!joined || !joinedNetworkIsOwned(joined, input.claims)) return 'stop'
+  return 'run'
 }
 
 export function announcedNameOk(profileId: string, name: string | null): boolean {

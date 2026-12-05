@@ -816,6 +816,13 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     send(res, 200, { count: catalog.hosts.length, changes })
     return
   }
+  if (req.method === 'GET' && url.pathname === '/api/lan/devices') {
+    const consent = await store.ownedConsentFor(user.id)
+    if (!consent.addresses) throw new ApiError(403, 'owned-network consent is required')
+    const siteId = await ownedSiteId(store, dataUser, url.searchParams.get('siteId'))
+    send(res, 200, { devices: await store.lanDevices(dataUser, siteId) })
+    return
+  }
   if (req.method === 'GET' && url.pathname === '/api/lan/inventories') {
     const siteId = url.searchParams.get('siteId')
     if (siteId && !UUID.test(siteId)) throw new ApiError(400, 'site id is invalid')

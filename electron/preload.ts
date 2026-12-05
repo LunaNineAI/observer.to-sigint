@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('wifiMapping', {
   },
   probes: {
     apply: (options: { decoys: { profileId: string; name: string | null }[] }) => ipcRenderer.invoke('probes:apply', options),
+    status: () => ipcRenderer.invoke('probes:status'),
     drain: () => ipcRenderer.invoke('probes:drain'),
     stop: () => ipcRenderer.invoke('probes:stop'),
   },

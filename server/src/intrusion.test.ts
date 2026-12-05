@@ -5,9 +5,12 @@ import {
   acceptDecoyConnections,
   assembleListening,
   commonDecoyOffers,
+  announceOnce,
   decoyName,
   decoyProfile,
   decoySeed,
+  listeningNames,
+  probeWatchAction,
   intrusionAlertText,
   judgeIntrusion,
   pickDecoys,
@@ -96,6 +99,34 @@ const canon = commonDecoyOffers([
   { bssid: '00:1e:8f:10:00:02', ssid: 'pixma-office', vendorOuis: [] },
 ])
 assert.equal(canon[0]?.profileId, 'printer-canon')
+assert.deepEqual(announceOnce([
+  { name: 'XboxSeriesX', port: 3074, transport: 'tcp' },
+  { name: 'XboxSeriesX', port: 3074, transport: 'udp' },
+  { name: 'XboxSeriesX', port: 5050, transport: 'udp' },
+  { name: 'DiskStation', port: 5000, transport: 'tcp' },
+  { name: 'DiskStation', port: 5001, transport: 'tcp' },
+]), [
+  { name: 'XboxSeriesX', port: 3074 },
+  { name: 'DiskStation', port: 5000 },
+])
+assert.deepEqual(announceOnce([
+  { name: 'Xbox-Series-X', port: 5050, transport: 'udp' },
+  { name: 'XboxSeriesX', port: 3074, transport: 'tcp' },
+]), [{ name: 'XboxSeriesX', port: 3074 }])
+assert.deepEqual(listeningNames([
+  { name: 'XboxSeriesX', port: 3074, transport: 'tcp' },
+  { name: 'XboxSeriesX', port: 3074, transport: 'udp' },
+  { name: 'XboxSeriesX', port: 5050, transport: 'udp' },
+  { name: 'DiskStation', port: 5000, transport: 'tcp' },
+  { name: 'DiskStation', port: 5001, transport: 'tcp' },
+]), ['XboxSeriesX', 'DiskStation'])
+const home = [{ ssid: 'Home', bssid: 'aa:bb:cc:dd:ee:ff' }]
+assert.equal(probeWatchAction({ joined: null, claims: home, boundAddress: '10.0.0.8', interfaceAddress: '10.0.0.8' }), 'keep')
+assert.equal(probeWatchAction({ joined: { ssid: '', bssid: '' }, claims: home, boundAddress: null, interfaceAddress: '10.0.0.8' }), 'keep')
+assert.equal(probeWatchAction({ joined: { ssid: 'Cafe', bssid: '11:22:33:44:55:66' }, claims: home, boundAddress: '10.0.0.8', interfaceAddress: '10.0.0.8' }), 'stop')
+assert.equal(probeWatchAction({ joined: null, claims: home, boundAddress: '10.0.0.8', interfaceAddress: '10.0.1.8' }), 'stop')
+assert.equal(probeWatchAction({ joined: { ssid: 'Home', bssid: 'aa:bb:cc:dd:ee:ff' }, claims: home, boundAddress: '10.0.0.8', interfaceAddress: '10.0.1.8' }), 'run')
+assert.equal(probeWatchAction({ joined: { ssid: 'Home', bssid: 'aa:bb:cc:dd:ee:ff' }, claims: home, boundAddress: null, interfaceAddress: '10.0.0.8' }), 'run')
 assert.equal(decoyName('printer-canon', 1, []), 'Canon')
 assert.equal((decoyName('printer-canon', 1, []) ?? '').includes('pixma'), false)
 

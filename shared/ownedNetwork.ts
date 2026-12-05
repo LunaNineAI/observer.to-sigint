@@ -230,6 +230,76 @@ export function joinedNetworkIsOwned(
   })
 }
 
+export interface LanDeviceRow {
+  ip: string
+  mac: string | null
+  name: string | null
+  active: boolean
+  lastSeen: string
+}
+
+const LAN_DEVICE_CAP = 256
+
+function lanIdentity(mac: string | null, ip: string): string {
+  const hardware = normalizeMac(mac)
+  return hardware ? `mac:${hardware}` : `ip:${ip}`
+}
+
+function presentHosts(hosts: readonly SubnetHost[]): SubnetHost[] {
+  return hosts.filter((host) => host.role === 'host' && host.present && isPrivateIpv4(host.ip))
+}
+
+function sortLanDevices(rows: LanDeviceRow[]): LanDeviceRow[] {
+  return rows.sort((a, b) => {
+    if (a.active !== b.active) return a.active ? -1 : 1
+    const name = (a.name ?? '').localeCompare(b.name ?? '')
+    if (name !== 0) return name
+    return a.ip.localeCompare(b.ip)
+  }).slice(0, LAN_DEVICE_CAP)
+}
+
+export function lanDevicesFromInventories(inventories: readonly { observedAt: string; hosts: readonly SubnetHost[] }[]): LanDeviceRow[] {
+  const newest = inventories[0]
+  const active = new Set(newest ? presentHosts(newest.hosts).map((host) => lanIdentity(host.mac, host.ip)) : [])
+  const rows = new Map<string, LanDeviceRow>()
+  for (const inventory of inventories) {
+    for (const host of presentHosts(inventory.hosts)) {
+      const key = lanIdentity(host.mac, host.ip)
+      if (rows.has(key)) continue
+      rows.set(key, {
+        ip: host.ip,
+        mac: normalizeMac(host.mac),
+        name: clip(host.name, 120),
+        active: active.has(key),
+        lastSeen: inventory.observedAt,
+      })
+    }
+  }
+  return sortLanDevices([...rows.values()])
+}
+
+export function mergeLiveLanDevices(saved: readonly LanDeviceRow[], live: readonly SubnetHost[] | null, seenAt: string): LanDeviceRow[] {
+  if (!live) return sortLanDevices([...saved])
+  const rows = new Map<string, LanDeviceRow>()
+  for (const host of presentHosts(live)) {
+    const key = lanIdentity(host.mac, host.ip)
+    rows.set(key, {
+      ip: host.ip,
+      mac: normalizeMac(host.mac),
+      name: clip(host.name, 120),
+      active: true,
+      lastSeen: seenAt,
+    })
+  }
+  for (const savedRow of saved) {
+    if (!isPrivateIpv4(savedRow.ip)) continue
+    const key = lanIdentity(savedRow.mac, savedRow.ip)
+    if (rows.has(key)) continue
+    rows.set(key, { ...savedRow, mac: normalizeMac(savedRow.mac), name: clip(savedRow.name, 120), active: false })
+  }
+  return sortLanDevices([...rows.values()])
+}
+
 export function catalogFromLan(input: {
   address: string
   prefix: number
