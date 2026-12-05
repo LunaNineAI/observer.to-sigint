@@ -172,6 +172,8 @@ async function fetchServer(siteId: string): Promise<{
 }
 
 let cachedOverlay = emptyAnchorOverlay()
+let savedCatalog = ''
+let savedScope: string | null = null
 
 function presentedView(
   catalog: LocalCatalog,
@@ -254,7 +256,13 @@ export async function loadView(
   }
   const presented = presentCatalog(catalog)
   catalog = { ...catalog, rooms: presented.range.rooms, scopeSiteId: siteId ?? undefined }
-  await Wardrive.saveLocalCatalog({ catalog: JSON.stringify(catalog) })
+  const catalogText = JSON.stringify(catalog)
+  const scope = siteId ?? null
+  if (catalogText !== savedCatalog || scope !== savedScope) {
+    await Wardrive.saveLocalCatalog({ catalog: catalogText })
+    savedCatalog = catalogText
+    savedScope = scope
+  }
   return centerView(
     presentedView(
       catalog,

@@ -276,6 +276,8 @@ export function App() {
     })
   }, [demo, building, anchorLat, anchorLon, anchorBssid, anchorDeviceLat, anchorDeviceLon, sites])
   const queue = useRef(Promise.resolve())
+  const localGate = useRef({ running: false, again: false })
+  const refreshRef = useRef<(mode: RefreshMode) => Promise<unknown>>(() => Promise.resolve())
   const billing = new URLSearchParams(window.location.search).get('billing')
 
   const refreshRemote = useCallback(() => {
@@ -409,13 +411,13 @@ export function App() {
     })
   }, [map, range, sites, sitesReady, walksBySite])
 
-  async function saveDisposition(
+  const saveDisposition = useCallback(async (
     kind: DispositionKind,
     id: string,
     status: DispositionStatus | null,
     note: string,
     extra?: { model?: string; firmware?: string; assignee?: string; dueAt?: string | null },
-  ) {
+  ) => {
     if (isDemoMode()) {
       setDispositions((current) => {
         if (status == null) return current.filter((item) => item.kind !== kind || item.id !== id)
@@ -436,9 +438,16 @@ export function App() {
       track('disposition_saved', { kind, status })
     }
     setDispositions(await api.dispositions())
-  }
+  }, [])
 
   const refresh = useCallback((mode: RefreshMode) => {
+    if (mode === 'local') {
+      if (localGate.current.running) {
+        localGate.current.again = true
+        return Promise.resolve()
+      }
+      localGate.current.running = true
+    }
     const site = sessionSiteRef.current
     const run = queue.current.then(() => loadView(
       mode,
@@ -462,8 +471,30 @@ export function App() {
       void api.enrichmentStatus()
         .then(setEnrichmentStatus)
         .catch(() => setEnrichmentStatus(null))
+    }).finally(() => {
+      if (mode !== 'local') return
+      localGate.current.running = false
+      if (!localGate.current.again) return
+      localGate.current.again = false
+      void refreshRef.current('local')
     })
   }, [])
+  refreshRef.current = refresh
+  const placeSaved = useCallback(() => {
+    void refresh(running ? 'pull' : 'sync')
+  }, [refresh, running])
+  const saveSite = useCallback((site: SiteRecord) => {
+    setSites((list) => list.map((item) => item.id === site.id ? site : item))
+  }, [])
+  const editAnchor = useCallback(() => {
+    setAnchorRequired(false)
+    setAnchorOpen(true)
+  }, [])
+  const afterDelete = useCallback(() => {
+    void refresh('pull')
+  }, [refresh])
+  const demoSites = useMemo(() => [demoSite()], [])
+  const viewSites = demo ? demoSites : sites
 
   useEffect(() => {
     if (!enrichmentStatus?.enabled || enrichmentStatus.pending + enrichmentStatus.processing === 0) return
@@ -825,7 +856,7 @@ export function App() {
           history={range?.history ?? NO_HISTORY}
           heard={range?.heard ?? NO_HEARD}
           heardDevices={range?.heardDevices ?? NO_DEVICES}
-          sites={demo ? [demoSite()] : sites}
+          sites={viewSites}
           preferredSiteId={preferredSiteId}
           siteId={preferredSiteId}
           building={building}
@@ -833,8 +864,8 @@ export function App() {
           nameForGroup={nameForGroup}
           draftFor={draftFor}
           rename={rename}
-          onPlaceSaved={() => void refresh(running ? 'pull' : 'sync')}
-          onSiteSaved={(site) => setSites((list) => list.map((item) => item.id === site.id ? site : item))}
+          onPlaceSaved={placeSaved}
+          onSiteSaved={saveSite}
         />
       )}
       {tab === 'map' && (
@@ -843,18 +874,15 @@ export function App() {
           focus={focus}
           focusId={focusId}
           history={range?.history ?? NO_HISTORY}
-          onPlaceSaved={() => void refresh(running ? 'pull' : 'sync')}
-          onEditAnchor={!demo && !embed && sessionSite ? () => {
-            setAnchorRequired(false)
-            setAnchorOpen(true)
-          } : undefined}
+          onPlaceSaved={placeSaved}
+          onEditAnchor={!demo && !embed && sessionSite ? editAnchor : undefined}
           subscribed={account?.alerts.status === 'active'}
           nameFor={nameFor}
           nameForGroup={nameForGroup}
           draftFor={draftFor}
           rename={rename}
           building={building}
-          sites={demo ? [demoSite()] : sites}
+          sites={viewSites}
           siteId={preferredSiteId}
         />
       )}
@@ -862,7 +890,7 @@ export function App() {
         <OpenList
           focusId={focusId}
           rows={openRows}
-          businesses={currentBusinesses((demo ? [demoSite()] : sites).find((site) => site.id === preferredSiteId) ?? {})}
+          businesses={currentBusinesses(viewSites.find((site) => site.id === preferredSiteId) ?? {})}
           nameFor={nameFor}
           draftFor={draftFor}
           rename={rename}
@@ -891,12 +919,12 @@ export function App() {
           dispositions={dispositions}
           onDisposition={saveDisposition}
           query={logQuery}
-          onDeleted={() => void refresh('pull')}
+          onDeleted={afterDelete}
           nameForGroup={nameForGroup}
           draftFor={draftFor}
           rename={rename}
           siteId={preferredSiteId}
-          sites={demo ? [demoSite()] : sites}
+          sites={viewSites}
         />
       )}
       {tab === 'sites' && (
@@ -937,7 +965,7 @@ export function App() {
         <RecordView
           account={account}
           paid={paidAccount(account)}
-          sites={isDemoMode() ? [demoSite()] : sites}
+          sites={viewSites}
           macApp={macApp}
           onOpenMac={() => setTab('mac')}
           lockedSiteId={sessionSite?.id ?? null}

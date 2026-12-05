@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import L from 'leaflet'
 import { activeDevice, blendedDevice, joinedRssi } from '../../shared/rangeLayout'
 import { haversineMeters } from '../../shared/geo'
@@ -416,7 +416,7 @@ function syncRadioPins(
   }
 }
 
-export function DriveMap({
+export const DriveMap = memo(function DriveMap({
   map,
   focus,
   focusId = null,
@@ -659,6 +659,7 @@ export function DriveMap({
       else return
       keys.fast = event.shiftKey
       event.preventDefault()
+      wakePan()
     }
     const onKeyUp = (event: KeyboardEvent) => {
       if (event.key === 'Shift') {
@@ -696,10 +697,16 @@ export function DriveMap({
         followDevice.current = false
         const step = PAN_PX_PER_SEC * (keys.fast ? 3 : 1) * dt
         next.panBy([strafe * step, -forward * step], { animate: false })
+        frame = window.requestAnimationFrame(tick)
+        return
       }
+      frame = 0
+    }
+    function wakePan() {
+      if (stopped || frame) return
+      last = performance.now()
       frame = window.requestAnimationFrame(tick)
     }
-    frame = window.requestAnimationFrame(tick)
     return () => {
       stopped = true
       window.cancelAnimationFrame(frame)
@@ -730,6 +737,32 @@ export function DriveMap({
   }, [])
 
   useEffect(() => {
+    const context = contextLayer.current
+    if (!context) return
+    context.clearLayers()
+    if (showSites) {
+      for (const item of areas) {
+        const circle = L.circle([item.area.lat, item.area.lon], {
+          radius: item.area.radiusM,
+          color: SITE_FILTER_COLOR,
+          weight: 1,
+          fillOpacity: 0.06,
+          interactive: false,
+        }).addTo(context)
+        circle.bindTooltip(`${item.label}. Approximate area from the walks. Transmit power is unknown.`, { sticky: true })
+      }
+    }
+    if (building && building.ring.length > 2) {
+      L.polygon(building.ring.map((point) => [point.lat, point.lon]), {
+        color: '#c6c8cc',
+        weight: 1,
+        fillOpacity: 0.06,
+        interactive: false,
+      }).addTo(context)
+    }
+  }, [areas, building, showSites])
+
+  useEffect(() => {
     writeMapFilters({
       kinds: [...kinds],
       hidden: [...hidden],
@@ -744,8 +777,7 @@ export function DriveMap({
     const mapView = leaflet.current
     const group = layer.current
     const devices = deviceLayer.current
-    const context = contextLayer.current
-    if (!mapView || !group || !devices || !context || !map) return
+    if (!mapView || !group || !devices || !map) return
     const circleBssids = new Set(map.circle.map((network) => network.bssid))
     const anchor = map.anchor ?? null
     const rssi = anchor ? joinedRssi(
@@ -1117,27 +1149,7 @@ export function DriveMap({
       deviceJoin.current?.remove()
       deviceJoin.current = null
     }
-    context.clearLayers()
-    if (showSites) for (const item of areas) {
-      const circle = L.circle([item.area.lat, item.area.lon], {
-        radius: item.area.radiusM,
-        color: SITE_FILTER_COLOR,
-        weight: 1,
-        fillOpacity: 0.06,
-        interactive: false,
-      }).addTo(context)
-      circle.bindTooltip(`${item.label}. Approximate area from the walks. Transmit power is unknown.`, { sticky: true })
-    }
-    if (building && building.ring.length > 2) {
-      L.polygon(building.ring.map((point) => [point.lat, point.lon]), {
-        color: '#c6c8cc',
-        weight: 1,
-        fillOpacity: 0.06,
-        interactive: false,
-      }).addTo(context)
-    }
-    mapView.invalidateSize()
-  }, [map, roomsByAp, nameFor, nameForGroup, areas, showSites, kinds, hidden, showReach, history, building, mobilityById, liveWifi, liveBle, motion, showQuiet, businesses, sites, siteId])
+  }, [map, roomsByAp, nameFor, nameForGroup, kinds, hidden, showReach, history, mobilityById, liveWifi, liveBle, motion, showQuiet, businesses, sites, siteId])
 
   useEffect(() => {
     for (const pin of pins.current) {
@@ -1490,4 +1502,4 @@ export function DriveMap({
       />
     </div>
   )
-}
+})

@@ -20,6 +20,11 @@ export function SearchBar({
   const root = useRef<HTMLDivElement>(null)
   const listId = useId()
   const hits = useMemo(() => groups.flatMap((group) => group.hits), [groups])
+  const indexByHit = useMemo(() => {
+    const indexes = new Map<SearchHit, number>()
+    hits.forEach((hit, index) => indexes.set(hit, index))
+    return indexes
+  }, [hits])
   const visible = open && query.trim().length > 0
   const current = hits[active] ?? null
 
@@ -101,7 +106,7 @@ export function SearchBar({
               <h3>{groupLabel(group.tab, group.hits.length, group.total)}</h3>
               <ul className="universal-search-group">
                 {group.hits.map((hit) => {
-                  const index = hits.indexOf(hit)
+                  const index = indexByHit.get(hit) ?? -1
                   const selected = index === active
                   return (
                     <li key={hit.id}>

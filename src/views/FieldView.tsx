@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import cytoscape, { type Core } from 'cytoscape'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
@@ -626,6 +626,113 @@ function screenPoint(camera: THREE.Camera, point: { x: number; y: number; z: num
   return { x: (target.x * 0.5 + 0.5) * width, y: (-target.y * 0.5 + 0.5) * height }
 }
 
+function roundMilli(value: number): number {
+  return Math.round(value * 1000) / 1000
+}
+
+function volumeStructure(layout: VolumeLayout): string {
+  const box = contentBox(layout, markerMeters(layout))
+  const size = box.isEmpty() ? '' : box.getSize(new THREE.Vector3()).toArray().map((value) => Math.round(value / 5)).join(',')
+  const spheres = layout.spheres.map((sphere) => sphere.id).join('\0')
+  const edges = layout.edges.map((edge) => edge.id).join('\0')
+  const path = layout.path.map((segment) => `${segment.kind}:${segment.points.length}`).join('\0')
+  const plates = layout.plates.map((plate) => [
+    Math.round(plate.x),
+    Math.round(plate.y),
+    Math.round(plate.z),
+    Math.round(plate.widthM),
+    Math.round(plate.depthM),
+    Math.round(plate.heightM),
+    Math.round(plate.bearingDeg),
+  ].join(',')).join('\0')
+  const marks = layout.rooms.map((room) => room.marks.map((mark) => mark.id).join(',')).join('|')
+  const phone = layout.phone ? '1' : '0'
+  return [spheres, edges, path, plates, marks, phone, size].join('\n')
+}
+
+function nodeSetKey(layout: VolumeLayout): string {
+  const ids = layout.spheres.map((sphere) => sphere.id).sort()
+  return `${layout.phone ? 'phone' : ''}\0${ids.join('\0')}`
+}
+
+function writeLinePositions(line: THREE.Line, points: { x: number; y: number; z: number }[]) {
+  const attribute = line.geometry.getAttribute('position')
+  if (!(attribute instanceof THREE.BufferAttribute) || attribute.count !== points.length) {
+    const next = new THREE.BufferGeometry().setFromPoints(points.map((point) => new THREE.Vector3(point.x, point.y, point.z)))
+    line.geometry.dispose()
+    line.geometry = next
+    return
+  }
+  for (let index = 0; index < points.length; index += 1) {
+    attribute.setXYZ(index, points[index].x, points[index].y, points[index].z)
+  }
+  attribute.needsUpdate = true
+  line.geometry.computeBoundingSphere()
+}
+
+function poseVolume(content: FieldContent, layout: VolumeLayout): boolean {
+  if (layout.spheres.length > 0 && (!content.reach || !content.core)) return false
+  if (layout.spheres.length === 0 && (content.reach || content.core)) return false
+  const marker = markerMeters(layout)
+  if (content.reach) paintSpheres(content.reach, layout, (sphere) => Math.max(sphere.radiusM, 0.3))
+  if (content.core) paintSpheres(content.core, layout, () => marker)
+  content.marker = marker
+  if (layout.phone) {
+    if (!content.phoneMark || content.phoneRadius <= 0) return false
+    content.phoneMark.position.set(layout.phone.x, layout.phone.y, layout.phone.z)
+    content.phoneMark.scale.setScalar(Math.max(marker * 0.7, 0.8) / content.phoneRadius)
+  } else if (content.phoneMark) {
+    return false
+  }
+  if (layout.edges.length !== content.signalLines.size) return false
+  for (const edge of layout.edges) {
+    const line = content.signalLines.get(edge.id)
+    if (!line) return false
+    writeLinePositions(line, edge.points)
+  }
+  const drawnPath = layout.path.filter((segment) => segment.points.length >= 2)
+  if (drawnPath.length !== content.pathLines.length) return false
+  for (let index = 0; index < drawnPath.length; index += 1) {
+    writeLinePositions(content.pathLines[index], drawnPath[index].points)
+  }
+  return true
+}
+
+function cameraPaintKey(camera: THREE.Camera, width: number, height: number): string {
+  const position = camera.position
+  const quaternion = camera.quaternion
+  return [
+    width,
+    height,
+    roundMilli(position.x),
+    roundMilli(position.y),
+    roundMilli(position.z),
+    roundMilli(quaternion.x),
+    roundMilli(quaternion.y),
+    roundMilli(quaternion.z),
+    roundMilli(quaternion.w),
+  ].join(',')
+}
+
+function layoutPaintKey(layout: VolumeLayout): string {
+  const phone = layout.phone
+    ? `${roundMilli(layout.phone.x)},${roundMilli(layout.phone.y)},${roundMilli(layout.phone.z)}`
+    : ''
+  const spheres = layout.spheres.map((sphere) => `${sphere.id}:${roundMilli(sphere.x)}:${roundMilli(sphere.y)}:${roundMilli(sphere.z)}`).join(';')
+  return `${phone}|${spheres}`
+}
+
+function togglePaintKey(toggles: ViewToggles): string {
+  const hidden = [...toggles.hidden].sort().join(',')
+  return `${toggles.selected ?? ''}|${hidden}`
+}
+
+const graphPaint = new WeakMap<Core, { key: string; size: string }>()
+
+function setAttr(element: Element, name: string, value: string) {
+  if (element.getAttribute(name) !== value) element.setAttribute(name, value)
+}
+
 function mountGraph(host: HTMLElement | null, layout: VolumeLayout): Core | null {
   if (!host) return null
   host.replaceChildren()
@@ -697,13 +804,19 @@ function paintGraph(
   width: number,
   height: number,
 ) {
-  graph.resize()
+  const key = `${cameraPaintKey(camera, width, height)}|${layoutPaintKey(layout)}|${togglePaintKey(toggles)}`
+  const previous = graphPaint.get(graph)
+  if (previous?.key === key) return
+  const size = `${width}x${height}`
+  if (previous?.size !== size) graph.resize()
   graph.zoom(1)
   graph.pan({ x: 0, y: 0 })
+  graphPaint.set(graph, { key, size })
   const projected = new THREE.Vector3()
+  const byId = new Map(layout.spheres.map((sphere) => [sphere.id, sphere]))
   const shown = (id: string) => {
     if (id === PHONE_ID) return layout.phone != null
-    const sphere = layout.spheres.find((item) => item.id === id)
+    const sphere = byId.get(id)
     if (!sphere) return false
     return !wifiHidden(sphere.kind, sphere.security, toggles.hidden)
   }
@@ -769,6 +882,57 @@ function leaderStroke(color: string): string {
   return /^#[0-9a-fA-F]{3,8}$/.test(color) ? color : '#989ca3'
 }
 
+const labelPaint = new WeakMap<HTMLElement, string>()
+
+function placementPaintKey(placements: FieldLabelPlacement[], toggles: ViewToggles): string {
+  const parts = [`${toggles.selected ?? ''}|${toggles.hovered ?? ''}`]
+  for (const place of placements) {
+    const leader = place.leader
+    parts.push([
+      place.id,
+      place.text,
+      Math.round(place.left),
+      Math.round(place.top),
+      Math.round(place.width),
+      Math.round(place.height),
+      leader ? `${Math.round(leader.x1)},${Math.round(leader.y1)},${Math.round(leader.x2)},${Math.round(leader.y2)}` : '',
+      place.color,
+    ].join(':'))
+  }
+  return parts.join(';')
+}
+
+function syncLeaders(svg: SVGSVGElement, placements: FieldLabelPlacement[]) {
+  const leaders = placements.flatMap((place) => (place.leader ? [place] : []))
+  while (svg.childNodes.length < leaders.length) {
+    const line = document.createElementNS('http://www.w3.org/2000/svg', 'line')
+    line.setAttribute('stroke-width', '1.5')
+    line.setAttribute('stroke-linecap', 'round')
+    svg.appendChild(line)
+  }
+  while (svg.childNodes.length > leaders.length) svg.lastChild?.remove()
+  leaders.forEach((place, index) => {
+    const line = svg.childNodes[index]
+    const leader = place.leader
+    if (!(line instanceof SVGLineElement) || !leader) return
+    setAttr(line, 'x1', String(Math.round(leader.x1)))
+    setAttr(line, 'y1', String(Math.round(leader.y1)))
+    setAttr(line, 'x2', String(Math.round(leader.x2)))
+    setAttr(line, 'y2', String(Math.round(leader.y2)))
+    setAttr(line, 'stroke', leaderStroke(place.color))
+  })
+}
+
+function fieldLeaders(host: HTMLElement): SVGSVGElement {
+  const found = host.querySelector(':scope > svg')
+  if (found instanceof SVGSVGElement) return found
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  svg.setAttribute('class', 'field-leaders')
+  svg.setAttribute('aria-hidden', 'true')
+  host.prepend(svg)
+  return svg
+}
+
 function syncFieldLabels(
   host: HTMLElement,
   placements: FieldLabelPlacement[],
@@ -776,28 +940,13 @@ function syncFieldLabels(
   pills: Map<string, HTMLButtonElement | HTMLSpanElement>,
   onSelect: (id: string) => void,
 ) {
-  let svg = host.querySelector(':scope > svg')
-  if (!(svg instanceof SVGSVGElement)) {
-    svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
-    svg.setAttribute('class', 'field-leaders')
-    svg.setAttribute('aria-hidden', 'true')
-    host.prepend(svg)
-  }
-  svg.setAttribute('width', String(host.clientWidth))
-  svg.setAttribute('height', String(host.clientHeight))
-  const lines = placements.flatMap((place) => {
-    if (!place.leader) return []
-    const line = document.createElementNS('http://www.w3.org/2000/svg', 'line')
-    line.setAttribute('x1', String(Math.round(place.leader.x1)))
-    line.setAttribute('y1', String(Math.round(place.leader.y1)))
-    line.setAttribute('x2', String(Math.round(place.leader.x2)))
-    line.setAttribute('y2', String(Math.round(place.leader.y2)))
-    line.setAttribute('stroke', leaderStroke(place.color))
-    line.setAttribute('stroke-width', '1.5')
-    line.setAttribute('stroke-linecap', 'round')
-    return [line]
-  })
-  svg.replaceChildren(...lines)
+  const key = `${host.clientWidth}x${host.clientHeight}|${placementPaintKey(placements, toggles)}`
+  if (labelPaint.get(host) === key) return
+  labelPaint.set(host, key)
+  const svg = fieldLeaders(host)
+  setAttr(svg, 'width', String(host.clientWidth))
+  setAttr(svg, 'height', String(host.clientHeight))
+  syncLeaders(svg, placements)
 
   const live = new Set(placements.map((place) => place.id))
   for (const [id, pill] of pills) {
@@ -845,8 +994,26 @@ interface FieldContent {
   gpsRing: THREE.Group
   siteRings: THREE.Group
   marker: number
+  phoneMark: THREE.Mesh | null
+  phoneRadius: number
+  pathLines: THREE.Line[]
   bins: { geometry: THREE.BufferGeometry; material: THREE.Material }[]
   objects: THREE.Object3D[]
+}
+
+function disposeGroupChildren(group: THREE.Group) {
+  for (const child of [...group.children]) {
+    group.remove(child)
+    disposeDrawn(child)
+  }
+}
+
+function setRings(content: FieldContent, rings: { gps: OverlayRing[]; sites: OverlayRing[] }) {
+  disposeGroupChildren(content.gpsRing)
+  disposeGroupChildren(content.siteRings)
+  const bins: FieldContent['bins'] = []
+  for (const ring of rings.gps) addRing(content.gpsRing, ring, bins)
+  for (const ring of rings.sites) addRing(content.siteRings, ring, bins)
 }
 
 function addRing(group: THREE.Group, ring: OverlayRing, bins: FieldContent['bins']) {
@@ -897,7 +1064,6 @@ function fillVolume(
   scene: THREE.Scene,
   layout: VolumeLayout,
   shellGroup: THREE.Object3D | null = null,
-  rings: { gps: OverlayRing[]; sites: OverlayRing[] } = { gps: [], sites: [] },
   localM = Number.POSITIVE_INFINITY,
 ): FieldContent {
   const bins: FieldContent['bins'] = []
@@ -924,12 +1090,15 @@ function fillVolume(
     add(reach)
     add(core)
   }
+  const pathLines: THREE.Line[] = []
   for (const segment of layout.path) {
     if (segment.points.length < 2) continue
     const geometry = new THREE.BufferGeometry().setFromPoints(segment.points.map((point) => new THREE.Vector3(point.x, point.y, point.z)))
     const material = new THREE.LineBasicMaterial({ color: Number.parseInt(TRAVEL_COLOR[segment.kind].slice(1), 16) })
     bins.push({ geometry, material })
-    add(new THREE.Line(geometry, material))
+    const line = new THREE.Line(geometry, material)
+    pathLines.push(line)
+    add(line)
   }
   const signalLines = new Map<string, THREE.Line>()
   for (const edge of layout.edges) {
@@ -950,18 +1119,18 @@ function fillVolume(
     lines.rotation.y = ((90 - plate.bearingDeg) * Math.PI) / 180
     add(lines)
   }
+  let phoneMark: THREE.Mesh | null = null
+  const phoneRadius = layout.phone ? Math.max(marker * 0.7, 0.8) : 0
   if (layout.phone) {
-    const geometry = new THREE.SphereGeometry(Math.max(marker * 0.7, 0.8), 16, 12)
+    const geometry = new THREE.SphereGeometry(phoneRadius, 16, 12)
     const material = new THREE.MeshBasicMaterial({ color: 0xf1f1f2 })
     bins.push({ geometry, material })
-    const phoneMark = new THREE.Mesh(geometry, material)
+    phoneMark = new THREE.Mesh(geometry, material)
     phoneMark.position.set(layout.phone.x, layout.phone.y, layout.phone.z)
     add(phoneMark)
   }
   const gpsRing = new THREE.Group()
   const siteRings = new THREE.Group()
-  for (const ring of rings.gps) addRing(gpsRing, ring, bins)
-  for (const ring of rings.sites) addRing(siteRings, ring, bins)
   add(gpsRing)
   add(siteRings)
   const box = contentBox(layout, marker, localM)
@@ -976,7 +1145,7 @@ function fillVolume(
   const center = box.getCenter(new THREE.Vector3())
   grid.position.set(center.x, 0, center.z)
   add(grid)
-  return { reach, core, signalLines, gpsRing, siteRings, marker, bins, objects }
+  return { reach, core, signalLines, gpsRing, siteRings, marker, phoneMark, phoneRadius, pathLines, bins, objects }
 }
 
 function disposeMaterial(material: THREE.Material | THREE.Material[]) {
@@ -1060,7 +1229,7 @@ function slideCamera(camera: THREE.PerspectiveCamera, controls: OrbitControls, k
   controls.target.add(slideDelta)
 }
 
-export function FieldView({
+export const FieldView = memo(function FieldView({
   focusId = null,
   map,
   history,
@@ -1103,6 +1272,7 @@ export function FieldView({
     orbit: OrbitControls
     center: () => void
     repaint: () => void
+    poke: () => void
   } | null>(null)
   const keysRef = useRef<MoveKeys>({ forward: false, back: false, left: false, right: false })
   const viewState = useRef<ViewToggles>({ hidden: new Set(), showReach: false, showGps: true, showSites: true, hovered: null, selected: null })
@@ -1110,7 +1280,6 @@ export function FieldView({
   const frameLocalRef = useRef(30)
   frameLocalRef.current = Math.max(map?.radiusM ?? 0, 30)
   const [selected, setSelected] = useState<string | null>(null)
-  const [hovered, setHovered] = useState<string | null>(null)
   const [hidden, setHidden] = useState<Set<SecurityLabel>>(() => new Set(readRangePref().hidden))
   const [kinds, setKinds] = useState<Set<SignalKind>>(() => new Set(readRangePref().kinds))
   const [motion, setMotion] = useState<Set<MotionFilter>>(() => new Set(readRangePref().motion))
@@ -1232,7 +1401,14 @@ export function FieldView({
     if (item) setShowQuiet(!item.broadcasting)
     if (shownRef.current.spheres.some((sphere) => sphere.id === focusId)) setSelected(focusId)
   }, [focusId, shown, gathered])
-  viewState.current = { hidden, showReach, showGps: kinds.has('gps'), showSites, hovered, selected }
+  viewState.current = {
+    hidden,
+    showReach,
+    showGps: kinds.has('gps'),
+    showSites,
+    hovered: viewState.current.hovered,
+    selected,
+  }
   const titles = useMemo(() => {
     const names = new Map<string, string>()
     const byId = new Map(gathered.map((item) => [item.radio.id, item]))
@@ -1297,9 +1473,9 @@ export function FieldView({
     return () => {
       stop = true
     }
-  }, [demo, map, samples, siteId])
+  }, [demo, siteId])
 
-  const liveEmpty = liveLayout.spheres.length === 0 && !liveLayout.phone
+  const empty = !liveLayout.phone && gathered.length === 0
   useEffect(() => {
     writeRangeFilters({
       hidden: [...hidden],
@@ -1312,7 +1488,7 @@ export function FieldView({
   }, [hidden, kinds, motion, showQuiet, showReach, showSites])
   useEffect(() => {
     const canvasHost = host.current
-    if (!canvasHost || liveEmpty) return
+    if (!canvasHost || empty) return
     const scene = new THREE.Scene()
     const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 2000)
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false })
@@ -1333,6 +1509,7 @@ export function FieldView({
     }
     controls.addEventListener('change', markPose)
     controls.addEventListener('end', rememberPose)
+    controls.addEventListener('start', wake)
     // OrbitControls cancels wheel events to zoom. Stop that unless the user is
     // pinching or holding Ctrl/Cmd, so the page behind the volume can scroll.
     const onWheel = (event: WheelEvent) => {
@@ -1349,15 +1526,84 @@ export function FieldView({
       shells.marks = fillMarks(shownRef.current.rooms)
       scene.add(shells.marks.group)
     }
-    let content = fillVolume(scene, shownRef.current, null, ringsRef.current, frameLocalRef.current)
+    let content = fillVolume(scene, shownRef.current, null, frameLocalRef.current)
+    let volumeKey = volumeStructure(shownRef.current)
     let graph: Core | null = null
+    let graphNodes = ''
+    let sceneDirty = true
+    let visibilityDirty = true
+    let frame = 0
+    let stopped = false
+    let last = performance.now()
+    const pills = new Map<string, HTMLButtonElement | HTMLSpanElement>()
+    const labelPoint = new THREE.Vector3()
+    function drawOverlays() {
+      const rect = renderer.domElement.getBoundingClientRect()
+      if (rect.width < 2 || rect.height < 2) return
+      if (graph) paintGraph(graph, camera, shownRef.current, viewState.current, rect.width, rect.height)
+      const names = labelHost.current
+      if (!names) return
+      const markers = visibleFieldMarkers(camera, shownRef.current, titlesRef.current, viewState.current, rect.width, rect.height, labelPoint)
+      syncFieldLabels(
+        names,
+        placeFieldLabels(markers, { width: rect.width, height: rect.height, margin: 8 }),
+        viewState.current,
+        pills,
+        choose,
+      )
+    }
+    function tick() {
+      if (stopped) return
+      const now = performance.now()
+      const dt = Math.min(0.05, (now - last) / 1000)
+      last = now
+      const sliding = keysRef.current.forward || keysRef.current.back || keysRef.current.left || keysRef.current.right
+      if (sliding) slideCamera(camera, controls, keysRef.current, dt)
+      const orbiting = controls.update()
+      if (poseDirtyAt && now - poseDirtyAt > 300) {
+        poseDirtyAt = 0
+        rememberPose()
+      }
+      if (sliding || orbiting || sceneDirty) {
+        drawOverlays()
+        if (visibilityDirty) applyVisibility()
+        renderer.render(scene, camera)
+        sceneDirty = false
+        visibilityDirty = false
+      }
+      frame = sliding || orbiting ? window.requestAnimationFrame(tick) : 0
+    }
+    function wake() {
+      if (stopped || frame) return
+      last = performance.now()
+      frame = window.requestAnimationFrame(tick)
+    }
+    function poke() {
+      sceneDirty = true
+      visibilityDirty = true
+      wake()
+    }
     const repaint = () => {
-      clearVolume(scene, content)
-      placeMarks()
-      content = fillVolume(scene, shownRef.current, null, ringsRef.current, frameLocalRef.current)
-      graph?.destroy()
-      graphHost.current?.replaceChildren()
-      graph = mountGraph(graphHost.current, shownRef.current)
+      const layout = shownRef.current
+      const structure = volumeStructure(layout)
+      const nodes = nodeSetKey(layout)
+      if (structure === volumeKey && poseVolume(content, layout)) {
+        placeMarks()
+        setRings(content, ringsRef.current)
+      } else {
+        clearVolume(scene, content)
+        placeMarks()
+        content = fillVolume(scene, layout, null, frameLocalRef.current)
+        setRings(content, ringsRef.current)
+        volumeKey = structure
+      }
+      if (nodes !== graphNodes) {
+        graph?.destroy()
+        graphHost.current?.replaceChildren()
+        graph = mountGraph(graphHost.current, layout)
+        graphNodes = nodes
+      }
+      poke()
     }
     const resize = () => {
       const width = canvasHost.clientWidth
@@ -1366,6 +1612,8 @@ export function FieldView({
       camera.aspect = width / height
       camera.updateProjectionMatrix()
       renderer.setSize(width, height, false)
+      sceneDirty = true
+      wake()
     }
     resize()
     const applyVisibility = () => {
@@ -1439,7 +1687,8 @@ export function FieldView({
       const id = pickId(event)
       if (id === viewState.current.hovered) return
       remember({ hovered: id })
-      setHovered(id)
+      sceneDirty = true
+      wake()
     }
     const onUp = (event: PointerEvent) => {
       if (Math.hypot(event.clientX - downX, event.clientY - downY) > 4) return
@@ -1452,7 +1701,8 @@ export function FieldView({
       if (event.buttons !== 0) return
       if (viewState.current.hovered == null) return
       remember({ hovered: null })
-      setHovered(null)
+      sceneDirty = true
+      wake()
     }
     renderer.domElement.addEventListener('pointerdown', onDown)
     renderer.domElement.addEventListener('pointermove', onMove)
@@ -1464,8 +1714,11 @@ export function FieldView({
       center: () => {
         const model = shownRef.current
         frameCamera(camera, controls, model, markerMeters(model), null, frameLocalRef.current)
+        sceneDirty = true
+        wake()
       },
       repaint,
+      poke,
     }
     repaint()
     frameCamera(camera, controls, shownRef.current, content.marker, null, frameLocalRef.current)
@@ -1473,7 +1726,10 @@ export function FieldView({
     if (savedPose) applyRangeCamera(camera, controls, savedPose)
     poseReady = true
     const moveCode = (code: string) => code === 'KeyW' || code === 'ArrowUp' || code === 'KeyS' || code === 'ArrowDown' || code === 'KeyA' || code === 'ArrowLeft' || code === 'KeyD' || code === 'ArrowRight'
-    const onKeyDown = (event: KeyboardEvent) => setMoveKey(keysRef.current, event, true)
+    const onKeyDown = (event: KeyboardEvent) => {
+      setMoveKey(keysRef.current, event, true)
+      if (keysRef.current.forward || keysRef.current.back || keysRef.current.left || keysRef.current.right) wake()
+    }
     const onKeyUp = (event: KeyboardEvent) => {
       const moving = moveCode(event.code)
       setMoveKey(keysRef.current, event, false)
@@ -1489,9 +1745,7 @@ export function FieldView({
     window.addEventListener('blur', onBlur)
     const observer = new ResizeObserver(resize)
     observer.observe(canvasHost)
-    const pills = new Map<string, HTMLButtonElement | HTMLSpanElement>()
     const labels = labelHost.current
-    const labelPoint = new THREE.Vector3()
     const choose = (id: string) => {
       if (id === PHONE_ID) return
       if (!shownRef.current.spheres.some((sphere) => sphere.id === id)) return
@@ -1499,46 +1753,13 @@ export function FieldView({
       remember({ selected: id })
       setSelected(id)
     }
-    let frame = 0
-    let stopped = false
-    let last = performance.now()
-    const tick = () => {
-      if (stopped) return
-      const now = performance.now()
-      const dt = Math.min(0.05, (now - last) / 1000)
-      last = now
-      slideCamera(camera, controls, keysRef.current, dt)
-      controls.update()
-      if (poseDirtyAt && now - poseDirtyAt > 300) {
-        poseDirtyAt = 0
-        rememberPose()
-      }
-      const rect = renderer.domElement.getBoundingClientRect()
-      if (rect.width > 1 && rect.height > 1) {
-        if (graph) paintGraph(graph, camera, shownRef.current, viewState.current, rect.width, rect.height)
-        const names = labelHost.current
-        if (names) {
-          const markers = visibleFieldMarkers(camera, shownRef.current, titlesRef.current, viewState.current, rect.width, rect.height, labelPoint)
-          syncFieldLabels(
-            names,
-            placeFieldLabels(markers, { width: rect.width, height: rect.height, margin: 8 }),
-            viewState.current,
-            pills,
-            choose,
-          )
-        }
-      }
-      applyVisibility()
-      renderer.render(scene, camera)
-      frame = window.requestAnimationFrame(tick)
-    }
-    tick()
     return () => {
       stopped = true
       window.cancelAnimationFrame(frame)
       rememberPose()
       controls.removeEventListener('change', markPose)
       controls.removeEventListener('end', rememberPose)
+      controls.removeEventListener('start', wake)
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('keyup', onKeyUp)
       window.removeEventListener('blur', onBlur)
@@ -1560,13 +1781,16 @@ export function FieldView({
       renderer.dispose()
       canvasHost.replaceChildren()
     }
-  }, [liveEmpty])
+  }, [empty])
   const siteAreas = useMemo(() => radioAreas(sites), [sites])
   ringsRef.current = overlayRings(shown, map?.radiusM ?? 0, siteAreas)
   useEffect(() => {
-    if (liveEmpty) return
+    if (empty) return
     stageRef.current?.repaint()
-  }, [shown, liveEmpty, siteAreas, map?.radiusM])
+  }, [shown, empty, siteAreas, map?.radiusM])
+  useEffect(() => {
+    stageRef.current?.poke()
+  }, [hidden, showReach, showSites, kinds, selected, titles])
 
   function centerDevice() {
     const stage = stageRef.current
@@ -1633,7 +1857,6 @@ export function FieldView({
     }
   }
 
-  const empty = !liveLayout.phone && gathered.length === 0
   const floorLevel = parseSiteFloor(floorText)
 
   return (
@@ -1730,4 +1953,4 @@ export function FieldView({
       </ul>
     </div>
   )
-}
+})

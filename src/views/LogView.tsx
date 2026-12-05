@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useState } from 'react'
 import { catalogBundleCsv } from '../../shared/csv'
 import { catalogForensicsMarkdown } from '../../shared/forensics'
 import { enrichmentSearchText } from '../../shared/enrichment'
@@ -37,7 +37,7 @@ function rotationNote(chains: RotationGroup[]): string {
   return `Rotating addresses · ${chains.length} chains · ${addresses} addresses`
 }
 
-export function LogView({
+export const LogView = memo(function LogView({
   focusId = null,
   count,
   openCount,
@@ -133,7 +133,7 @@ export function LogView({
     source.enrichments.some((item) => item.vulnerabilities.some((vulnerability) => vulnerability.cisaKev || vulnerability.knownExploited)),
   ).length
   const needle = query.trim().toLowerCase()
-  const shown = sources.flatMap((source) => {
+  const shown = useMemo(() => sources.flatMap((source) => {
     const chains = rotationsFor(source)
     if (rotatingOnly && chains.length === 0) return []
     if (highRiskOnly && !source.enrichments.some((item) => item.risk.level === 'high')) return []
@@ -154,7 +154,7 @@ export function LogView({
     ].join(' ').toLowerCase()
     if (needle && !haystack.includes(needle)) return []
     return [{ ...source, signals, note, title }]
-  })
+  }), [sources, rotatingOnly, highRiskOnly, knownExploitedOnly, kinds, needle, nameForGroup, rotationByAddress])
   const allKinds = kinds.size === SIGNAL_KINDS.length
   const visibleRotations = showAllRotations ? rotations : rotations.slice(0, 3)
   const notable = shown.filter((source) => source.enrichments.some((item) => item.confidence === 'medium' || item.confidence === 'high'))
@@ -391,7 +391,7 @@ export function LogView({
       </div>
     </section>
   )
-}
+})
 
 function hardwareId(id: string): string | null {
   return /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/i.test(id) ? id.toLowerCase() : null
