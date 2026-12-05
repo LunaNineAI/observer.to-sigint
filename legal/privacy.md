@@ -1,7 +1,7 @@
 # Privacy Policy
 
-Last updated: 4 December 2026
-Version: 2026-12-04.1
+Last updated: 5 December 2026
+Version: 2026-12-05.1
 
 This policy explains what Observer.to stores, who can see it, and how to delete it. It covers the Mac app, the Android app, the website, and the account API. Read it with the Terms of Service. You must accept the current version of both before an app opens your data or the website shows stored data.
 
@@ -35,7 +35,7 @@ After you accept, a drive can record:
 
 If you turn on the owned-network check, Observer.to stores the current device description you allowed (operating system, browser string, memory, processor, and hostname) and the address inventory of a network you own (address, role, announced name, and related service names). Each named site keeps its own inventory history for the retention window. A check on one site does not replace another site's inventory. Those rows are saved to your account. They are not a record of other people's traffic. The website cannot see a local network. Only the Mac or Android app on that network can take the inventory.
 
-While the Occupancy tab is listening, the Mac can receive channel-state frames on UDP port 5005 from addresses you allow. The app keeps a short ring of amplitudes on the Mac for the waterfall. It does not upload the raw samples. It can store a body-motion hypothesis for a room you assigned at a site you are responsible for, including motion past an interior wall: the class, the count against the roster you set, the node ids, the confidence, and the time. The class is a hypothesis. It is not a person profile, not a medical measurement, and not a recording of traffic.
+While the Mac app is open, it can receive channel-state frames on UDP port 5005 from addresses you allow. The app keeps a short ring of amplitudes on the Mac for the waterfall. It does not upload the raw samples. It can store a body-motion hypothesis for a room you assigned at a site you are responsible for, including motion past an interior wall: the class, the count against the roster you set, the node ids, the confidence, and the time. The class is a hypothesis. It is not a person profile, not a medical measurement, and not a recording of traffic. If you save normal hours for that site, movement outside those hours can store one alert for a room when motion starts. A pet-like motion does not store that alert. The alert names the room and the time. It does not name a person, and it is not a gait template. The Mac stores it only while it has a position inside that site.
 
 The same Mac sweep can store a drone broadcast heard while the Mac is at one of your sites. The stored fields are the aircraft id, latitude, longitude, altitude, and speed when the broadcast carries them, plus the channel and width. A listed drone radio with no broadcast position is stored as heard at that Mac, and only while the Mac is inside the site. Observer.to does not keep a log of drones heard away from the account's sites. The raw vendor element is not stored.
 

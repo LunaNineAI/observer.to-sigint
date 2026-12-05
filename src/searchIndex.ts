@@ -6,6 +6,7 @@ import { findRotatingAddresses } from '../shared/rotation'
 import type { ChangeLog } from '../shared/changes'
 import type { WeeklyReview } from '../shared/review'
 import { boundaryLabel, type SiteRecord } from '../shared/sites'
+import type { UnitSystem } from '../shared/units'
 import {
   changeEventSearchId,
   changeFindingSearchId,
@@ -62,6 +63,7 @@ export interface CatalogSearchInput {
   history: ScenePing[]
   nameFor: (id: string, fallback: string) => string
   nameForGroup: (ids: string[], fallback: string) => string
+  system?: UnitSystem
 }
 
 export function catalogSearchHits(input: CatalogSearchInput): SearchHit[] {
@@ -73,11 +75,11 @@ export function catalogSearchHits(input: CatalogSearchInput): SearchHit[] {
   ]
 }
 
-export async function loadAccountHits(siteId: string | null = null): Promise<SearchHit[]> {
+export async function loadAccountHits(siteId: string | null = null, system: UnitSystem = 'metric'): Promise<SearchHit[]> {
   try {
     if (isDemoMode()) {
       return [
-        ...siteHits([demoSite()]),
+        ...siteHits([demoSite()], system),
         ...reviewHits(demoReview().digest),
       ]
     }
@@ -87,7 +89,7 @@ export async function loadAccountHits(siteId: string | null = null): Promise<Sea
       siteId ? api.changes(siteId).catch(() => null) : Promise.resolve(null),
     ])
     return [
-      ...siteHits(sites),
+      ...siteHits(sites, system),
       ...(log ? changeLogHits(log) : []),
     ]
   } catch {
@@ -179,6 +181,7 @@ function logHits(input: CatalogSearchInput): SearchHit[] {
     phone: input.phone,
     accessPoints: input.accessPoints,
     advertisers: input.advertisers,
+    system: input.system,
   })
   const rotations = findRotatingAddresses(input.history)
   const byAddress = new Map<string, string[]>()
@@ -210,7 +213,7 @@ function logHits(input: CatalogSearchInput): SearchHit[] {
   })
 }
 
-function siteHits(sites: SiteRecord[]): SearchHit[] {
+function siteHits(sites: SiteRecord[], system: UnitSystem = 'metric'): SearchHit[] {
   return sites.flatMap((site) => {
     const claims = site.claims ?? []
     const radios = site.radios ?? []
@@ -219,7 +222,7 @@ function siteHits(sites: SiteRecord[]): SearchHit[] {
     const heardDevices = site.lastWalk?.heardDevices ?? []
     const siteText = textOf([
       site.name,
-      boundaryLabel(site.boundary),
+      boundaryLabel(site.boundary, system),
       ...claims.flatMap((claim) => [claim.ssid, claim.bssid, claim.baseline]),
       ...radios.flatMap((radio) => [radio.ssid, radio.bssid, radio.security]),
       ...events.flatMap((event) => [event.detail, event.ssid, event.bssid, event.kind]),
@@ -231,7 +234,7 @@ function siteHits(sites: SiteRecord[]): SearchHit[] {
         tab: 'sites',
         id: siteSearchId(site.id),
         title: site.name,
-        detail: boundaryLabel(site.boundary),
+        detail: boundaryLabel(site.boundary, system),
         text: siteText,
       }),
       ...claims.map((claim) => makeHit({

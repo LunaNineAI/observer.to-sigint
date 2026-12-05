@@ -1,5 +1,6 @@
 import type { SiteReport } from './siteReport.js'
 import { boundaryLabel, siteDiff } from './sites.js'
+import { formatSpan, type UnitSystem } from './units.js'
 
 export const CRITICAL_DAILY_CAP = 20
 
@@ -33,6 +34,7 @@ export function pciSections(
   report: SiteReport,
   alerts: AlertConfiguration = { kinds: DEFAULT_ALERT_KINDS, destinations: [], dailyCap: CRITICAL_DAILY_CAP },
   fingerprints: RadioFingerprint[] = [],
+  system: UnitSystem = 'metric',
 ): string[] {
   const diff = siteDiff(report.site)
   const radios = report.site.radios ?? []
@@ -42,7 +44,7 @@ export function pciSections(
     const onList = claimed.has(radio.bssid) ? 'on the claim list' : 'not on the claim list'
     const channel = radio.channel == null ? 'channel unknown' : `channel ${radio.channel}`
     const area = radio.area
-      ? ` Approximate area from the walks: ${radio.area.lat.toFixed(5)}, ${radio.area.lon.toFixed(5)}, radius ${Math.round(radio.area.radiusM)} m. Transmit power is unknown.`
+      ? ` Approximate area from the walks: ${radio.area.lat.toFixed(5)}, ${radio.area.lon.toFixed(5)}, radius ${formatSpan(radio.area.radiusM, system)}. Transmit power is unknown.`
       : ''
     return `${name} ${radio.bssid}, ${channel}, ${radio.security}, first seen ${radio.firstSeen}, last seen ${radio.lastSeen}, ${onList}.${area}`
   })
@@ -59,7 +61,7 @@ export function pciSections(
     `${report.site.name}`,
     'Observer.to PCI DSS 11.2.1 wireless scan. This pack is evidence for your own assessment of unauthorized wireless access points. It is not an attestation and it does not certify compliance.',
     'Methodology. Observer.to records public beacons while a sensor is inside the saved site boundary. The claim list is the authorized inventory. Detection is the difference between the radios heard on the walk and that list. The Mac radio records beacons it can hear. This pack does not describe monitor mode, radios that are not beaconing, or deauthentication frames.',
-    `Boundary: ${boundaryLabel(report.site.boundary)}. Last walked: ${report.site.lastWalk?.walkedAt ?? 'not walked yet'}. Generated ${report.generatedAt}.`,
+    `Boundary: ${boundaryLabel(report.site.boundary, system)}. Last walked: ${report.site.lastWalk?.walkedAt ?? 'not walked yet'}. Generated ${report.generatedAt}.`,
     'Results with dates.',
     ...(results.length ? results : ['No radios were stored for this site.']),
     `Heard and expected: ${diff.heardAndExpected.length}. Heard and not on the list: ${diff.heardNotListed.length}. Expected and missing: ${diff.expectedMissing.length}.`,
@@ -84,6 +86,6 @@ export function pciSections(
   ]
 }
 
-export function pciReportText(report: SiteReport, alerts?: AlertConfiguration, fingerprints?: RadioFingerprint[]): string {
-  return pciSections(report, alerts, fingerprints).join('\n\n')
+export function pciReportText(report: SiteReport, alerts?: AlertConfiguration, fingerprints?: RadioFingerprint[], system: UnitSystem = 'metric'): string {
+  return pciSections(report, alerts, fingerprints, system).join('\n\n')
 }

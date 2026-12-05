@@ -56,6 +56,7 @@ contextBridge.exposeInMainWorld('wifiMapping', {
     setAllow: (options: { allow: string[] }) => ipcRenderer.invoke('occupancy:allow', options),
     calibrate: (options: { nodeId: number }) => ipcRenderer.invoke('occupancy:calibrate', options),
     status: () => ipcRenderer.invoke('occupancy:status'),
+    notify: (options: { title: string; body: string }) => ipcRenderer.invoke('occupancy:notify', options),
     addListener: (eventName: 'node' | 'sweep', listener: (payload: unknown) => void) => {
       const channel = eventName === 'node' ? 'occupancy:node' : 'occupancy:sweep'
       const wrapped = (_event: IpcRendererEvent, payload: unknown) => listener(payload)

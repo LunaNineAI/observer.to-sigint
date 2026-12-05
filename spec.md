@@ -60,6 +60,8 @@ Modules pass these records. Names are conceptual. A language may use structs, do
 
 **Site.** A named boundary, the radios the account claims there, the walks through it, and the events raised inside it.
 
+**Units.** Distances, speeds, and elevations are stored in meters and meters per second. The signed-in user can choose imperial in the account panel, and the observer then shows feet, miles, and miles per hour. Sweeps, site radii, CSV columns, and the read API stay in meters.
+
 A drive is a sequence of sweeps from one scanner. The scanner keeps a local journal and uploads sweeps in batches. The catalog is updated by folding each new sweep into the previous catalog. The same fold can run on the device, so the observer can show a journal that has not been uploaded yet.
 
 ## Account cryptography
@@ -400,9 +402,11 @@ A radio already stored from an earlier walk does not open another evil-twin, cha
 
 **How it works.** Ignore any sender that is not allowlisted, and ignore oversized frames. Turn the phase of the strongest subcarriers into a motion score. Calibrate an empty scene, then call presence only after the score stays well above that empty scene for several frames in a row. A sudden received-power step together with a high score is interference, not a person. Classify a present body from the rhythm of the score: a walking cadence, a faster smaller motion, a very steady emitter, or unknown when the bands overlap. Confidence is never higher than medium. Count bodies in a room from nodes whose rhythms differ. A count above the room or organization cap, or an unknown body in a room that asked to be told, is an alert. A remote-identification hit inside the site is a drone on the same roster.
 
+A site can store one local window of normal hours, with the time zone of the Mac that saved it. Empty hours, or a start that equals the end, leave that alarm off. Outside the window the expected state is no motion. The Mac app listens on every tab while it is open, once those hours are saved and at least one node address is allowed. A room alerts when presence rises from absent to present, the nodes are calibrated, the frame is not interference, and the Mac has a fix inside the site. A pet-class rise does not alert and does not open an episode. Human, robot, and unknown motion do. The sentence is movement in that room outside normal hours. It names the room and the time. Continuing motion does not send again. After the room is still, the next rise can send again. The server keeps the alert only when the site and the room belong to the account, and it writes that sentence from the stored room name.
+
 **Output.** A snapshot per room, drone hits, and alerts. Alerts may be folded into M26.
 
-**Boundaries.** This module needs nodes that are not part of the phone or the computer. The computer only listens. It does not identify a person. The current application defines the record and the listener. It does not place the roster on the main observer surface. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#csi-occupancy).
+**Boundaries.** This module needs nodes that are not part of the phone or the computer. The computer only listens. It does not identify a person. Raw channel samples stay on the Mac. The alarm record is the room, the time, the confidence, and the node ids. It is not a gait template and it does not name a person. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#csi-occupancy).
 
 ## M24. Enrichment
 

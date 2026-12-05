@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import type pg from 'pg'
-import { asOccupantAlert, asOccupantRoom, asOccupantSettings, emptySettings, type OccupantAlert, type OccupantRoom, type OccupantSettings } from '../../shared/occupancy.js'
+import { asOccupantAlert, asOccupantRoom, asOccupantSettings, acceptOccupantAlert, emptySettings, type OccupantAlert, type OccupantRoom, type OccupantSettings } from '../../shared/occupancy.js'
 import { decryptJson, encryptJson } from './crypto.js'
+import { listSites } from './defender.js'
 
 type Db = Pick<pg.Pool | pg.PoolClient, 'query'>
 
@@ -62,9 +63,13 @@ export async function listOccupantAlerts(db: Db, userId: string, siteId: string 
 
 export async function insertOccupantAlerts(db: Db, userId: string, value: unknown): Promise<number> {
   const rows = Array.isArray(value) ? value.slice(0, 20) : []
+  const rooms = await listOccupantRooms(db, userId)
+  const siteNames = new Map((await listSites(db, userId)).map((site) => [site.id, site.name]))
   let inserted = 0
   for (const item of rows) {
-    const alert = asOccupantAlert(item)
+    const parsed = asOccupantAlert(item)
+    if (!parsed) continue
+    const alert = acceptOccupantAlert(parsed, rooms, siteNames)
     if (!alert) continue
     const sealed = encryptJson(alert)
     const result = await db.query(

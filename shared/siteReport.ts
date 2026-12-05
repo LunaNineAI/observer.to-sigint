@@ -1,6 +1,7 @@
 import type { Disposition, DispositionStatus } from './disposition.js'
 import { dispositionLabel } from './disposition.js'
 import { boundaryLabel, siteDiff, type HeardBeacon, type SiteEvent, type SiteRecord } from './sites.js'
+import type { UnitSystem } from './units.js'
 import { ownedChangeText, type OwnedChange } from './ownedDiff.js'
 import { macId, sigintFence, sigintRecord, type SigintRecord } from './sigintMap.js'
 
@@ -137,7 +138,7 @@ function heardRecord(site: string, beacon: HeardBeacon, kind: 'heard' | 'not_lis
   })
 }
 
-export function siteReportMarkdown(report: SiteReport): string {
+export function siteReportMarkdown(report: SiteReport, system: UnitSystem = 'metric'): string {
   const diff = siteDiff(report.site)
   const walked = report.site.lastWalk?.walkedAt ?? 'not walked yet'
   const claimed = report.site.claims.filter((claim) => claim.bssid).length
@@ -150,7 +151,7 @@ export function siteReportMarkdown(report: SiteReport): string {
     '',
     '## Walk coverage',
     '',
-    `- Boundary: ${boundaryLabel(report.site.boundary)}`,
+    `- Boundary: ${boundaryLabel(report.site.boundary, system)}`,
     `- Last walked: ${walked}`,
     `- Claimed radios: ${claimed}`,
     `- Heard and expected: ${diff.heardAndExpected.length}`,

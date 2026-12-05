@@ -27,6 +27,7 @@ import { INCLUDED_VIEWERS, isPaidPlan, SESSION_ELSEWHERE } from '../../shared/pl
 import { clientIp } from './clientIp.js'
 import { deviceAddressRefresh } from './sessionLife.js'
 import { asAccountProfile } from '../../shared/profile.js'
+import { unitSystemFromBody } from '../../shared/units.js'
 import { anchorDraft, emptyAnchorOverlay, placedAnchor, rotatingBluetoothAddresses, solveAnchor, unsetAnchor } from '../../shared/anchor.js'
 import { mergeStationaryFixes } from '../../shared/stationary.js'
 import { requireOperatingAccount } from './access.js'
@@ -469,6 +470,7 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
       owned: await store.ownedConsentFor(user.id),
       profile: profile.profile,
       profileCompleted: profile.completed,
+      units: await store.units(user.id),
       suspended: await store.isSuspended(user.id),
     })
     return
@@ -884,14 +886,15 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     if (!paid) throw new ApiError(402, 'subscription required')
     const siteId = url.searchParams.get('id') ?? ''
     if (!UUID.test(siteId)) throw new ApiError(400, 'site id is invalid')
+    const units = await store.units(user.id)
     if (url.pathname === '/api/sites/report.pdf') {
-      const pdf = await siteReportPdfFor(store, dataUser, siteId)
+      const pdf = await siteReportPdfFor(store, dataUser, siteId, units)
       if (!pdf) throw new ApiError(404, 'site not found')
       res.setHeader('Content-Disposition', 'attachment; filename="pci-dss-11-2-1.pdf"')
       send(res, 200, pdf, 'application/pdf')
       return
     }
-    const markdown = await siteReportFor(store, dataUser, siteId)
+    const markdown = await siteReportFor(store, dataUser, siteId, units)
     if (!markdown) throw new ApiError(404, 'site not found')
     res.setHeader('Content-Disposition', 'attachment; filename="site-report.md"')
     send(res, 200, markdown, 'text/markdown; charset=utf-8')
@@ -985,6 +988,12 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     send(res, 200, saved)
     return
   }
+  if (req.method === 'POST' && url.pathname === '/api/units') {
+    const saved = await store.setUnits(user.id, unitSystemFromBody(JSON.parse(await readBody(req)) as unknown))
+    if (!saved) throw new ApiError(400, 'units are invalid')
+    send(res, 200, { units: saved })
+    return
+  }
   if (req.method === 'POST' && url.pathname === '/api/drives/delete') {
     const body = JSON.parse(await readBody(req)) as { driveId?: unknown }
     if (typeof body.driveId !== 'string' || !UUID.test(body.driveId)) throw new ApiError(400, 'drive id is invalid')
@@ -1074,7 +1083,7 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
   if (req.method === 'GET' && url.pathname === '/api/findings.zip') {
     if (!paid) throw new ApiError(402, 'subscription required')
     const siteId = await ownedSiteId(store, dataUser, url.searchParams.get('siteId'))
-    const zip = await findingsArchiveFor(store, dataUser, user.email, siteId)
+    const zip = await findingsArchiveFor(store, dataUser, user.email, siteId, await store.units(user.id))
     res.setHeader('Content-Disposition', 'attachment; filename="findings.zip"')
     send(res, 200, Buffer.from(zip), 'application/zip')
     return
@@ -1097,7 +1106,7 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
       devices: await store.siteDevices(dataUser, siteId),
       cells: await store.siteCells(dataUser, siteId),
       rooms: snapshot.rooms,
-    }, new Date().toISOString())
+    }, new Date().toISOString(), await store.units(user.id))
     res.setHeader('Content-Disposition', 'attachment; filename="digital-forensics.md"')
     send(res, 200, markdown, 'text/markdown; charset=utf-8')
     return

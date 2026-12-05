@@ -240,6 +240,9 @@ CREATE TABLE IF NOT EXISTS critical_alerts (
 ALTER TABLE users ADD COLUMN IF NOT EXISTS sessions_valid_after timestamptz;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS observation_retention_days int NOT NULL DEFAULT 90;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS review_retention_days int NOT NULL DEFAULT 365;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS unit_system text NOT NULL DEFAULT 'metric';
+ALTER TABLE users DROP CONSTRAINT IF EXISTS users_unit_system_check;
+ALTER TABLE users ADD CONSTRAINT users_unit_system_check CHECK (unit_system IN ('metric', 'imperial'));
 
 DO $$
 DECLARE

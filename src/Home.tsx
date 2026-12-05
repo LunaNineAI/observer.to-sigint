@@ -1,13 +1,15 @@
 import { AccountBar, useAccount } from './AccountBar'
 import { BrandMark } from './BrandMark'
+import { useUnitChoice } from './unitSystem'
 
 export function Home() {
   const account = useAccount()
+  const [units, setUnits] = useUnitChoice(account)
   return (
     <main className="home">
       <header>
         <BrandMark eyebrow="Legal purple team" />
-        {account && <AccountBar account={account} />}
+        {account && <AccountBar account={account} units={units} onUnits={setUnits} />}
       </header>
       <p className="lede">
         Observer.to records the wireless presence around a place you are responsible for. It is a purple-team observer: the same evidence for the people who defend a site and the people who test it. It records public beacons. It does not record anyone else's traffic.

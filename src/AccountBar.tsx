@@ -8,6 +8,7 @@ import { clearSession, sessionToken } from './session'
 import { Wardrive } from './native/drive'
 import { SignInForm } from './SignInForm'
 import { isCompEmail } from '../server/src/comp'
+import type { UnitSystem } from '../shared/units'
 
 const UPGRADE_DISMISSED = 'observer.upgrade.dismissed'
 
@@ -83,7 +84,15 @@ export function UpgradeBanner({ account }: { account: Account | null }) {
   )
 }
 
-export function AccountBar({ account: incoming }: { account: Account }) {
+export function AccountBar({
+  account: incoming,
+  units,
+  onUnits,
+}: {
+  account: Account
+  units: UnitSystem
+  onUnits: (units: UnitSystem) => void
+}) {
   const [account, setAccount] = useState(incoming)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -149,6 +158,20 @@ export function AccountBar({ account: incoming }: { account: Account }) {
     track('retention_changed', { days: saved.observationDays })
   }
 
+  async function saveUnits(next: UnitSystem) {
+    if (next === units) return
+    const previous = units
+    onUnits(next)
+    setError('')
+    try {
+      const saved = await api.setUnits(next)
+      onUnits(saved.units === 'imperial' ? 'imperial' : 'metric')
+    } catch (reason: unknown) {
+      onUnits(previous)
+      setError(reason instanceof Error ? reason.message : 'Units could not be saved')
+    }
+  }
+
   async function openPortal() {
     setBusy(true)
     setError('')
@@ -207,6 +230,13 @@ export function AccountBar({ account: incoming }: { account: Account }) {
               <option value={7}>7 days</option>
               <option value={30}>30 days</option>
               <option value={90}>90 days</option>
+            </select>
+          </label>
+          <label>
+            Units
+            <select aria-label="Units" value={units} onChange={(event) => void saveUnits(event.target.value === 'imperial' ? 'imperial' : 'metric')}>
+              <option value="metric">Metric</option>
+              <option value="imperial">Imperial</option>
             </select>
           </label>
           {sessions.length > 0 && (

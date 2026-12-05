@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { AirSweep, HeardRadio } from '../../shared/channel'
 import type { LiveNodeFrame } from '../../shared/csi'
 import {
+  alarmArmed,
   bodiesFromNodes,
   dronesFromSweep,
   emptySettings,
@@ -203,7 +204,9 @@ function LiveBoard({ onNotice }: { onNotice: (lines: string[]) => void }) {
   useEffect(() => {
     if (!org || places.length === 0) return
     const observedAt = new Date().toISOString()
-    const alerts = judgeOccupancy({ observedAt, now: new Date(), places, rooms, bodies, drones, settings })
+    const alerts = judgeOccupancy({ observedAt, now: new Date(), places, rooms, bodies, drones, settings }).filter((alert) => (
+      alert.class === 'drone' || !alarmArmed(settings.siteHours?.[alert.siteId], new Date())
+    ))
     const fresh = alerts.filter((alert) => !posted.current.has(alert.eventId))
     if (fresh.length === 0) return
     for (const alert of fresh) posted.current.add(alert.eventId)

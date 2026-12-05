@@ -10,8 +10,10 @@ import { assumeWifi } from '../shared/assumedProduct'
 import { accessPointRangeM } from '../shared/pathloss'
 import { currentBusinesses, signalOrientation, uniquePlacePin } from '../shared/nearbyBusiness'
 import { bssidMayTakePlace, type SiteRecord } from '../shared/sites'
+import { formatFixedLength, formatTenthLength, type UnitSystem } from '../shared/units'
 import { api } from './api'
 import { isDemoMode } from './demo'
+import { useUnitSystem } from './unitSystem'
 import { SignalStack } from './SignalStack'
 import type { MapState, Mobility, NetworkRecord, PlaceInfo, Room } from './types'
 
@@ -56,10 +58,6 @@ function located<T extends { bestLat: number | null; bestLon: number | null }>(i
   return items.find((item): item is Located<T> => item.bestLat != null && item.bestLon != null)
 }
 
-function formatMeters(value: number): string {
-  return (Math.round(value * 10) / 10).toString()
-}
-
 function levelLabel(map: MapState, network: NetworkRecord | null): string | null {
   const ground = gpsGround([
     { altitudeM: map.phone.altitudeM ?? null },
@@ -79,12 +77,12 @@ function levelLabel(map: MapState, network: NetworkRecord | null): string | null
   return floorLabel(plottedHeight(point, ground))
 }
 
-export function plotNote(plot: { fix: RadioFix | null; distanceM: number | null; anchored: boolean; moving?: boolean } | null): string | null {
+export function plotNote(plot: { fix: RadioFix | null; distanceM: number | null; anchored: boolean; moving?: boolean } | null, system: UnitSystem = 'metric'): string | null {
   if (!plot) return null
   if (plot.anchored) return 'Pinned location of the joined network.'
   if (plot.moving) return 'Last place this radio was heard.'
-  if (plot.fix) return `Estimate within ${formatMeters(plot.fix.radiusM)} m.`
-  if (plot.distanceM != null) return `About ${formatMeters(plot.distanceM)} m from this device.`
+  if (plot.fix) return `Estimate within ${formatTenthLength(plot.fix.radiusM, system)}.`
+  if (plot.distanceM != null) return `About ${formatTenthLength(plot.distanceM, system)} from this device.`
   return null
 }
 
@@ -127,7 +125,7 @@ export function advertiserPlot(map: MapState, advertiser: MapState['advertisers'
   return { lat: spot.lat, lon: spot.lon, fix, distanceM, anchored: false, moving: false }
 }
 
-function pinForCard(map: MapState, pinKey: string, mobility: Mobility = 'static'): PinTarget | null {
+function pinForCard(map: MapState, pinKey: string, mobility: Mobility = 'static', system: UnitSystem = 'metric'): PinTarget | null {
   if (pinKey === 'phone') {
     if (map.phone.lat == null || map.phone.lon == null) return null
     return {
@@ -187,13 +185,13 @@ function pinForCard(map: MapState, pinKey: string, mobility: Mobility = 'static'
     ssids: ap.ssids.length > 0 ? ap.ssids : ['Hidden'],
     bestRssi: ap.best.bestRssi,
     lastSeen: ap.networks.map((network) => network.lastSeen).sort().at(-1) ?? null,
-    estimate: plotNote(plot),
+    estimate: plotNote(plot, system),
   }
 }
 
-function withRooms(signals: SignalRow[], rooms: Room[]): SignalRow[] {
+function withRooms(signals: SignalRow[], rooms: Room[], system: UnitSystem): SignalRow[] {
   const merged = [...signals]
-  for (const signal of rooms.flatMap(roomSignals)) {
+  for (const signal of rooms.flatMap((room) => roomSignals(room, system))) {
     if (signal.kind === 'gps' && merged.some((row) => row.kind === 'gps')) continue
     if (merged.some((row) => row.kind === signal.kind && row.title === signal.title && row.detail === signal.detail)) continue
     merged.push(signal)
@@ -235,6 +233,7 @@ export function RadioDetail({
   quietFacts?: { firstSeen: string | null; lastSeen: string | null; heard: number; marks: { tag: string; detail: string }[] } | null
 }) {
   const demo = isDemoMode()
+  const system = useUnitSystem()
   const [card, setCard] = useState<PlaceCard | null>(null)
   const [busy, setBusy] = useState(false)
   const remembered = useRef(new Map<string, PlaceInfo>())
@@ -253,9 +252,10 @@ export function RadioDetail({
         phone: map.phone,
         accessPoints: map.accessPoints,
         advertisers: map.advertisers,
+        system,
       })
       : []),
-    [map],
+    [map, system],
   )
   const roomsByAp = useMemo(() => {
     const byAp = new Map<string, Room[]>()
@@ -270,7 +270,7 @@ export function RadioDetail({
 
   function targetFor(key: string): PinTarget | null {
     if (!map) return null
-    const target = pinForCard(map, key, mobility)
+    const target = pinForCard(map, key, mobility, system)
     const ap = map.accessPoints.find((item) => item.id === key)
     if (target && ap) {
       const names = ap.networks.flatMap((network) => (network.hidden || !network.ssid ? [] : [network.ssid]))
@@ -285,7 +285,7 @@ export function RadioDetail({
           lat: venue?.lat ?? target.lat,
           lon: venue?.lon ?? target.lon,
           level: venue ? null : target.level,
-          estimate: reach != null ? `About ${formatMeters(reach)} m from this device.` : target.estimate,
+          estimate: reach != null ? `About ${formatTenthLength(reach, system)} from this device.` : target.estimate,
         }
       }
     }
@@ -414,15 +414,15 @@ export function RadioDetail({
   const pickedRoom = map?.rooms.find((room) => room.id === pinKey) ?? null
   const pickedStack = pinKey ? stackFor(stacks, pinKey) : null
   const pickedSignals: SignalRow[] = pickedRoom
-    ? roomSignals(pickedRoom)
-    : withRooms(pickedStack?.signals ?? [], pickedStack?.keys.flatMap((key) => roomsByAp.get(key) ?? []) ?? [])
+    ? roomSignals(pickedRoom, system)
+    : withRooms(pickedStack?.signals ?? [], pickedStack?.keys.flatMap((key) => roomsByAp.get(key) ?? []) ?? [], system)
   const pickedId = pickedRoom?.id ?? pickedStack?.id ?? pinKey ?? ''
   const pickedFallback = pickedRoom?.originLabel
     ?? (pickedStack ? nameForGroup(pickedStack.labelIds, pickedStack.label) : null)
     ?? card?.title
     ?? 'Selection'
   const pickedAdvertiser = map?.advertisers.find((item) => pinKey != null && sameAdvertiser(item.id, pinKey)) ?? null
-  const advertiserNote = map && pickedAdvertiser ? plotNote(advertiserPlot(map, pickedAdvertiser, mobility)) : null
+  const advertiserNote = map && pickedAdvertiser ? plotNote(advertiserPlot(map, pickedAdvertiser, mobility), system) : null
   const pickedLoad = channelLoadText(map?.networks.find((network) => pickedStack?.keys.includes(network.bssid)))
   const placeLine = [card?.place?.country, card?.place?.region, card?.place?.locality, card?.place?.postal].filter(Boolean).join(' · ')
   const orientation = signalOrientation({
@@ -471,7 +471,7 @@ export function RadioDetail({
               {placeLine && <p>{placeLine}</p>}
               <p>{card.place.address}</p>
               <p>Cross streets: {card.place.crossStreets.length > 0 ? card.place.crossStreets.join(' and ') : 'None found'}</p>
-              {card.place.elevationM != null && <p>Ground elevation {card.place.elevationM.toFixed(1)} m (Open-Meteo)</p>}
+              {card.place.elevationM != null && <p>Ground elevation {formatFixedLength(card.place.elevationM, system)} (Open-Meteo)</p>}
             </>
           )}
           {postalLabel(card.postalCodes) && <p>{postalLabel(card.postalCodes)}</p>}

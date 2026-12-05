@@ -3,6 +3,7 @@ import { catalogBundleCsv } from './csv.js'
 import { gpsGround, plottedHeight } from './height.js'
 import { sigintFence, sigintRecord, type SigintRecord } from './sigintMap.js'
 import type { CellRecord, DeviceEnrichment, DeviceRecord, NetworkRecord, Room } from './types.js'
+import { formatFixedLength, formatRawLength, type UnitSystem } from './units.js'
 
 export interface CatalogExtras {
   devices?: DeviceRecord[]
@@ -95,7 +96,7 @@ function deviceBlock(device: DeviceRecord): string {
   ].join('\n')
 }
 
-function cellBlock(cell: CellRecord): string {
+function cellBlock(cell: CellRecord, system: UnitSystem): string {
   return [
     `### ${cell.key}`,
     '',
@@ -109,19 +110,19 @@ function cellBlock(cell: CellRecord): string {
     field('Best RSSI', `${cell.bestRssi} dBm`),
     field('Heard coordinates', coordinates(cell.bestLat, cell.bestLon)),
     field('Site coordinates', coordinates(cell.siteLat, cell.siteLon)),
-    field('Site error', cell.siteErrorM == null ? null : `${cell.siteErrorM} m`),
+    field('Site error', cell.siteErrorM == null ? null : formatRawLength(cell.siteErrorM, system)),
   ].join('\n')
 }
 
-function roomBlock(room: Room): string {
+function roomBlock(room: Room, system: UnitSystem): string {
   return [
     `### ${room.id}`,
     '',
     field('Origin', room.originKind),
     field('Label', room.originLabel),
-    field('Radius', `${room.radiusM.toFixed(1)} m`),
-    field('Width', `${room.widthM.toFixed(1)} m`),
-    field('Depth', `${room.depthM.toFixed(1)} m`),
+    field('Radius', formatFixedLength(room.radiusM, system)),
+    field('Width', formatFixedLength(room.widthM, system)),
+    field('Depth', formatFixedLength(room.depthM, system)),
     field('Confidence', room.confidence),
     field('Members', room.members.map((member) => member.label).join(', ')),
   ].join('\n')
@@ -208,6 +209,7 @@ export async function catalogForensicsMarkdown(
   records: NetworkRecord[],
   extras: CatalogExtras = {},
   generatedAt: string,
+  system: UnitSystem = 'metric',
 ): Promise<string> {
   const devices = extras.devices ?? []
   const cells = extras.cells ?? []
@@ -246,9 +248,9 @@ export async function catalogForensicsMarkdown(
     '',
     section('Bluetooth', devices.map((device) => deviceBlock(device))),
     '',
-    section('Cell', cells.map((cell) => cellBlock(cell))),
+    section('Cell', cells.map((cell) => cellBlock(cell, system))),
     '',
-    section('Rooms', rooms.map((room) => roomBlock(room))),
+    section('Rooms', rooms.map((room) => roomBlock(room, system))),
     '',
     '## Limits',
     '',

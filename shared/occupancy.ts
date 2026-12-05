@@ -27,11 +27,16 @@ export interface OccupantRoom {
   hours: RosterHours | null
 }
 
+export interface SiteAlarmHours extends RosterHours {
+  timeZone: string
+}
+
 export interface OccupantSettings {
   ouis: string[]
   names: string[]
   siteCaps: Record<string, ClassRoster>
   orgCap: ClassRoster | null
+  siteHours: Record<string, SiteAlarmHours>
 }
 
 export interface BodySnapshot {
@@ -100,7 +105,7 @@ export function emptyRoster(): ClassRoster {
 }
 
 export function emptySettings(): OccupantSettings {
-  return { ouis: [], names: [], siteCaps: {}, orgCap: null }
+  return { ouis: [], names: [], siteCaps: {}, orgCap: null, siteHours: {} }
 }
 
 export interface NodeMotion {
@@ -222,6 +227,139 @@ export function hoursOpen(hours: RosterHours | null, now: Date): boolean {
   if (hours.startMinute === hours.endMinute) return true
   if (hours.startMinute < hours.endMinute) return minute >= hours.startMinute && minute < hours.endMinute
   return minute >= hours.startMinute || minute < hours.endMinute
+}
+
+const ZONE_NAME = /^[A-Za-z0-9_+-]{1,64}(?:\/[A-Za-z0-9_+-]{1,64}){0,2}$/
+
+export function validTimeZone(zone: string): boolean {
+  if (!ZONE_NAME.test(zone)) return false
+  try {
+    Intl.DateTimeFormat('en-US', { timeZone: zone }).format(0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function localMinute(now: Date, timeZone: string): number | null {
+  if (!validTimeZone(timeZone)) return null
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(now)
+  const hour = Number(parts.find((part) => part.type === 'hour')?.value)
+  const minute = Number(parts.find((part) => part.type === 'minute')?.value)
+  if (!Number.isInteger(hour) || !Number.isInteger(minute) || minute < 0 || minute > 59) return null
+  const normalized = hour === 24 ? 0 : hour
+  if (normalized < 0 || normalized > 23) return null
+  return normalized * 60 + minute
+}
+
+export function alarmArmed(hours: SiteAlarmHours | null | undefined, now: Date): boolean {
+  if (!hours || hours.startMinute === hours.endMinute) return false
+  const minute = localMinute(now, hours.timeZone)
+  if (minute == null) return false
+  if (hours.startMinute < hours.endMinute) return minute < hours.startMinute || minute >= hours.endMinute
+  return minute < hours.startMinute && minute >= hours.endMinute
+}
+
+export function movementDetail(roomName: string): string {
+  const name = roomName.replace(/\s+/g, ' ').trim().slice(0, 80) || 'room'
+  return `Movement in the ${name} outside normal hours.`
+}
+
+export function motionEventId(siteId: string, roomId: string, observedAt: string): string {
+  return `${siteId}:${roomId}:motion:${observedAt.slice(0, 16)}`
+}
+
+export function judgeMotionAlarm(input: {
+  observedAt: string
+  now: Date
+  places: readonly OccupantPlace[]
+  rooms: readonly OccupantRoom[]
+  bodies: readonly BodySnapshot[]
+  settings: OccupantSettings
+  macSiteId: string | null
+  presence: Readonly<Record<string, boolean>>
+}): { alerts: OccupantAlert[]; presence: Record<string, boolean> } {
+  if (!input.macSiteId) return { alerts: [], presence: { ...input.presence } }
+  const place = input.places.find((item) => item.siteId === input.macSiteId)
+  const armed = place != null && alarmArmed(input.settings.siteHours[input.macSiteId], input.now)
+  const presence = { ...input.presence }
+  const alerts: OccupantAlert[] = []
+  for (const room of input.rooms) {
+    if (room.siteId !== input.macSiteId) continue
+    const state = roomAlarmState(input.bodies, room.id)
+    if (state === 'hold') continue
+    if (state === 'clear') {
+      presence[room.id] = false
+      continue
+    }
+    const was = input.presence[room.id] === true
+    presence[room.id] = true
+    if (was || !armed || !place) continue
+    const body = input.bodies.find((item) => item.roomId === room.id && item.calibrated && !item.interference && item.count >= 1 && item.class !== 'pet')
+    if (!body) continue
+    alerts.push(motionAlert(place, room, body, input.observedAt))
+  }
+  return { alerts, presence }
+}
+
+export function acceptOccupantAlert(
+  alert: OccupantAlert,
+  rooms: readonly OccupantRoom[],
+  siteNames: ReadonlyMap<string, string>,
+): OccupantAlert | null {
+  const siteName = siteNames.get(alert.siteId)?.replace(/\s+/g, ' ').trim().slice(0, 80)
+  if (!siteName) return null
+  const named = { ...alert, siteName }
+  const motion = named.roomId != null && named.eventId === motionEventId(named.siteId, named.roomId, named.observedAt)
+  if (motion) {
+    if (named.class === 'pet' || named.class === 'drone') return null
+    const room = rooms.find((item) => item.id === named.roomId && item.siteId === named.siteId)
+    if (!room) return null
+    return { ...named, roomName: room.name, detail: movementDetail(room.name) }
+  }
+  if (named.roomId && !rooms.some((item) => item.id === named.roomId && item.siteId === named.siteId)) return null
+  const detail = named.detail.replace(/\s+/g, ' ').trim()
+  if (!detail) return null
+  return { ...named, detail }
+}
+
+function roomAlarmState(bodies: readonly BodySnapshot[], roomId: string): 'alarm' | 'clear' | 'hold' {
+  const mine = bodies.filter((body) => body.roomId === roomId)
+  const usable = mine.filter((body) => body.calibrated && !body.interference)
+  if (usable.some((body) => body.count >= 1 && body.class !== 'pet')) return 'alarm'
+  if (usable.length > 0 || mine.length === 0) return 'clear'
+  return 'hold'
+}
+
+function motionAlert(place: OccupantPlace, room: OccupantRoom, body: BodySnapshot, observedAt: string): OccupantAlert {
+  return {
+    eventId: motionEventId(place.siteId, room.id, observedAt),
+    orgId: place.orgId,
+    orgName: place.orgName,
+    siteId: place.siteId,
+    siteName: place.siteName,
+    roomId: room.id,
+    roomName: room.name,
+    class: body.class,
+    count: body.count,
+    expected: 0,
+    confidence: body.confidence,
+    nodeIds: body.nodeIds.slice(0, 16),
+    evidence: 'MEASURED',
+    observedAt,
+    detail: movementDetail(room.name),
+    channel: null,
+    widthMhz: null,
+    aircraftId: null,
+    lat: null,
+    lon: null,
+    heardAtMac: false,
+  }
 }
 
 export function judgeOccupancy(input: {
@@ -368,6 +506,7 @@ export function asOccupantSettings(value: unknown): OccupantSettings {
     names: stringList(row.names, 32, 40),
     siteCaps,
     orgCap: asRoster(row.orgCap),
+    siteHours: asSiteHours(row.siteHours),
   }
 }
 
@@ -563,6 +702,20 @@ function asRoster(value: unknown): ClassRoster | null {
     roster[key] = count
   }
   return roster
+}
+
+function asSiteHours(value: unknown): Record<string, SiteAlarmHours> {
+  if (!value || typeof value !== 'object') return {}
+  const hours: Record<string, SiteAlarmHours> = {}
+  for (const [siteId, row] of Object.entries(value).slice(0, 32)) {
+    if (!/^[0-9a-f-]{36}$/i.test(siteId)) continue
+    if (!row || typeof row !== 'object') continue
+    const parsed = asHours(row)
+    const zone = (row as { timeZone?: unknown }).timeZone
+    if (!parsed || typeof zone !== 'string' || !validTimeZone(zone)) continue
+    hours[siteId] = { startMinute: parsed.startMinute, endMinute: parsed.endMinute, timeZone: zone }
+  }
+  return hours
 }
 
 function asHours(value: unknown): RosterHours | null {

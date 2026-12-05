@@ -1102,6 +1102,16 @@ function registerIpc(): void {
     return { ok: true }
   })
   ipcMain.handle('occupancy:status', async () => ({ listening: csi.listening(), allow: readOccupancyPrefs().allow }))
+  ipcMain.handle('occupancy:notify', async (_event, options: { title?: unknown; body?: unknown }) => {
+    const title = typeof options?.title === 'string' ? options.title.replace(/\s+/g, ' ').trim().slice(0, 80) : ''
+    const body = typeof options?.body === 'string' ? options.body.replace(/\s+/g, ' ').trim().slice(0, 180) : ''
+    if (!title || !body) return
+    try {
+      new Notification({ title, body }).show()
+    } catch {
+      // A desktop notification is local and optional.
+    }
+  })
   ipcMain.handle('wardrive:prompt-location', () => {
     focusObserver()
     scanner?.promptLocation()

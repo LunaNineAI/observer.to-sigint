@@ -64,8 +64,11 @@ import {
   saveLabels,
   saveQuestion,
   saveRetention,
+  saveUnits,
   tombstoneSet,
+  unitsFor,
 } from './archive.js'
+import { parseUnitSystem } from '../../shared/units.js'
 import { lookupPlaceParts, type PlaceParts } from './geocode.js'
 import { readScore } from './scores.js'
 import {
@@ -2020,6 +2023,17 @@ export class Store {
     if (!window) return null
     await saveRetention(this.db, userId, window)
     return retentionFor(this.db, userId)
+  }
+
+  async units(userId: string) {
+    return unitsFor(this.db, userId)
+  }
+
+  async setUnits(userId: string, system: unknown) {
+    const parsed = parseUnitSystem(system)
+    if (!parsed) return null
+    await saveUnits(this.db, userId, parsed)
+    return parsed
   }
 
   async prune() {

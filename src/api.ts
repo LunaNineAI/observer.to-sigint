@@ -12,6 +12,7 @@ import type { SiteDraft, SiteRecord } from '../shared/sites'
 import type { AccountScore } from '../shared/score'
 import type { TrackFix } from '../shared/replay'
 import type { AccountProfile } from '../shared/profile'
+import type { UnitSystem } from '../shared/units'
 import type { AnchorDraft, StoredAnchor } from '../shared/anchor'
 import type { BuildingFootprint } from '../shared/building'
 import type { EnrichmentQueueStatus, MapState, NetworkRecord, OpenRow, PlaceInfo, RangeSnapshot } from './types'
@@ -48,6 +49,7 @@ export interface Account {
   }
   profile: AccountProfile | null
   profileCompleted: boolean
+  units: UnitSystem
   suspended?: boolean
   owned?: OwnedConsent
 }
@@ -423,6 +425,8 @@ export const api = {
     request('/api/retention').then((response) => response.json()),
   setRetention: async (observationDays: number): Promise<{ observationDays: number; reviewDays: number }> =>
     request('/api/retention', { method: 'POST', body: JSON.stringify({ observationDays }) }).then((response) => response.json()),
+  setUnits: async (system: UnitSystem): Promise<{ units: UnitSystem }> =>
+    request('/api/units', { method: 'POST', body: JSON.stringify({ system }) }).then((response) => response.json()),
   deleteDrive: (driveId: string): Promise<void> =>
     request('/api/drives/delete', { method: 'POST', body: JSON.stringify({ driveId }) }).then(() => undefined),
   deleteRadio: (bssid: string): Promise<void> =>

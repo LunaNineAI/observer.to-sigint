@@ -14,6 +14,8 @@ import { track } from '../analytics'
 import { operableWorkspaces, storedWorkspaceId, writeWorkspace } from '../workspace'
 import { emptySiteAddressInput, siteAddressFromInput, SiteAddressFields, type SiteAddressInput } from './SiteAddressFields'
 import { LOCATION_UNAVAILABLE, SitePinEditor, useFreshSitePin } from './SitePinMap'
+import { RadiusField } from '../RadiusField'
+import { useUnitSystem } from '../unitSystem'
 
 export function SiteLaunch({
   account,
@@ -22,6 +24,7 @@ export function SiteLaunch({
   account: Account
   onConfirmed: (site: SiteRecord, orgId: string) => Promise<void>
 }) {
+  const system = useUnitSystem()
   const workspaces = operableWorkspaces(account.workspaces)
   const listed = workspaces.length > 0
     ? workspaces
@@ -156,7 +159,7 @@ export function SiteLaunch({
       )}
       {site && !creating && (
         <div>
-          <p>{site.floor == null ? 'Floor not set.' : `Floor ${site.floor}.`} {site.address ? `${siteAddressLabel(site.address)}.` : 'Address not set.'} {boundaryLabel(site.boundary)}.</p>
+          <p>{site.floor == null ? 'Floor not set.' : `Floor ${site.floor}.`} {site.address ? `${siteAddressLabel(site.address)}.` : 'Address not set.'} {boundaryLabel(site.boundary, system)}.</p>
           {site.floor == null && (
             <label>
               Floor
@@ -192,17 +195,7 @@ export function SiteLaunch({
             />
           </label>
           <SiteAddressFields value={address} onChange={setAddress} />
-          <label>
-            Radius
-            <input
-              aria-label="Site radius in meters"
-              type="number"
-              min={MIN_SITE_RADIUS_M}
-              max={MAX_SITE_RADIUS_M}
-              value={radiusM}
-              onChange={(event) => setRadiusM(Number(event.target.value))}
-            />
-          </label>
+          <RadiusField meters={radiusM} onMeters={setRadiusM} />
           <SitePinEditor
             pin={pin}
             radiusM={radiusM}

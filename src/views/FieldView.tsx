@@ -19,6 +19,7 @@ import {
   type MotionFilter,
 } from '../../shared/mobility'
 import { titleProgress, type AccountScore } from '../../shared/score'
+import { formatDistance, formatFixedLength } from '../../shared/units'
 import type { TrackFix } from '../../shared/replay'
 import { FIELD_LABEL_MAX_PX, placeFieldLabels, type FieldLabelPlacement, type FieldMarker } from '../../shared/labelLayout'
 import { activeDevice, blendedDevice, joinedRssi, PHONE_ID } from '../../shared/rangeLayout'
@@ -28,6 +29,7 @@ import { eastNorthMeters } from '../../shared/height'
 import { SELECTED_COLOR, SIGNAL_COLORS, type SignalKind } from '../../shared/sources'
 import { earliestSeen, latestSeen, quietLabel } from '../../shared/seen'
 import { currentBusinesses, uniquePlacePin } from '../../shared/nearbyBusiness'
+import { useUnitSystem } from '../unitSystem'
 import { accessPointReachM, rangeDrawPoint, separatePicture } from '../../shared/stationary'
 import { beyondLocalFrame, layoutVolume, radioPoint, type VolumeLayout, type VolumeMarkInput, type VolumeRadio, type VolumeRoom, type VolumeRoomInput, type VolumeSphere } from '../../shared/volume'
 import type { TravelKind, TravelSample } from '../../shared/travel'
@@ -452,13 +454,8 @@ function trackFromFixes(fixes: TrackFix[]): TravelSample[] {
   }))
 }
 
-function distanceText(meters: number): string {
-  const value = Number.isFinite(meters) ? meters : 0
-  if (value < 1000) return `${Math.round(value)} m`
-  return `${(value / 1000).toFixed(1)} km`
-}
-
 function ScoreStrip({ score, demo, note }: { score: AccountScore | null; demo: boolean; note: string }) {
+  const system = useUnitSystem()
   if (demo) return <p className="score-strip">Demo keeps no score.</p>
   if (note) return <p className="score-strip">{note}</p>
   if (!score) return null
@@ -480,7 +477,7 @@ function ScoreStrip({ score, demo, note }: { score: AccountScore | null; demo: b
         <span style={{ width: `${Math.round(titleProgress(score.points) * 100)}%` }} />
       </div>
       <p className="score-distances">
-        Walk {distanceText(score.walkM)} · Drive {distanceText(score.driveM)} · Fly {distanceText(score.flyM)}
+        Walk {formatDistance(score.walkM, system)} · Drive {formatDistance(score.driveM, system)} · Fly {formatDistance(score.flyM, system)}
       </p>
       {score.hourPoints > 0 && (
         <p className="score-hour">
@@ -1264,6 +1261,7 @@ export const FieldView = memo(function FieldView({
 }) {
   const samples = history ?? NO_HISTORY
   const demo = isDemoMode()
+  const system = useUnitSystem()
   const host = useRef<HTMLDivElement>(null)
   const graphHost = useRef<HTMLDivElement>(null)
   const labelHost = useRef<HTMLDivElement>(null)
@@ -1914,7 +1912,7 @@ export const FieldView = memo(function FieldView({
               <aside className="field-card" data-search-id={picked.id}>
                 <h3>{title}</h3>
                 <p>{picked.kind === 'bluetooth' ? 'Bluetooth' : picked.kind === 'cell' ? 'Cell' : picked.security} · {picked.rssi} dBm{picked.floor != null && !pickedVenue ? ` · Floor ${picked.floor}` : ''} · {pickedMobility === 'moving' ? 'Moving' : pickedMobility === 'static' ? 'Static' : 'Unclassified'}</p>
-                <p>{(pickedEntry?.reachM ?? picked.radiusM).toFixed(1)} m reach</p>
+                <p>{formatFixedLength(pickedEntry?.reachM ?? picked.radiusM, system)} reach</p>
                 {pickedEntry && !pickedEntry.broadcasting && pickedEntry.firstSeen && <p>First seen {new Date(pickedEntry.firstSeen).toLocaleString()}</p>}
                 {pickedEntry?.lastSeen && <p>Last seen {new Date(pickedEntry.lastSeen).toLocaleString()}</p>}
                 {pickedEntry && !pickedEntry.broadcasting && pickedEntry.seenCount > 0 && <p>Heard {pickedEntry.seenCount} time{pickedEntry.seenCount === 1 ? '' : 's'}</p>}

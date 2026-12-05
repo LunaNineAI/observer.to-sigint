@@ -2,31 +2,32 @@ import { groupAccessPoints, groupAdvertisers } from '../../shared/accessPoints.j
 import { dispositionOpen } from '../../shared/disposition.js'
 import type { Disposition } from '../../shared/disposition.js'
 import { DEFAULT_ALERT_KINDS, CRITICAL_DAILY_CAP, pciReportText, type RadioFingerprint } from '../../shared/pciReport.js'
+import { formatSpan, type UnitSystem } from '../../shared/units.js'
 import { openBeacons, siteReportMarkdown, type SiteReport } from '../../shared/siteReport.js'
 import type { SiteRecord } from '../../shared/sites.js'
 import type { DeviceRecord, NetworkRecord } from './types.js'
 import { renderPciPdf } from './pciPdf.js'
 import type { Store } from './store.js'
 
-export async function siteReportFor(store: Store, userId: string, siteId: string): Promise<string | null> {
-  const loaded = await loadSiteReport(store, userId, siteId)
+export async function siteReportFor(store: Store, userId: string, siteId: string, system: UnitSystem = 'metric'): Promise<string | null> {
+  const loaded = await loadSiteReport(store, userId, siteId, system)
   if (!loaded) return null
-  return siteReportMarkdown(loaded.report)
+  return siteReportMarkdown(loaded.report, system)
 }
 
-export async function siteReportPdfFor(store: Store, userId: string, siteId: string): Promise<Buffer | null> {
-  const loaded = await loadSiteReport(store, userId, siteId)
+export async function siteReportPdfFor(store: Store, userId: string, siteId: string, system: UnitSystem = 'metric'): Promise<Buffer | null> {
+  const loaded = await loadSiteReport(store, userId, siteId, system)
   if (!loaded) return null
   const destinations = await store.destinationSummary(userId)
   const text = pciReportText(loaded.report, {
     kinds: DEFAULT_ALERT_KINDS,
     destinations: destinations.map((item) => item.kind),
     dailyCap: CRITICAL_DAILY_CAP,
-  }, loaded.fingerprints)
+  }, loaded.fingerprints, system)
   return renderPciPdf(text.split('\n\n'))
 }
 
-async function loadSiteReport(store: Store, userId: string, siteId: string): Promise<{ report: SiteReport; fingerprints: RadioFingerprint[] } | null> {
+async function loadSiteReport(store: Store, userId: string, siteId: string, system: UnitSystem = 'metric'): Promise<{ report: SiteReport; fingerprints: RadioFingerprint[] } | null> {
   const site = (await store.sites(userId)).find((item) => item.id === siteId)
   if (!site) return null
   const [networks, devices, dispositions, ownedChanges] = await Promise.all([
@@ -37,16 +38,16 @@ async function loadSiteReport(store: Store, userId: string, siteId: string): Pro
   ])
   return {
     report: assembleReport(site, networks, devices, dispositions, ownedChanges),
-    fingerprints: fingerprintsFor(site, networks),
+    fingerprints: fingerprintsFor(site, networks, system),
   }
 }
 
-function fingerprintsFor(site: SiteRecord, networks: NetworkRecord[]): RadioFingerprint[] {
+function fingerprintsFor(site: SiteRecord, networks: NetworkRecord[], system: UnitSystem): RadioFingerprint[] {
   const byBssid = new Map(networks.map((network) => [network.bssid.toLowerCase(), network]))
   return (site.radios ?? []).map((radio) => {
     const network = byBssid.get(radio.bssid)
     const area = radio.area
-      ? `Approximate area from the walks, radius ${Math.round(radio.area.radiusM)} m. Transmit power is unknown.`
+      ? `Approximate area from the walks, radius ${formatSpan(radio.area.radiusM, system)}. Transmit power is unknown.`
       : null
     return {
       ssid: radio.ssid,

@@ -1,5 +1,6 @@
 import { SAME_PLACE_M, sameRouter } from './accessPoints.js'
 import { haversineMeters } from './geo.js'
+import { formatSpan, type UnitSystem } from './units.js'
 import { asNearbyBusinessList, type NearbyBusinessList } from './nearbyBusiness.js'
 import { isUnitedStates, stateCode, zipCode } from './places.js'
 import type { SecurityLabel } from './types.js'
@@ -398,8 +399,8 @@ export function siteFindings(site: SiteRecord, diff: SiteDiff = siteDiff(site)):
   return findings
 }
 
-export function boundaryLabel(boundary: SiteBoundary): string {
-  if (boundary.kind === 'radius') return `Radius ${Math.round(boundary.radiusM)} m`
+export function boundaryLabel(boundary: SiteBoundary, system: UnitSystem = 'metric'): string {
+  if (boundary.kind === 'radius') return `Radius ${formatSpan(boundary.radiusM, system)}`
   return `Walk of ${boundary.points.length} point${boundary.points.length === 1 ? '' : 's'}`
 }
 

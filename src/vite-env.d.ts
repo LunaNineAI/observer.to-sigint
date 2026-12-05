@@ -42,6 +42,7 @@ interface MacOccupancyBridge {
   setAllow(options: { allow: string[] }): Promise<{ allow: string[] }>
   calibrate(options: { nodeId: number }): Promise<{ ok: boolean }>
   status(): Promise<{ listening: boolean; allow: string[] }>
+  notify(options: { title: string; body: string }): Promise<void>
   addListener(eventName: 'node' | 'sweep', listener: (payload: unknown) => void): Promise<{ remove: () => Promise<void> }>
 }
 

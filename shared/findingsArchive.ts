@@ -10,6 +10,7 @@ import type { WeeklyReview } from './review.js'
 import { macId, SIGINT_SCHEMA, sigintFence, sigintRecord, type SigintRecord } from './sigintMap.js'
 import { openBeacons, siteReportMarkdown, siteReportRecords, type SiteReport } from './siteReport.js'
 import { reviewSiteEvents, siteFindings, type SiteRecord } from './sites.js'
+import type { UnitSystem } from './units.js'
 import type { CellRecord, DeviceEnrichment, DeviceRecord, NetworkRecord, OpenRow, Room } from './types.js'
 
 export interface FindingsArchiveInput {
@@ -28,6 +29,7 @@ export interface FindingsArchiveInput {
   findingLog?: LoggedFinding[]
   readings?: CompactScan[]
   hidden?: (id: string) => boolean
+  units?: UnitSystem
 }
 
 interface ArchiveFile {
@@ -43,6 +45,7 @@ export async function findingsArchive(input: FindingsArchiveInput): Promise<Uint
   const devices = (input.devices ?? []).filter((device) => keep(device.address, hidden))
   const cells = input.cells ?? []
   const rooms = input.rooms ?? []
+  const system = input.units ?? 'metric'
   const sites = (input.sites ?? []).map((site) => visibleSite(site, hidden))
   const dispositions = input.dispositions ?? []
   const ownedChanges = input.ownedChanges ?? []
@@ -90,7 +93,7 @@ export async function findingsArchive(input: FindingsArchiveInput): Promise<Uint
       path: claim('radios.md', used),
       kind: 'catalog',
       records: catalogSigintRecords(networks, { devices, cells, rooms }).length,
-      text: await catalogForensicsMarkdown(networks, { devices, cells, rooms }, input.generatedAt),
+      text: await catalogForensicsMarkdown(networks, { devices, cells, rooms }, input.generatedAt, system),
     },
     mapped('open-networks.md', 'Open networks', 'open_networks', input.generatedAt, opened.records, opened.lines, used),
     mapped('high-risk.md', 'High risk from public research', 'high_risk', input.generatedAt, risk.records, risk.lines, used),
@@ -105,7 +108,7 @@ export async function findingsArchive(input: FindingsArchiveInput): Promise<Uint
       path: claim(siteFileName(site), used),
       kind: 'site_report',
       records: siteReportRecords(report).length,
-      text: siteReportMarkdown(report),
+      text: siteReportMarkdown(report, system),
     })
   }
   for (const review of input.reviews ?? []) {

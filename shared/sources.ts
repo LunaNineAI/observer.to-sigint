@@ -8,6 +8,7 @@ import {
 } from './accessPoints.js'
 import { channelLoadText } from './qbss.js'
 import type { CellRecord, DeviceEnrichment, DeviceRecord, Fix, MotionTrack, NetworkRecord, Room } from './types.js'
+import { formatCounted, formatSpan, formatSpeed, type UnitSystem } from './units.js'
 
 export type SignalKind = 'wifi' | 'bluetooth' | 'gps' | 'cell'
 
@@ -114,7 +115,9 @@ export function stackSignals(input: {
   phone: Fix | null
   accessPoints?: AccessPoint<StackNetwork>[]
   advertisers?: AdvertiserGroup<StackDevice>[]
+  system?: UnitSystem
 }): StackedDevice[] {
+  const system = input.system ?? 'metric'
   const units: StackUnit[] = []
   for (const ap of input.accessPoints ?? groupAccessPoints(input.networks)) {
     const signals = ap.networks.map((network): SignalRow => ({
@@ -183,7 +186,7 @@ export function stackSignals(input: {
       signals.push({
         kind,
         title: 'This device',
-        detail: speed == null ? 'Heard on this device' : `${speed.toFixed(1)} m/s`,
+        detail: speed == null ? 'Heard on this device' : formatSpeed(speed, system, 1),
       })
     }
     addGps(signals, coords(input.phone.lat, input.phone.lon))
@@ -244,13 +247,13 @@ export function stackSignals(input: {
   }).sort((a, b) => a.label.localeCompare(b.label) || a.id.localeCompare(b.id))
 }
 
-export function roomSignals(room: Room): SignalRow[] {
+export function roomSignals(room: Room, system: UnitSystem = 'metric'): SignalRow[] {
   const signals: SignalRow[] = []
   if (!(room.originKind === 'bluetooth' && room.members.length > 0)) {
     signals.push({
       kind: room.originKind,
       title: room.originLabel,
-      detail: `${Math.round(room.radiusM)} m radius`,
+      detail: `${formatSpan(room.radiusM, system)} radius`,
     })
   }
   const unnamed = room.members.filter((member) => member.label === member.id)
@@ -260,7 +263,7 @@ export function roomSignals(room: Room): SignalRow[] {
     signals.push({
       kind: 'bluetooth',
       title: member.label,
-      detail: member.distanceM == null ? member.kind : `${member.distanceM.toFixed(0)} m`,
+      detail: member.distanceM == null ? member.kind : formatCounted(member.distanceM, system),
     })
   }
   if (unnamed.length > 0) {
@@ -276,8 +279,8 @@ export function roomSignals(room: Room): SignalRow[] {
   return signals
 }
 
-export function moverSignals(mover: MotionTrack): SignalRow[] {
-  const speed = mover.speedMps == null ? mover.kind : `${mover.kind} · ${mover.speedMps.toFixed(1)} m/s`
+export function moverSignals(mover: MotionTrack, system: UnitSystem = 'metric'): SignalRow[] {
+  const speed = mover.speedMps == null ? mover.kind : `${mover.kind} · ${formatSpeed(mover.speedMps, system, 1)}`
   return mover.capabilities.map((kind) => ({ kind, title: mover.label, detail: speed }))
 }
 

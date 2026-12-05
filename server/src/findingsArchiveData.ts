@@ -1,8 +1,9 @@
 import { findingsArchive } from '../../shared/findingsArchive.js'
+import type { UnitSystem } from '../../shared/units.js'
 import { isHidden } from './archive.js'
 import type { Store } from './store.js'
 
-export async function findingsArchiveFor(store: Store, userId: string, email: string, siteId: string): Promise<Uint8Array> {
+export async function findingsArchiveFor(store: Store, userId: string, email: string, siteId: string, units: UnitSystem = 'metric'): Promise<Uint8Array> {
   const site = (await store.sites(userId)).find((item) => item.id === siteId) ?? null
   const [networks, devices, cells, range, dispositions, openNetworks, ownedChanges, occupantAlerts, listed, hidden, findingLog, readings] = await Promise.all([
     store.siteNetworks(userId, siteId),
@@ -40,5 +41,6 @@ export async function findingsArchiveFor(store: Store, userId: string, email: st
     findingLog,
     readings,
     hidden: (id) => isHidden(hidden, 'ap', id) || isHidden(hidden, 'adv', id),
+    units,
   })
 }

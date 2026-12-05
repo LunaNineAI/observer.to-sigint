@@ -26,12 +26,14 @@ import type {
   ScenePing,
 } from '../types'
 import { readLogPref, writeLogPref } from '../viewPrefs'
+import { formatRawLength, type UnitSystem } from '../../shared/units'
+import { useUnitSystem } from '../unitSystem'
 
-function rotationNote(chains: RotationGroup[]): string {
+function rotationNote(chains: RotationGroup[], system: UnitSystem): string {
   if (chains.length === 0) return ''
   if (chains.length === 1) {
     const [chain] = chains
-    return `Rotating address · signal within ${chain.rssiDelta} dB · heard ${chain.separationM} m apart · ${chain.addresses.length} addresses`
+    return `Rotating address · signal within ${chain.rssiDelta} dB · heard ${formatRawLength(chain.separationM, system)} apart · ${chain.addresses.length} addresses`
   }
   const addresses = new Set(chains.flatMap((chain) => chain.addresses)).size
   return `Rotating addresses · ${chains.length} chains · ${addresses} addresses`
@@ -85,6 +87,7 @@ export const LogView = memo(function LogView({
   sites?: SiteRecord[]
 }) {
   const readOnly = isDemoMode()
+  const system = useUnitSystem()
   const businesses = useMemo(
     () => currentBusinesses(sites.find((site) => site.id === siteId) ?? {}),
     [sites, siteId],
@@ -106,8 +109,8 @@ export const LogView = memo(function LogView({
     return map
   }, [rotations])
   const sources = useMemo(
-    () => stackSignals({ networks, devices, cells, movers, phone, accessPoints, advertisers }),
-    [networks, devices, cells, movers, phone, accessPoints, advertisers],
+    () => stackSignals({ networks, devices, cells, movers, phone, accessPoints, advertisers, system }),
+    [networks, devices, cells, movers, phone, accessPoints, advertisers, system],
   )
   const counts = useMemo(() => {
     const tally = Object.fromEntries(SIGNAL_KINDS.map((kind) => [kind, 0])) as Record<SignalKind, number>
@@ -141,7 +144,7 @@ export const LogView = memo(function LogView({
       item.vulnerabilities.some((vulnerability) => vulnerability.cisaKev || vulnerability.knownExploited))) return []
     const signals = source.signals.filter((signal) => kinds.has(signal.kind))
     if (signals.length === 0) return []
-    const note = rotationNote(chains)
+    const note = rotationNote(chains, system)
     const title = nameForGroup(source.labelIds, source.label)
     const haystack = [
       title,
@@ -154,7 +157,7 @@ export const LogView = memo(function LogView({
     ].join(' ').toLowerCase()
     if (needle && !haystack.includes(needle)) return []
     return [{ ...source, signals, note, title }]
-  }), [sources, rotatingOnly, highRiskOnly, knownExploitedOnly, kinds, needle, nameForGroup, rotationByAddress])
+  }), [sources, rotatingOnly, highRiskOnly, knownExploitedOnly, kinds, needle, nameForGroup, rotationByAddress, system])
   const allKinds = kinds.size === SIGNAL_KINDS.length
   const visibleRotations = showAllRotations ? rotations : rotations.slice(0, 3)
   const notable = shown.filter((source) => source.enrichments.some((item) => item.confidence === 'medium' || item.confidence === 'high'))
@@ -169,7 +172,7 @@ export const LogView = memo(function LogView({
       listed = [...listed, {
         ...source,
         signals: signals.length > 0 ? signals : source.signals,
-        note: rotationNote(chains),
+        note: rotationNote(chains, system),
         title: nameForGroup(source.labelIds, source.label),
       }]
     }
@@ -219,7 +222,7 @@ export const LogView = memo(function LogView({
     try {
       blob = siteId ? await api.forensics(siteId) : await Promise.reject(new Error('site'))
     } catch {
-      const markdown = await catalogForensicsMarkdown(networks, extras, new Date().toISOString())
+      const markdown = await catalogForensicsMarkdown(networks, extras, new Date().toISOString(), system)
       blob = new Blob([markdown], { type: 'text/markdown; charset=utf-8' })
     }
     saveBlob(blob, 'digital-forensics.md')
@@ -313,7 +316,7 @@ export const LogView = memo(function LogView({
                   <strong>{group.kind === 'wifi' ? 'Wi-Fi' : 'Bluetooth'}</strong>
                   <span>{group.addresses.length} addresses</span>
                   <span>signal within {group.rssiDelta} dB</span>
-                  <span>heard {group.separationM} m apart</span>
+                  <span>heard {formatRawLength(group.separationM, system)} apart</span>
                   <code>{group.addresses.join(' → ')}</code>
                 </li>
               ))}

@@ -3,6 +3,7 @@ import { groupAccessPoints } from '../shared/accessPoints'
 import { catalogAccessPointId, heardPresence, newlyHeard, presenceKey } from '../shared/presence'
 import { currentBusinesses } from '../shared/nearbyBusiness'
 import { arrivalNotice, asSiteDraft, boundaryCenter, DEFAULT_SITE_RADIUS_M, pointInSite, siteClaimingBssid, siteRadiusFromBuilding, type SiteRecord, type SiteWalk } from '../shared/sites'
+import { formatSpan, formatSpeed } from '../shared/units'
 import { ringContains, type BuildingFootprint } from '../shared/building'
 import type { Disposition, DispositionKind, DispositionStatus } from '../shared/disposition'
 import { useLabels } from './labels'
@@ -23,6 +24,7 @@ import { subscribeSearchMemory } from './searchMemory'
 import { onDevice, onMacApp, promptLocation, Wardrive } from './native/drive'
 import type { EnrichmentQueueStatus, MapState, OpenRow, RangeSnapshot } from './types'
 import { DriveMap } from './views/DriveMap'
+import { MotionAlarm } from './MotionAlarm'
 import { FieldView } from './views/FieldView'
 import { LogView } from './views/LogView'
 import { OpenList } from './views/OpenList'
@@ -31,6 +33,7 @@ import { ChangesView } from './views/ChangesView'
 import { RecordView } from './views/RecordView'
 import { SiteLaunch } from './views/SiteLaunch'
 import { isViewerOnly, storedWorkspaceId } from './workspace'
+import { UnitSystemProvider, useUnitChoice } from './unitSystem'
 import { HostScan } from './views/HostScan'
 import { MacSecurity } from './views/MacSecurity'
 import { AnchorPrompt } from './AnchorPrompt'
@@ -127,6 +130,7 @@ export function App() {
   ]
   const { nameFor, nameForGroup, draftFor, rename } = useLabels()
   const account = useAccount()
+  const [units, setUnits] = useUnitChoice(account)
   const [anchor, setAnchor] = useState<StoredAnchor | null>(null)
   const [anchorOpen, setAnchorOpen] = useState(false)
   const [anchorRequired, setAnchorRequired] = useState(false)
@@ -182,7 +186,8 @@ export function App() {
     history: range?.history ?? [],
     nameFor,
     nameForGroup,
-  }), [range, map, openRows, nameFor, nameForGroup])
+    system: units,
+  }), [range, map, openRows, nameFor, nameForGroup, units])
   const groups = useMemo(
     () => groupSearchHits([...catalogHits, ...remoteHits], searchQuery, macApp ? MAC_SEARCH_TABS : WEB_SEARCH_TABS),
     [catalogHits, remoteHits, searchQuery, macApp],
@@ -282,11 +287,16 @@ export function App() {
 
   const refreshRemote = useCallback(() => {
     const ticket = ++remoteTicket.current
-    void Promise.all([loadAccountHits(sessionSiteRef.current?.id ?? null), loadMacHits()]).then(([accountHits, macHits]) => {
+    void Promise.all([loadAccountHits(sessionSiteRef.current?.id ?? null, units), loadMacHits()]).then(([accountHits, macHits]) => {
       if (ticket !== remoteTicket.current) return
       setRemoteHits([...accountHits, ...macHits])
     })
-  }, [])
+  }, [units])
+
+  useEffect(() => {
+    if (!remoteLoaded.current) return
+    refreshRemote()
+  }, [refreshRemote])
 
   useEffect(() => {
     if (!searchNeedle(searchQuery) || remoteLoaded.current) return
@@ -701,6 +711,7 @@ export function App() {
   }
 
   return (
+    <UnitSystemProvider system={units}>
     <main className={macApp ? 'observer mac-app' : embed ? 'observer embed' : 'observer'}>
       {embed ? (
         <aside className="demo-banner" role="region" aria-label="Demo">
@@ -720,7 +731,7 @@ export function App() {
           <ThemeSelect />
         </div>
         {account && (
-          <AccountBar account={account} />
+          <AccountBar account={account} units={units} onUnits={setUnits} />
         )}
         {demo ? (
           <p className="note">This is a sample walk. Drives and deletion are off.</p>
@@ -763,10 +774,10 @@ export function App() {
         )}
       </header>}
       {!embed && <section className="status">
-        <span>Speed {range?.speedMps ?? 'unknown'} m/s</span>
+        <span>Speed {formatSpeed(range?.speedMps, units)}</span>
         <span>Dwell {range ? range.dwellSeconds.toFixed(1) : '…'} s</span>
         <span>Scan every {range ? range.scanPeriodSeconds.toFixed(2) : '…'} s</span>
-        <span>Radius {range ? range.radiusM.toFixed(0) : '…'} m</span>
+        <span>Radius {range ? (units === 'imperial' ? formatSpan(range.radiusM, units) : `${range.radiusM.toFixed(0)} m`) : `… ${units === 'imperial' ? 'ft' : 'm'}`}</span>
         <span>{map?.accessPoints.length ?? 0} access points</span>
         {waiting > 0 && <span>{waitingText(waiting)}</span>}
         {waiting === 0 && syncedCount > 0 && <span>{syncedText(syncedCount)}</span>}
@@ -829,6 +840,7 @@ export function App() {
         ))}
       </nav>}
       <div className="workspace">
+      {!embed && <MotionAlarm />}
       {!gateOpen && !embed && arrivals.length > 0 && (
         <div className="prompt presence-dialog" role="status" aria-labelledby="presence-title">
           <div>
@@ -975,5 +987,6 @@ export function App() {
       </div>
       </div>
     </main>
+    </UnitSystemProvider>
   )
 }

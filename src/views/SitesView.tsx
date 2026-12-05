@@ -28,6 +28,9 @@ import {
   type SiteRecord,
 } from '../../shared/sites'
 import { ActivityRow, shortWhen } from '../ActivityRow'
+import { RadiusField } from '../RadiusField'
+import { useUnitSystem } from '../unitSystem'
+import { formatSpan } from '../../shared/units'
 import { CameraPanel } from './CameraPanel'
 import { emptySiteAddressInput, siteAddressFromInput, SiteAddressFields } from './SiteAddressFields'
 import { api } from '../api'
@@ -40,6 +43,8 @@ import { Wardrive } from '../native/drive'
 import { useScrollToSearch } from '../searchFocus'
 import type { AccessPoint, Fix } from '../types'
 import { readSitesPref, writeSitesFilter } from '../viewPrefs'
+import { OccupancyView } from './OccupancyView'
+import { AlarmHours } from './AlarmHours'
 import { SitePinEditor, useFreshSitePin } from './SitePinMap'
 
 export function SitesView({
@@ -69,6 +74,7 @@ export function SitesView({
   onDeleted?: (siteId: string) => Promise<void>
 }) {
   const demo = isDemoMode()
+  const system = useUnitSystem()
   const [sites, setSites] = useState<SiteRecord[]>(() => (demo ? [demoSite()] : []))
   const [selected, setSelected] = useState<string | null>(() => (demo ? demoSite().id : null))
   const [error, setError] = useState('')
@@ -193,25 +199,12 @@ export function SitesView({
                 onChange={(event) => setFloorText(event.target.value)}
               />
             </label>
-            <label>
-              Radius
-              <input
-                aria-label="Site radius in meters"
-                type="number"
-                min={50}
-                max={2000}
-                value={radiusM}
-                onChange={(event) => {
-                  setRadiusM(Number(event.target.value))
-                  setBoundary(null)
-                }}
-              />
-            </label>
+            <RadiusField meters={radiusM} onMeters={(next) => { setRadiusM(next); setBoundary(null) }} />
             <SiteAddressFields value={address} onChange={setAddress} />
             <button type="button" onClick={() => void useDrive()}>Use this drive</button>
             <button type="button" onClick={() => void createSite()} disabled={busy || parseSiteFloor(floorText) == null || enteredAddress == null || (boundary?.kind !== 'walk' && pin == null)}>{busy ? 'Saving…' : 'Save site'}</button>
             <button type="button" onClick={() => { setCreating(false); setBoundary(null); setAddress(emptySiteAddressInput()) }}>Cancel</button>
-            {boundary?.kind === 'walk' && <p className="owned-help">{boundaryLabel(boundary)} selected.</p>}
+            {boundary?.kind === 'walk' && <p className="owned-help">{boundaryLabel(boundary, system)} selected.</p>}
             {boundary?.kind !== 'walk' && (
               <SitePinEditor
                 pin={pin}
@@ -258,6 +251,7 @@ export function SitesView({
           }}
         />
       )}
+      {!demo && signedIn && <OccupancyView fixture={false} onNotice={() => undefined} />}
     </section>
   )
 }
@@ -309,6 +303,7 @@ function SiteDetail({
   recordingSiteId?: string | null
   driveRunning?: boolean
 }) {
+  const system = useUnitSystem()
   const diff = siteDiff(site)
   const [claims, setClaims] = useState<SiteClaim[]>(site.claims)
   const [advertiserClaims, setAdvertiserClaims] = useState<AdvertiserClaim[]>(site.advertiserClaims ?? [])
@@ -512,7 +507,7 @@ function SiteDetail({
       <div className="log-head">
         <div>
           <h2>{site.name}</h2>
-          <p>{site.floor == null ? 'Floor not set.' : `Floor ${site.floor}.`} {site.address ? `${siteAddressLabel(site.address)}.` : 'Address not set.'} {boundaryLabel(site.boundary)}. Last walked {site.lastWalk ? new Date(site.lastWalk.walkedAt).toLocaleString() : 'not yet'}.</p>
+          <p>{site.floor == null ? 'Floor not set.' : `Floor ${site.floor}.`} {site.address ? `${siteAddressLabel(site.address)}.` : 'Address not set.'} {boundaryLabel(site.boundary, system)}. Last walked {site.lastWalk ? new Date(site.lastWalk.walkedAt).toLocaleString() : 'not yet'}.</p>
           {due.overdue && <p className="warn">Re-walk due {new Date(due.dueAt).toLocaleDateString()}.</p>}
         </div>
         {!readOnly && (
@@ -572,6 +567,7 @@ function SiteDetail({
         </label>
       )}
       <OccupantNotes siteId={site.id} skip={readOnly} />
+      {!readOnly && <AlarmHours siteId={site.id} />}
       <section className="review-section">
         <h3>Now</h3>
         {diff.heardNotListed.length === 0 && diff.expectedMissing.length === 0 && diff.securityChanges.length === 0 && (
@@ -653,7 +649,7 @@ function SiteDetail({
             <ul className="diff-list">
               {(site.radios ?? []).flatMap((radio) => radio.area ? [(
                 <li key={radio.bssid}>
-                  {radio.ssid.trim() || radio.bssid}: approximate area, radius {Math.round(radio.area.radiusM)} m.
+                  {radio.ssid.trim() || radio.bssid}: approximate area, radius {formatSpan(radio.area.radiusM, system)}.
                 </li>
               )] : [])}
             </ul>

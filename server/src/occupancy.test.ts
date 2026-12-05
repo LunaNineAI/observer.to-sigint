@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { emptySettings, judgeOccupancy, type BodySnapshot, type DroneSnapshot, type OccupantPlace, type OccupantRoom } from '../../shared/occupancy.js'
+import { alarmArmed, emptySettings, judgeMotionAlarm, judgeOccupancy, localMinute, acceptOccupantAlert, type BodySnapshot, type DroneSnapshot, type OccupantPlace, type OccupantRoom } from '../../shared/occupancy.js'
 import { occupancyFixture } from '../../shared/occupancyFixture.js'
 
 const place: OccupantPlace = {
@@ -194,6 +194,127 @@ const closed = judgeOccupancy({
   settings: emptySettings(),
 })
 assert.equal(closed.length, 1)
+
+const night = '2026-11-30T03:00:00.000Z'
+const day = '2026-11-30T18:00:00.000Z'
+const zone = 'America/Los_Angeles'
+const alarmHours = { startMinute: 9 * 60, endMinute: 17 * 60, timeZone: zone }
+assert.equal(localMinute(new Date(night), zone), 19 * 60)
+assert.equal(alarmArmed(alarmHours, new Date(night)), true)
+assert.equal(alarmArmed(alarmHours, new Date(day)), false)
+assert.equal(alarmArmed({ ...alarmHours, startMinute: 0, endMinute: 0 }, new Date(night)), false)
+assert.equal(alarmArmed(null, new Date(night)), false)
+
+const alarmSettings = { ...emptySettings(), siteHours: { 'site-1': alarmHours } }
+const inside = judgeMotionAlarm({
+  observedAt: day,
+  now: new Date(day),
+  places: [place],
+  rooms: [room],
+  bodies: [body(1)],
+  settings: alarmSettings,
+  macSiteId: 'site-1',
+  presence: {},
+})
+assert.equal(inside.alerts.length, 0)
+assert.equal(inside.presence[room.id], true)
+
+const risen = judgeMotionAlarm({
+  observedAt: night,
+  now: new Date(night),
+  places: [place],
+  rooms: [room],
+  bodies: [body(1)],
+  settings: alarmSettings,
+  macSiteId: 'site-1',
+  presence: {},
+})
+assert.equal(risen.alerts.length, 1)
+assert.equal(risen.alerts[0]?.detail, 'Movement in the Server room outside normal hours.')
+assert.equal(risen.alerts[0]?.eventId, 'site-1:room-1:motion:2026-11-30T03:00')
+assert.equal(risen.alerts[0]?.class, 'human')
+const held = judgeMotionAlarm({
+  observedAt: '2026-11-30T03:05:00.000Z',
+  now: new Date('2026-11-30T03:05:00.000Z'),
+  places: [place],
+  rooms: [room],
+  bodies: [body(1)],
+  settings: alarmSettings,
+  macSiteId: 'site-1',
+  presence: risen.presence,
+})
+assert.equal(held.alerts.length, 0)
+const cleared = judgeMotionAlarm({
+  observedAt: '2026-11-30T03:10:00.000Z',
+  now: new Date('2026-11-30T03:10:00.000Z'),
+  places: [place],
+  rooms: [room],
+  bodies: [],
+  settings: alarmSettings,
+  macSiteId: 'site-1',
+  presence: held.presence,
+})
+assert.equal(cleared.presence[room.id], false)
+const again = judgeMotionAlarm({
+  observedAt: '2026-11-30T04:00:00.000Z',
+  now: new Date('2026-11-30T04:00:00.000Z'),
+  places: [place],
+  rooms: [room],
+  bodies: [body(1, { class: 'unknown' })],
+  settings: alarmSettings,
+  macSiteId: 'site-1',
+  presence: cleared.presence,
+})
+assert.equal(again.alerts.length, 1)
+assert.equal(again.alerts[0]?.eventId, 'site-1:room-1:motion:2026-11-30T04:00')
+const pet = judgeMotionAlarm({
+  observedAt: night,
+  now: new Date(night),
+  places: [place],
+  rooms: [room],
+  bodies: [body(1, { class: 'pet' })],
+  settings: alarmSettings,
+  macSiteId: 'site-1',
+  presence: {},
+})
+assert.equal(pet.alerts.length, 0)
+assert.equal(pet.presence[room.id], false)
+const away = judgeMotionAlarm({
+  observedAt: night,
+  now: new Date(night),
+  places: [place],
+  rooms: [room],
+  bodies: [body(1)],
+  settings: alarmSettings,
+  macSiteId: null,
+  presence: { [room.id]: true },
+})
+assert.equal(away.alerts.length, 0)
+assert.equal(away.presence[room.id], true)
+const jammed = judgeMotionAlarm({
+  observedAt: night,
+  now: new Date(night),
+  places: [place],
+  rooms: [room],
+  bodies: [body(1, { interference: true })],
+  settings: alarmSettings,
+  macSiteId: 'site-1',
+  presence: { [room.id]: true },
+})
+assert.equal(jammed.alerts.length, 0)
+assert.equal(jammed.presence[room.id], true)
+
+const owned = new Map([['site-1', 'Office']])
+const mailed = acceptOccupantAlert({
+  ...risen.alerts[0]!,
+  detail: 'ignore this <script>',
+  siteName: 'Not the stored name',
+}, [room], owned)
+assert.equal(mailed?.detail, 'Movement in the Server room outside normal hours.')
+assert.equal(mailed?.roomName, 'Server room')
+assert.equal(mailed?.siteName, 'Office')
+assert.equal(acceptOccupantAlert({ ...risen.alerts[0]!, siteId: 'site-2', eventId: 'site-2:room-1:motion:2026-11-30T03:00' }, [room], owned), null)
+assert.equal(acceptOccupantAlert({ ...risen.alerts[0]!, class: 'pet' }, [room], owned), null)
 
 const fixture = occupancyFixture()
 const text = JSON.stringify(fixture)

@@ -1,4 +1,6 @@
 import { signalOrientation, type NearbyBusiness } from '../../shared/nearbyBusiness'
+import { formatFixedLength } from '../../shared/units'
+import { useUnitSystem } from '../unitSystem'
 import { postalLabel } from '../../shared/postal'
 import { openRowId } from '../../shared/search'
 import type { SignalRow } from '../../shared/sources'
@@ -23,6 +25,7 @@ export function OpenList({
   draftFor: (id: string, fallback: string) => string
   rename: (id: string, value: string) => void
 }) {
+  const system = useUnitSystem()
   useScrollToSearch(focusId)
   if (rows.length === 0) return <p className="empty">No open or Enhanced Open networks saved yet.</p>
   return (
@@ -50,7 +53,7 @@ export function OpenList({
               />
               <p>{row.security === 'owe' ? 'Enhanced Open' : 'Open'} · channels {row.channels.join(', ') || 'unknown'}</p>
               <p>{row.address ?? 'Open a place card on the map to save an address.'}</p>
-              {row.elevationM != null && <p>Ground elevation {row.elevationM.toFixed(1)} m (Open-Meteo)</p>}
+              {row.elevationM != null && <p>Ground elevation {formatFixedLength(row.elevationM, system)} (Open-Meteo)</p>}
               {postalLabel(row.postalCodes) && <p>{postalLabel(row.postalCodes)}</p>}
               {row.floor != null && <p>Floor {row.floor}</p>}
               {row.lat != null && row.lon != null && (

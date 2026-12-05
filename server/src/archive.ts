@@ -4,6 +4,7 @@ import { bssidHmac, decryptJson, encryptJson } from './crypto.js'
 import type { ReadingSummary } from '../../shared/changes.js'
 import { compactScan, thinTrack, trackFixFrom, TRACK_FETCH_LIMIT, TRACK_POINT_LIMIT, withoutTombstones, type CompactScan, type TrackFix } from '../../shared/replay.js'
 import { observationWindow, type ObservationWindow } from '../../shared/retention.js'
+import { parseUnitSystem, type UnitSystem } from '../../shared/units.js'
 import type { ScanAp, ScanCell, ScanDevice } from './types.js'
 
 type Db = Pick<pg.Pool | pg.PoolClient, 'query'>
@@ -161,6 +162,18 @@ export async function retentionFor(db: Db, userId: string): Promise<{ observatio
 
 export async function saveRetention(db: Db, userId: string, days: ObservationWindow): Promise<void> {
   await db.query('UPDATE users SET observation_retention_days = $2 WHERE id = $1', [userId, days])
+}
+
+export async function unitsFor(db: Db, userId: string): Promise<UnitSystem> {
+  const result = await db.query<{ unit_system: string }>(
+    'SELECT unit_system FROM users WHERE id = $1',
+    [userId],
+  )
+  return parseUnitSystem(result.rows[0]?.unit_system) ?? 'metric'
+}
+
+export async function saveUnits(db: Db, userId: string, system: UnitSystem): Promise<void> {
+  await db.query('UPDATE users SET unit_system = $2 WHERE id = $1', [userId, system])
 }
 
 export function parseObservationWindow(value: unknown): ObservationWindow | null {
