@@ -14,6 +14,7 @@ import {
   type LocalCatalog,
 } from '../shared/catalog'
 import { accountIdFromToken, scansForToken } from '../shared/driveSync'
+import { catalogPictureKey, holdPicture } from '../shared/pictureKey'
 import { packScanBatches } from '../shared/scanBatch'
 import { emptyAnchorOverlay, type AnchorOverlay } from '../shared/anchor'
 import { pointInSite, type SiteBoundary } from '../shared/sites'
@@ -79,14 +80,6 @@ function roomsOf(value: unknown): Room[] {
 
 function normalizeBssids(bssids: string[]): string[] {
   return [...new Set(bssids.map((bssid) => bssid.trim().toLowerCase()).filter(Boolean))]
-}
-
-async function readState(): Promise<{ catalog: LocalCatalog; journal: JournalScan[] }> {
-  const raw = await Wardrive.getLocalCatalog()
-  return {
-    catalog: parseCatalog(raw.catalog ?? ''),
-    journal: parseJournal(raw.journal ?? '[]'),
-  }
 }
 
 function uploadScan(scan: JournalScan): JournalScan {
@@ -171,9 +164,117 @@ async function fetchServer(siteId: string): Promise<{
   }
 }
 
+const CATALOG_SAVE_MS = 30_000
+
+interface FoldMemory {
+  epoch: number
+  cursor: number
+  accountId: string
+  siteId: string | null
+  boundaryKey: string
+  catalog: LocalCatalog
+  view: LocalView
+  pictureKey: string
+  savedAt: number
+  dirty: boolean
+}
+
+interface CatalogSnapshot {
+  catalog: LocalCatalog
+  journal: JournalScan[]
+  epoch: number
+  cursor: number
+}
+
+interface JournalDelta {
+  reset: boolean
+  epoch: number
+  cursor: number
+  waiting: number
+  scans: JournalScan[]
+  catalog?: string
+  journal?: string
+}
+
 let cachedOverlay = emptyAnchorOverlay()
 let savedCatalog = ''
 let savedScope: string | null = null
+let foldMemory: FoldMemory | null = null
+
+function boundaryKey(boundary: SiteBoundary | null): string {
+  if (!boundary) return ''
+  if (boundary.kind === 'radius') return `radius:${boundary.lat}:${boundary.lon}:${boundary.radiusM}`
+  return `walk:${boundary.corridorM}:${boundary.points.map((point) => `${point.lat},${point.lon}`).join(';')}`
+}
+
+function memoryFits(accountId: string, siteId: string | null, boundary: SiteBoundary | null): boolean {
+  if (!foldMemory) return false
+  return foldMemory.accountId === accountId
+    && foldMemory.siteId === siteId
+    && foldMemory.boundaryKey === boundaryKey(boundary)
+}
+
+function normalizeScan(scan: JournalScan): JournalScan {
+  return {
+    ...scan,
+    networks: Array.isArray(scan.networks) ? scan.networks : [],
+    devices: Array.isArray(scan.devices) ? scan.devices : [],
+    cells: Array.isArray(scan.cells) ? scan.cells : [],
+    uploaded: Boolean(scan.uploaded),
+  }
+}
+
+async function readDelta(epoch: number, cursor: number): Promise<JournalDelta | null> {
+  if (typeof Wardrive.journalSince !== 'function') return null
+  try {
+    const delta = await Wardrive.journalSince({ epoch, cursor })
+    if (!delta || typeof delta.epoch !== 'number' || typeof delta.cursor !== 'number') return null
+    const scans = Array.isArray(delta.scans) ? delta.scans.map((scan) => normalizeScan(scan)) : []
+    return {
+      reset: Boolean(delta.reset),
+      epoch: delta.epoch,
+      cursor: delta.cursor,
+      waiting: typeof delta.waiting === 'number' && Number.isFinite(delta.waiting) ? delta.waiting : 0,
+      scans,
+      catalog: typeof delta.catalog === 'string' ? delta.catalog : undefined,
+      journal: typeof delta.journal === 'string' ? delta.journal : undefined,
+    }
+  } catch {
+    return null
+  }
+}
+
+async function readSnapshot(): Promise<CatalogSnapshot> {
+  const raw = await Wardrive.getLocalCatalog()
+  return {
+    catalog: parseCatalog(raw.catalog ?? ''),
+    journal: parseJournal(raw.journal ?? '[]'),
+    epoch: typeof raw.epoch === 'number' && Number.isFinite(raw.epoch) ? raw.epoch : 0,
+    cursor: typeof raw.cursor === 'number' && Number.isFinite(raw.cursor) ? raw.cursor : 0,
+  }
+}
+
+export async function flushLocalCatalog(): Promise<void> {
+  await persistCatalog(true)
+}
+
+async function persistCatalog(force: boolean): Promise<void> {
+  const current = foldMemory
+  if (!current?.dirty) return
+  if (!force && Date.now() - current.savedAt < CATALOG_SAVE_MS) return
+  const text = JSON.stringify(current.catalog)
+  const scope = current.siteId
+  if (text === savedCatalog && scope === savedScope) {
+    current.dirty = false
+    current.savedAt = Date.now()
+    return
+  }
+  await Wardrive.saveLocalCatalog({ catalog: text })
+  savedCatalog = text
+  savedScope = scope
+  current.savedAt = Date.now()
+  current.dirty = false
+}
 
 function presentedView(
   catalog: LocalCatalog,
@@ -209,6 +310,50 @@ function presentedView(
   }
 }
 
+function siteScans(journal: JournalScan[], siteId: string | null, boundary: SiteBoundary | null): JournalScan[] {
+  if (!siteId) return []
+  return journal.filter((scan) => scan.siteId === siteId && insideBoundary(scan, boundary))
+}
+
+async function publishView(input: {
+  catalog: LocalCatalog
+  waiting: number
+  syncedNow: number
+  siteId: string | null
+  siteCenter: { lat: number; lon: number } | null
+  boundary: SiteBoundary | null
+  accountId: string
+  epoch: number
+  cursor: number
+  catalogChanged: boolean
+  forceSave: boolean
+}): Promise<LocalView> {
+  const presented = presentCatalog(input.catalog)
+  const catalog = { ...input.catalog, rooms: presented.range.rooms, scopeSiteId: input.siteId ?? undefined }
+  const overlay = sessionToken() && input.siteId ? cachedOverlay : emptyAnchorOverlay()
+  const view = centerView(
+    presentedView(catalog, input.waiting, input.syncedNow, overlay, presented),
+    input.siteCenter,
+  )
+  const key = catalogPictureKey(catalog, view.range.radiusM, overlay.anchor, presented.circle.map((network) => network.bssid))
+  const previous = memoryFits(input.accountId, input.siteId, input.boundary) ? foldMemory : null
+  const published = holdPicture(previous ? { view: previous.view, key: previous.pictureKey } : null, view, key)
+  foldMemory = {
+    epoch: input.epoch,
+    cursor: input.cursor,
+    accountId: input.accountId,
+    siteId: input.siteId,
+    boundaryKey: boundaryKey(input.boundary),
+    catalog,
+    view: published,
+    pictureKey: key,
+    savedAt: previous?.savedAt ?? 0,
+    dirty: input.catalogChanged || Boolean(previous?.dirty),
+  }
+  await persistCatalog(input.forceSave)
+  return published
+}
+
 export async function loadView(
   mode: RefreshMode,
   siteId: string | null,
@@ -217,14 +362,57 @@ export async function loadView(
 ): Promise<LocalView> {
   if (isDemoMode()) return presentedView(foldScans(emptyCatalog(), demoScans()), 0, 0)
   if (!sessionToken() || !siteId) cachedOverlay = emptyAnchorOverlay()
-  const first = await readState()
-  let journal = first.journal
-  const siteJournal = siteId ? journal.filter((scan) => scan.siteId === siteId && insideBoundary(scan, boundary)) : []
-  const saved = siteId && first.catalog.scopeSiteId === siteId ? first.catalog : emptyCatalog()
-  let catalog = foldScans({ ...saved, scopeSiteId: siteId ?? undefined }, siteJournal)
-  let syncedNow = 0
+  const accountId = accountIdFromToken(sessionToken())
   let nextMode = mode
   if (nextMode === 'sync' && (await Wardrive.getStatus()).running) nextMode = 'local'
+  const forceSave = nextMode !== 'local'
+  let snapshot: CatalogSnapshot | null = null
+  if (nextMode === 'local' && memoryFits(accountId, siteId, boundary) && foldMemory) {
+    const delta = await readDelta(foldMemory.epoch, foldMemory.cursor)
+    if (delta && !delta.reset) {
+      if (delta.scans.length === 0) {
+        const waiting = delta.waiting
+        const sameQueue = waiting === foldMemory.view.waiting
+        foldMemory = { ...foldMemory, epoch: delta.epoch, cursor: delta.cursor }
+        if (sameQueue) return foldMemory.view
+        const view = { ...foldMemory.view, waiting }
+        foldMemory = { ...foldMemory, view }
+        return view
+      }
+      const folded = foldScans(foldMemory.catalog, siteScans(delta.scans, siteId, boundary))
+      let catalog = folded
+      if (sessionToken()) catalog = await stampPhonePostalCode(catalog)
+      return publishView({
+        catalog,
+        waiting: delta.waiting,
+        syncedNow: 0,
+        siteId,
+        siteCenter,
+        boundary,
+        accountId,
+        epoch: delta.epoch,
+        cursor: delta.cursor,
+        catalogChanged: catalog !== foldMemory.catalog,
+        forceSave,
+      })
+    }
+    if (delta?.reset && typeof delta.catalog === 'string' && typeof delta.journal === 'string') {
+      snapshot = {
+        catalog: parseCatalog(delta.catalog),
+        journal: parseJournal(delta.journal),
+        epoch: delta.epoch,
+        cursor: delta.cursor,
+      }
+    }
+  }
+  if (!snapshot) snapshot = await readSnapshot()
+  const first = snapshot
+  let journal = first.journal
+  const saved = siteId && first.catalog.scopeSiteId === siteId ? first.catalog : emptyCatalog()
+  let catalog = foldScans({ ...saved, scopeSiteId: siteId ?? undefined }, siteScans(journal, siteId, boundary))
+  let syncedNow = 0
+  let epoch = first.epoch
+  let cursor = first.cursor
   if (sessionToken()) {
     if (nextMode === 'sync' && !onMacApp()) {
       const uploaded = await uploadPending(journal, first.catalog.accountId || '')
@@ -237,16 +425,17 @@ export async function loadView(
     }
     if (siteId && (nextMode === 'sync' || nextMode === 'pull')) {
       const remote = await fetchServer(siteId)
-      const latest = await readState()
-      const latestSite = latest.journal.filter((scan) => scan.siteId === siteId && insideBoundary(scan, boundary))
+      const latest = await readSnapshot()
       catalog = reconcileCatalog(
         { ...catalog, scopeSiteId: siteId, syncedBssids: normalizeBssids([...catalog.syncedBssids, ...latest.catalog.syncedBssids]) },
-        latestSite,
+        siteScans(latest.journal, siteId, boundary),
         remote,
       )
       catalog = { ...catalog, scopeSiteId: siteId }
       if (remote) cachedOverlay = remote.overlay
       journal = latest.journal
+      epoch = latest.epoch
+      cursor = latest.cursor
     }
     if (!siteId) {
       catalog = emptyCatalog()
@@ -254,25 +443,19 @@ export async function loadView(
     }
     catalog = await stampPhonePostalCode(catalog)
   }
-  const presented = presentCatalog(catalog)
-  catalog = { ...catalog, rooms: presented.range.rooms, scopeSiteId: siteId ?? undefined }
-  const catalogText = JSON.stringify(catalog)
-  const scope = siteId ?? null
-  if (catalogText !== savedCatalog || scope !== savedScope) {
-    await Wardrive.saveLocalCatalog({ catalog: catalogText })
-    savedCatalog = catalogText
-    savedScope = scope
-  }
-  return centerView(
-    presentedView(
-      catalog,
-      journal.filter((scan) => !scan.uploaded).length,
-      syncedNow,
-      sessionToken() && siteId ? cachedOverlay : emptyAnchorOverlay(),
-      presented,
-    ),
+  return publishView({
+    catalog,
+    waiting: journal.filter((scan) => !scan.uploaded).length,
+    syncedNow,
+    siteId,
     siteCenter,
-  )
+    boundary,
+    accountId,
+    epoch,
+    cursor,
+    catalogChanged: true,
+    forceSave,
+  })
 }
 
 function insideBoundary(scan: { lat?: number | null; lon?: number | null }, boundary: SiteBoundary | null): boolean {

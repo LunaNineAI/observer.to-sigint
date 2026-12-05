@@ -31,7 +31,7 @@ import { earliestSeen, latestSeen, quietLabel } from '../../shared/seen'
 import { currentBusinesses, uniquePlacePin } from '../../shared/nearbyBusiness'
 import { useUnitSystem } from '../unitSystem'
 import { accessPointReachM, rangeDrawPoint, separatePicture } from '../../shared/stationary'
-import { beyondLocalFrame, layoutVolume, radioPoint, type VolumeLayout, type VolumeMarkInput, type VolumeRadio, type VolumeRoom, type VolumeRoomInput, type VolumeSphere } from '../../shared/volume'
+import { beyondLocalFrame, layoutVolume, radioPoint, volumePoseHolds, type VolumeLayout, type VolumeMarkInput, type VolumeRadio, type VolumeRoom, type VolumeRoomInput, type VolumeSphere } from '../../shared/volume'
 import type { TravelKind, TravelSample } from '../../shared/travel'
 import type { DeviceRecord, Mobility, MotionKind, NetworkRecord, ScenePing, SecurityLabel } from '../../shared/types'
 import { api } from '../api'
@@ -693,6 +693,12 @@ function poseVolume(content: FieldContent, layout: VolumeLayout): boolean {
     writeLinePositions(content.pathLines[index], drawnPath[index].points)
   }
   return true
+}
+
+function markSignature(layout: VolumeLayout): string {
+  return layout.rooms.map((room) => room.marks.map((mark) => (
+    `${mark.id}:${Math.round(mark.x * 2)}:${Math.round(mark.y * 2)}:${Math.round(mark.z * 2)}`
+  )).join(',')).join('|')
 }
 
 function cameraPaintKey(camera: THREE.Camera, width: number, height: number): string {
@@ -1364,7 +1370,7 @@ export const FieldView = memo(function FieldView({
     shell,
     samples,
   }), [map, radios, visibleRooms, samples, track, here, site?.floor, building])
-  const liveLayout = useMemo(() => {
+  const computedLayout = useMemo(() => {
     const reachById = new Map<string, number>()
     for (const item of visible) {
       if (item.layer === 'cell' && item.reachM != null) reachById.set(item.radio.id, item.reachM)
@@ -1378,7 +1384,13 @@ export const FieldView = memo(function FieldView({
       }),
     }
   }, [layoutBase, visible])
-  const shown = liveLayout
+  const layoutHold = useRef<VolumeLayout | null>(null)
+  const shown = useMemo(() => {
+    const previous = layoutHold.current
+    if (previous && volumePoseHolds(previous, computedLayout)) return previous
+    layoutHold.current = computedLayout
+    return computedLayout
+  }, [computedLayout])
   const shownRef = useRef(shown)
   shownRef.current = shown
   useScrollToSearch(focusId)
@@ -1473,7 +1485,7 @@ export const FieldView = memo(function FieldView({
     }
   }, [demo, siteId])
 
-  const empty = !liveLayout.phone && gathered.length === 0
+  const empty = !shown.phone && gathered.length === 0
   useEffect(() => {
     writeRangeFilters({
       hidden: [...hidden],
@@ -1519,7 +1531,11 @@ export const FieldView = memo(function FieldView({
     const shells: { marks: { group: THREE.Group; bins: FieldContent['bins'] } | null } = {
       marks: null,
     }
+    let markKey = ''
     const placeMarks = () => {
+      const next = markSignature(shownRef.current)
+      if (next === markKey && shells.marks) return
+      markKey = next
       disposeLayer(scene, shells.marks)
       shells.marks = fillMarks(shownRef.current.rooms)
       scene.add(shells.marks.group)
@@ -1535,6 +1551,20 @@ export const FieldView = memo(function FieldView({
     let last = performance.now()
     const pills = new Map<string, HTMLButtonElement | HTMLSpanElement>()
     const labelPoint = new THREE.Vector3()
+    let overlayKey = ''
+    function overlaySignature(): string {
+      const rect = renderer.domElement.getBoundingClientRect()
+      const layout = shownRef.current
+      const pose = cameraPaintKey(camera, rect.width, rect.height)
+      let body = ''
+      if (layout.phone) body += `${Math.round(layout.phone.x * 2)},${Math.round(layout.phone.y * 2)},${Math.round(layout.phone.z * 2)}`
+      for (const sphere of layout.spheres) {
+        body += `|${sphere.id}:${Math.round(sphere.x * 2)}:${Math.round(sphere.y * 2)}:${Math.round(sphere.z * 2)}`
+      }
+      let names = ''
+      for (const [id, name] of titlesRef.current) names += `${id}=${name}\n`
+      return `${pose}\n${body}\n${names}`
+    }
     function drawOverlays() {
       const rect = renderer.domElement.getBoundingClientRect()
       if (rect.width < 2 || rect.height < 2) return
@@ -1563,7 +1593,11 @@ export const FieldView = memo(function FieldView({
         rememberPose()
       }
       if (sliding || orbiting || sceneDirty) {
-        drawOverlays()
+        const nextOverlay = overlaySignature()
+        if (nextOverlay !== overlayKey) {
+          drawOverlays()
+          overlayKey = nextOverlay
+        }
         if (visibilityDirty) applyVisibility()
         renderer.render(scene, camera)
         sceneDirty = false

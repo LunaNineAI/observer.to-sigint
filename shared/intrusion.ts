@@ -9,6 +9,9 @@ export const LISTEN_CAP = 10
 export const DAILY_CAP = 6
 export const MAIL_CONNECTION_CAP = 30
 export const SOURCE_CAP = 30
+export const SWEEP_WINDOW_MS = 60_000
+export const SWEEP_PORT_MIN = 4
+export const BRUTE_HITS = 8
 
 export type DecoyTransport = 'tcp' | 'udp'
 export type DecoyOutcome = 'attempted' | 'hit'
@@ -44,6 +47,7 @@ export interface DecoyConnection {
   outcome: DecoyOutcome
   profiled: boolean
   bytes: number
+  transport?: DecoyTransport
 }
 
 export interface DecoyOffer {
@@ -415,13 +419,148 @@ export function markProfiled<T extends { ip: string, port: number, profileId: st
   })
 }
 
+export interface ScanTouch {
+  at: string
+  ip: string
+  profileId: string
+  port: number
+  outcome: DecoyOutcome
+  decoyName?: string
+  transport?: DecoyTransport
+  bytes?: number
+}
+
+export interface ScanProfile {
+  ip: string
+  pattern: 'sweep' | 'brute'
+  ports: number[]
+  decoys: string[]
+  transports: DecoyTransport[]
+  startedAt: string
+  endedAt: string
+  count: number
+  bytes: number
+  summary: string
+}
+
+function byteCount(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 256) return null
+  return value
+}
+
+function touchTransport(row: ScanTouch): DecoyTransport {
+  if (row.transport === 'tcp' || row.transport === 'udp') return row.transport
+  return decoyProfile(row.profileId)?.livePorts.find((socket) => socket.port === row.port)?.transport ?? 'tcp'
+}
+
+function burstLabel(started: string, ended: string): string {
+  const ms = Date.parse(ended) - Date.parse(started)
+  if (!Number.isFinite(ms) || ms < 1000) return 'under a second'
+  const seconds = Math.round(ms / 1000)
+  return seconds === 1 ? '1 second' : `${seconds} seconds`
+}
+
+function profileRows(rows: readonly ScanTouch[]): ScanProfile[] {
+  const byIp = new Map<string, ScanTouch[]>()
+  for (const row of rows) {
+    if (!isPrivateIpv4(row.ip) || (row.outcome !== 'hit' && row.outcome !== 'attempted')) continue
+    if (!decoyProfile(row.profileId)?.selectable) continue
+    if (!Number.isInteger(row.port)) continue
+    const list = byIp.get(row.ip) ?? []
+    list.push(row)
+    byIp.set(row.ip, list)
+  }
+  const profiles: ScanProfile[] = []
+  for (const [ip, list] of byIp) {
+    const ordered = [...list].sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.port - b.port)
+    const ports: number[] = []
+    const decoys: string[] = []
+    const transports: DecoyTransport[] = []
+    const portCounts = new Map<number, number>()
+    let bytes = 0
+    for (const row of ordered) {
+      if (!ports.includes(row.port)) ports.push(row.port)
+      const name = row.decoyName || decoyProfile(row.profileId)?.label || row.profileId
+      if (!decoys.includes(name)) decoys.push(name)
+      const transport = touchTransport(row)
+      if (!transports.includes(transport)) transports.push(transport)
+      bytes += byteCount(row.bytes) ?? 0
+      portCounts.set(row.port, (portCounts.get(row.port) ?? 0) + 1)
+    }
+    const startedAt = ordered[0]?.at ?? ''
+    const endedAt = ordered[ordered.length - 1]?.at ?? startedAt
+    const shared = { ip, decoys, transports, startedAt, endedAt, count: ordered.length, bytes }
+    if (ports.length >= SWEEP_PORT_MIN) {
+      const sweep = { ...shared, pattern: 'sweep' as const, ports }
+      profiles.push({ ...sweep, summary: profileSummary(sweep) })
+    }
+    const repeated = [...portCounts.entries()].filter(([, count]) => count >= BRUTE_HITS).map(([port]) => port)
+    if (repeated.length) {
+      const brute = { ...shared, pattern: 'brute' as const, ports: repeated }
+      profiles.push({ ...brute, summary: profileSummary(brute) })
+    }
+  }
+  return profiles.sort((a, b) => a.ip.localeCompare(b.ip) || (a.pattern === b.pattern ? 0 : a.pattern === 'sweep' ? -1 : 1))
+}
+
+export function profileSummary(profile: Pick<ScanProfile, 'pattern' | 'ports' | 'decoys' | 'transports' | 'startedAt' | 'endedAt' | 'bytes'>): string {
+  const decoys = profile.decoys.slice(0, 4).join(', ') || 'a decoy'
+  const span = burstLabel(profile.startedAt, profile.endedAt)
+  const via = profile.transports.length ? ` via ${profile.transports.join(' and ')}` : ''
+  const arrived = profile.bytes > 0 ? ` ${profile.bytes} bytes arrived.` : ' No bytes arrived.'
+  if (profile.pattern === 'brute') {
+    const ports = profile.ports.join(', ')
+    return `Repeated connections to port ${ports} on ${decoys} over ${span}${via}.${arrived}`
+  }
+  return `Ports ${profile.ports.join(', ')} on ${decoys} over ${span}${via}.${arrived}`
+}
+
+export function scanProfiles(touches: readonly ScanTouch[], nowIso: string): ScanProfile[] {
+  const now = Date.parse(nowIso)
+  if (Number.isNaN(now)) return []
+  const windowed = touches.filter((row) => {
+    const time = Date.parse(row.at)
+    return !Number.isNaN(time) && time <= now && now - time <= SWEEP_WINDOW_MS
+  })
+  return profileRows(windowed)
+}
+
+export function profilesFromLog(rows: readonly ScanTouch[]): ScanProfile[] {
+  const byIp = new Map<string, ScanTouch[]>()
+  for (const row of rows) {
+    const list = byIp.get(row.ip) ?? []
+    list.push(row)
+    byIp.set(row.ip, list)
+  }
+  const found: ScanProfile[] = []
+  for (const list of byIp.values()) {
+    const ordered = [...list].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+    let burst: ScanTouch[] = []
+    let burstEnd = 0
+    const flush = () => {
+      if (burst.length) found.push(...profileRows(burst))
+      burst = []
+    }
+    for (const row of ordered) {
+      const time = Date.parse(row.at)
+      if (Number.isNaN(time)) continue
+      if (burst.length && time - burstEnd > SWEEP_WINDOW_MS) flush()
+      burst.push(row)
+      burstEnd = time
+    }
+    flush()
+  }
+  return found
+}
+
 export function acceptDecoyConnections(value: unknown, hosts: readonly SubnetHost[]): DecoyConnection[] {
   if (!Array.isArray(value)) return []
   const rows: DecoyConnection[] = []
   for (const item of value) {
     if (!item || typeof item !== 'object') continue
-    if ('payload' in item || 'bytes' in item || 'banner' in item) continue
+    if ('payload' in item || 'banner' in item) continue
     const row = item as Record<string, unknown>
+    if ('bytes' in row && byteCount(row.bytes) == null) continue
     if (typeof row.at !== 'string' || Number.isNaN(Date.parse(row.at))) continue
     if (typeof row.ip !== 'string' || !isPrivateIpv4(row.ip)) continue
     if (typeof row.profileId !== 'string') continue
@@ -431,6 +570,7 @@ export function acceptDecoyConnections(value: unknown, hosts: readonly SubnetHos
     if (row.outcome !== 'attempted' && row.outcome !== 'hit') continue
     const host = hostFor(row.ip, hosts)
     const decoyName = typeof row.decoyName === 'string' && announcedNameOk(row.profileId, row.decoyName) ? row.decoyName : (found.label)
+    const transport = row.transport === 'tcp' || row.transport === 'udp' ? row.transport : undefined
     rows.push({
       at: new Date(row.at).toISOString(),
       ip: row.ip,
@@ -441,7 +581,8 @@ export function acceptDecoyConnections(value: unknown, hosts: readonly SubnetHos
       port: row.port,
       outcome: row.outcome,
       profiled: false,
-      bytes: 0,
+      bytes: byteCount(row.bytes) ?? 0,
+      ...(transport ? { transport } : {}),
     })
     if (rows.length >= 100) break
   }
@@ -459,22 +600,75 @@ function who(ip: string, host: SubnetHost | null): string {
 
 export interface IntrusionJudgment {
   event: SiteEvent | null
+  events: SiteEvent[]
   repeat: boolean
+  profiles: ScanProfile[]
+}
+
+function patternEvent(profile: ScanProfile, input: {
+  hosts: readonly SubnetHost[]
+  radioEvents: readonly SiteEvent[]
+  now: string
+}): SiteEvent | null {
+  const now = Date.parse(input.now)
+  if (Number.isNaN(now) || !isPrivateIpv4(profile.ip)) return null
+  const host = hostFor(profile.ip, input.hosts)
+  const source = who(profile.ip, host)
+  const bssid = host?.mac ? normalizeMac(host.mac) ?? profile.ip : profile.ip
+  const cutoff = now - DAY_MS
+  const radio = input.radioEvents
+    .filter((event) => RADIO_KINDS.has(event.kind) && Date.parse(event.at) >= cutoff)
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0] ?? null
+  const radioNote = radio ? ` ${radio.ssid || 'A claimed name'} was also heard from ${radio.bssid}, which is not the claimed radio.` : ''
+  const shape = profile.pattern === 'sweep'
+    ? 'A host on this network opened several decoy ports in a short time. That is the shape of a port sweep.'
+    : 'A host on this network opened one decoy port again and again. That is repeated connections to one port.'
+  const day = utcDay(input.now)
+  const mark = profile.pattern === 'sweep' ? profile.ports.join('.') : String(profile.ports[0] ?? 0)
+  const episode = `${day}|${profile.pattern}|${bssid}|${mark}`.slice(0, 80)
+  const decoyLabel = profile.decoys[0] ?? 'decoy'
+  return {
+    kind: 'intrusion',
+    severity: 'critical',
+    at: input.now,
+    bssid,
+    ssid: decoyLabel.slice(0, 200),
+    channel: null,
+    detail: clip(`${shape} Likely source: ${source}. ${profile.summary}${radioNote} The observer recorded the address, the time, and the ports. It sent no banner and did not identify a person.`),
+    episode,
+  }
 }
 
 export function judgeIntrusion(input: {
-  touches: readonly { ip: string, profileId: string, port: number, outcome: DecoyOutcome, at: string }[]
+  touches: readonly ScanTouch[]
   hosts: readonly SubnetHost[]
   previousHosts: readonly SubnetHost[] | null
   radioEvents: readonly SiteEvent[]
   priorEvents: readonly SiteEvent[]
   now: string
 }): IntrusionJudgment {
-  const none: IntrusionJudgment = { event: null, repeat: false }
+  const none: IntrusionJudgment = { event: null, events: [], repeat: false, profiles: [] }
   const now = Date.parse(input.now)
   if (Number.isNaN(now)) return none
+  const profiles = scanProfiles(input.touches, input.now)
+  if (profiles.length) {
+    const events: SiteEvent[] = []
+    let suppressed = false
+    for (const profile of profiles) {
+      const built = patternEvent(profile, input)
+      if (!built) continue
+      if (input.priorEvents.some((event) => event.kind === 'intrusion' && event.episode === built.episode)) {
+        suppressed = true
+        continue
+      }
+      events.push(built)
+    }
+    if (events.length || suppressed) {
+      return { event: events[0] ?? null, events, repeat: events.length === 0 && suppressed, profiles }
+    }
+  }
   const hits = input.touches.filter((touch) => touch.outcome === 'hit' && isPrivateIpv4(touch.ip) && decoyProfile(touch.profileId)?.selectable)
-  if (hits.length === 0) return none
+  if (hits.length === 0) return { ...none, profiles }
   const byIp = new Map<string, { count: number, profiles: Set<string>, ports: Set<number> }>()
   for (const hit of hits) {
     const found = byIp.get(hit.ip) ?? { count: 0, profiles: new Set<string>(), ports: new Set<number>() }
@@ -485,7 +679,7 @@ export function judgeIntrusion(input: {
   }
   const ranked = [...byIp.entries()].sort((a, b) => b[1].count - a[1].count || a[0].localeCompare(b[0]))
   const top = ranked[0]
-  if (!top) return none
+  if (!top) return { ...none, profiles }
   const [ip, stats] = top
   const host = hostFor(ip, input.hosts)
   const others = ranked.slice(1).map(([address]) => address)
@@ -519,21 +713,19 @@ export function judgeIntrusion(input: {
   const decoyKey = [...stats.profiles].sort().join('.')
   const episode = `${day}|${radio ? radio.bssid : bssid}|${decoyKey}|${radio ? radio.episode.slice(0, 12) : ''}`.slice(0, 80)
   if (input.priorEvents.some((event) => event.kind === 'intrusion' && event.episode === episode)) {
-    return { event: null, repeat: true }
+    return { event: null, events: [], repeat: true, profiles }
   }
-  return {
-    event: {
-      kind: 'intrusion',
-      severity,
-      at: input.now,
-      bssid,
-      ssid: ssid.slice(0, 200),
-      channel: null,
-      detail: clip(detail),
-      episode,
-    },
-    repeat: false,
+  const event: SiteEvent = {
+    kind: 'intrusion',
+    severity,
+    at: input.now,
+    bssid,
+    ssid: ssid.slice(0, 200),
+    channel: null,
+    detail: clip(detail),
+    episode,
   }
+  return { event, events: [event], repeat: false, profiles }
 }
 
 export function responsibleAddress(rows: readonly DecoyConnection[]): DecoyConnection | null {

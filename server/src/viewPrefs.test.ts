@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict'
 import { securitiesInCatalog } from '../../shared/sites.js'
-import { mapPrefFrom, rangePrefFrom, readMapPref, readRangePref, writeMapFilters, writeRangeFilters } from '../../src/viewPrefs.ts'
+import { headlessFrom, mapPrefFrom, rangePrefFrom, readMapPref, readRangePref, writeMapFilters, writeRangeFilters } from '../../src/viewPrefs.ts'
 
+assert.equal(headlessFrom('1'), true)
+assert.equal(headlessFrom(null), false)
+assert.equal(headlessFrom('true'), false)
+assert.equal(headlessFrom('0'), false)
 assert.deepEqual(securitiesInCatalog(['wpa3', 'nope' as 'wpa3', 'enterprise', 'wpa3', null]), ['wpa3', 'enterprise'])
 assert.deepEqual(securitiesInCatalog([]), [])
 

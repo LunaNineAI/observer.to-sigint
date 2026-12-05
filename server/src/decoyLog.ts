@@ -119,11 +119,12 @@ export async function fileIntrusion(
     priorEvents: site.events ?? [],
     now,
   })
-  if (!judgment.event) return { event: null, repeat: judgment.repeat, connections }
-  const events = [...(site.events ?? []), judgment.event].slice(-200)
+  const filed = judgment.events
+  if (filed.length === 0) return { event: null, repeat: judgment.repeat, connections }
+  const events = [...(site.events ?? []), ...filed].slice(-200)
   await saveSite(db, userId, { ...site, events })
-  await insertFindingEvents(db, userId, [{ siteId: site.id, site: site.name, event: judgment.event }])
-  return { event: judgment.event, repeat: false, connections }
+  await insertFindingEvents(db, userId, filed.map((event) => ({ siteId: site.id, site: site.name, event })))
+  return { event: filed[0] ?? null, repeat: false, connections }
 }
 
 export function claimMatches(site: SiteRecord, ssid: unknown, bssid: unknown): boolean {

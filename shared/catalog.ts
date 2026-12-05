@@ -179,26 +179,71 @@ function collapseSafe(networks: ScanAp[]): ScanAp[] {
   return collapseScan(valid)
 }
 
-export function foldScans(catalog: LocalCatalog, scans: JournalScan[]): LocalCatalog {
-  const folded = new Set(catalog.foldedScanIds)
-  const networks = catalog.networks.map((network) => ({ ...network }))
-  const devices = (catalog.devices ?? []).map((device) => ({ ...device, observations: [...device.observations] }))
-  const cells = (catalog.cells ?? []).map((cell) => ({ ...cell, observations: [...cell.observations] }))
-  let history = [...(catalog.history ?? [])]
+function adoptTrusted(catalog: LocalCatalog): {
+  phone: Fix
+  speedMps: number | null
+  trusted: TravelSample | null
+  trustedAccuracy: number | null
+  changed: boolean
+} {
+  const history = catalog.history ?? []
   let phone = catalog.phone
   let speedMps = catalog.speedMps
-  let heardBssids = catalog.heardBssids
   let trusted = lastAdopted(history.map(sampleFromPing))
   let trustedAccuracy = phone.accuracy
-  let trustedSite: string | null | undefined
   if (trusted?.lat != null && trusted.lon != null) {
     const shifted = phone.lat !== trusted.lat || phone.lon !== trusted.lon
     if (shifted) trustedAccuracy = null
-    phone = fixFromSample(trusted, trustedAccuracy)
-    speedMps = trusted.speedMps
-  } else if (phone.lat != null && phone.lon != null) {
+    const nextPhone = fixFromSample(trusted, trustedAccuracy)
+    const nextSpeed = trusted.speedMps ?? null
+    const changed = nextPhone.lat !== phone.lat
+      || nextPhone.lon !== phone.lon
+      || nextPhone.accuracy !== phone.accuracy
+      || nextPhone.altitudeM !== phone.altitudeM
+      || nextPhone.verticalAccuracyM !== phone.verticalAccuracyM
+      || nextPhone.relativeM !== phone.relativeM
+      || nextSpeed !== speedMps
+    return { phone: changed ? nextPhone : phone, speedMps: nextSpeed, trusted, trustedAccuracy, changed }
+  }
+  if (phone.lat != null && phone.lon != null) {
     trusted = sampleFromFix(phone, history.at(-1)?.observedAt ?? '', speedMps)
   }
+  return { phone, speedMps, trusted, trustedAccuracy, changed: false }
+}
+
+function sliceOwned<T>(list: T[], owned: { value: boolean }): T[] {
+  if (owned.value) return list
+  owned.value = true
+  return list.slice()
+}
+
+export function foldScans(catalog: LocalCatalog, scans: JournalScan[]): LocalCatalog {
+  const folded = new Set(catalog.foldedScanIds)
+  let pending = false
+  for (const scan of scans) {
+    if (scan.scanId && !folded.has(scan.scanId)) {
+      pending = true
+      break
+    }
+  }
+  const adopted = adoptTrusted(catalog)
+  if (!pending) {
+    if (!adopted.changed) return catalog
+    return { ...catalog, phone: adopted.phone, speedMps: adopted.speedMps }
+  }
+  const networksOwned = { value: false }
+  const devicesOwned = { value: false }
+  const cellsOwned = { value: false }
+  let networks = catalog.networks
+  let devices = catalog.devices ?? []
+  let cells = catalog.cells ?? []
+  let history = catalog.history ?? []
+  let phone = adopted.phone
+  let speedMps = adopted.speedMps
+  let heardBssids = catalog.heardBssids
+  let trusted = adopted.trusted
+  let trustedAccuracy = adopted.trustedAccuracy
+  let trustedSite: string | null | undefined
   for (const scan of scans) {
     if (!scan.scanId || folded.has(scan.scanId)) continue
     const scanSite = scan.siteId ?? null
@@ -228,6 +273,7 @@ export function foldScans(catalog: LocalCatalog, scans: JournalScan[]): LocalCat
       const index = networks.findIndex((network) => network.bssid === ap.bssid)
       const existing = index >= 0 ? networks[index] : null
       const merged = mergeSiteRecord(existing, ap, stored, seenAt)
+      networks = sliceOwned(networks, networksOwned)
       if (index >= 0) networks[index] = merged
       else networks.unshift(merged)
       heard.push(merged.bssid)
@@ -246,6 +292,7 @@ export function foldScans(catalog: LocalCatalog, scans: JournalScan[]): LocalCat
       try {
         const index = devices.findIndex((item) => item.address === device.address)
         const merged = mergeDevice(index >= 0 ? devices[index] : null, device, stored, seenAt)
+        devices = sliceOwned(devices, devicesOwned)
         if (index >= 0) devices[index] = merged
         else devices.unshift(merged)
       } catch {
@@ -255,6 +302,7 @@ export function foldScans(catalog: LocalCatalog, scans: JournalScan[]): LocalCat
     for (const cell of ping.cells) {
       const index = cells.findIndex((item) => item.key === cellKeyOf(cell))
       const merged = mergeCell(index >= 0 ? cells[index] : null, cell, stored, seenAt)
+      cells = sliceOwned(cells, cellsOwned)
       if (index >= 0) cells[index] = merged
       else cells.unshift(merged)
     }

@@ -25,6 +25,7 @@ export interface DecoyHeard {
   port: number
   outcome: DecoyOutcome
   bytes: number
+  transport: 'tcp' | 'udp'
 }
 
 export interface DecoySession {
@@ -132,6 +133,7 @@ function remember(
     port: entry.port,
     outcome,
     bytes,
+    transport: entry.transport,
   })
   if (heard.length > 400) heard.splice(0, heard.length - 400)
 }

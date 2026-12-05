@@ -60,6 +60,8 @@ function text(res, status, body, extra = {}) {
   res.writeHead(status, {
     'Content-Type': 'text/plain; charset=utf-8',
     'Strict-Transport-Security': hsts,
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
     ...extra,
   })
   res.end(body)
@@ -148,10 +150,7 @@ function proxyUmami(req, res) {
     path: req.url,
     headers,
   }, (response) => {
-    const outgoing = { ...response.headers }
-    delete outgoing['transfer-encoding']
-    delete outgoing.connection
-    if (!outgoing['strict-transport-security']) outgoing['strict-transport-security'] = hsts
+    const outgoing = stripIdentity(response.headers)
     res.writeHead(response.statusCode || 502, outgoing)
     response.pipe(res)
   })
@@ -230,6 +229,56 @@ async function handleAnalytics(req, res) {
   proxyUmami(req, res)
 }
 
+const missing = new Map()
+const MISSING_LIMIT = 40
+const MISSING_WINDOW_MS = 60_000
+
+function clientAddress(req) {
+  const forwarded = header(req, 'x-forwarded-for')
+  const parts = (forwarded || '').split(',').map((part) => part.trim()).filter(Boolean)
+  return parts[parts.length - 1] || req.socket.remoteAddress || ''
+}
+
+function missingLimited(req, now = Date.now()) {
+  const ip = clientAddress(req)
+  if (!ip) return false
+  const row = missing.get(ip)
+  if (row && row.until > now) return true
+  return !row && missing.size > 4000
+}
+
+function noteMissing(req, status, now = Date.now()) {
+  if (status !== 404) return
+  const path = new URL(req.url || '/', 'http://127.0.0.1').pathname
+  if (path === '/health') return
+  const ip = clientAddress(req)
+  if (!ip || (missing.size > 4000 && !missing.has(ip))) return
+  if (missing.size > 2000) {
+    for (const [key, row] of missing) {
+      if (row.until <= now && now - row.start > MISSING_WINDOW_MS) missing.delete(key)
+    }
+  }
+  const row = missing.get(ip)
+  if (!row || now - row.start > MISSING_WINDOW_MS) {
+    missing.set(ip, { start: now, count: 1, until: 0 })
+    return
+  }
+  row.count += 1
+  if (row.count > MISSING_LIMIT) row.until = now + MISSING_WINDOW_MS
+}
+
+function stripIdentity(headers) {
+  const outgoing = { ...headers }
+  delete outgoing['transfer-encoding']
+  delete outgoing.connection
+  delete outgoing['x-powered-by']
+  delete outgoing.server
+  if (!outgoing['x-content-type-options']) outgoing['x-content-type-options'] = 'nosniff'
+  if (!outgoing['referrer-policy']) outgoing['referrer-policy'] = 'no-referrer'
+  if (!outgoing['strict-transport-security']) outgoing['strict-transport-security'] = hsts
+  return outgoing
+}
+
 function handleRequest(req, res) {
   if (forwardedProto(req) === 'http') {
     const host = header(req, 'x-forwarded-host') || header(req, 'host') || 'observer.to'
@@ -238,6 +287,10 @@ function handleRequest(req, res) {
       'Strict-Transport-Security': hsts,
     })
     res.end()
+    return
+  }
+  if (missingLimited(req)) {
+    text(res, 429, 'Too many requests.')
     return
   }
   const requestHost = header(req, 'x-forwarded-host') || header(req, 'host') || ''
@@ -268,12 +321,11 @@ function handleRequest(req, res) {
     path: req.url,
     headers,
   }, (response) => {
-    const outgoing = { ...response.headers }
-    delete outgoing['transfer-encoding']
-    delete outgoing.connection
-    if (!outgoing['strict-transport-security']) outgoing['strict-transport-security'] = hsts
+    const status = response.statusCode || 502
+    noteMissing(req, status)
+    const outgoing = stripIdentity(response.headers)
     if (!outgoing['content-security-policy']) outgoing['content-security-policy'] = 'upgrade-insecure-requests'
-    res.writeHead(response.statusCode || 502, outgoing)
+    res.writeHead(status, outgoing)
     response.pipe(res)
   })
   upstream.on('error', () => {

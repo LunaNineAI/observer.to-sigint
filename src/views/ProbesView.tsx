@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
-import { commonDecoyOffers, decoyName, decoySeed, responsibleAddress, utcDay, type DecoyConnection } from '../../shared/intrusion'
+import { commonDecoyOffers, decoyName, decoySeed, profilesFromLog, responsibleAddress, utcDay, type DecoyConnection } from '../../shared/intrusion'
 import { mergeLiveLanDevices, OWNED_NETWORK_DISCLAIMER, type LanDeviceRow, type OwnedConsent, type SubnetCatalog } from '../../shared/ownedNetwork'
 import type { SiteRecord } from '../../shared/sites'
 import type { DeviceRecord, NetworkRecord } from '../../shared/types'
 import { api, type Account } from '../api'
 import { isDemoMode } from '../demo'
 
-const WATCH_COPY = 'This Mac announces a changing set of ordinary device names on a network you own and listens on their ports. It records the address, the time, the decoy, and the port. It does not record what was sent.'
+const WATCH_COPY = 'This Mac announces a changing set of ordinary device names on a network you own and listens on their ports. It records the address, the time, the decoy, and the port, and keeps a profile of a burst. The decoy ports stay open. A block on the rest of this Mac is listed under This Mac. It does not record what was sent.'
 
 const DEMO_LAN: LanDeviceRow[] = [
   { ip: '10.0.0.20', mac: 'aa:bb:cc:dd:ee:01', name: 'kitchen', active: true, lastSeen: '2026-12-05T15:00:00.000Z' },
@@ -56,6 +56,7 @@ export function ProbesView({
     devices.map((radio) => ({ address: radio.address, addressType: radio.addressType, name: radio.name, serviceUuids: radio.serviceUuids })),
   )
   const marked = responsibleAddress(connections)
+  const profiles = profilesFromLog(connections)
 
   useEffect(() => {
     if (!site || demo) {
@@ -209,6 +210,18 @@ export function ProbesView({
             </ul>
           )}
           {shownDevices.length === 0 && <p className="empty">{lanRows.length === 0 ? 'No devices on this network yet.' : 'No devices match this filter.'}</p>}
+        </div>
+      )}
+      {profiles.length > 0 && (
+        <div>
+          <h3>Profiles</h3>
+          <ul className="diff-list">
+            {profiles.map((profile) => (
+              <li key={`${profile.ip}:${profile.pattern}:${profile.startedAt}`}>
+                {profile.pattern === 'sweep' ? 'Port sweep' : 'Repeated port'} · {profile.ip} · {profile.summary}
+              </li>
+            ))}
+          </ul>
         </div>
       )}
       {connections.length > 0 && (

@@ -270,6 +270,30 @@ export function writeLogPref(pref: LogViewPref): void {
   writeJson(LOG_KEY, pref)
 }
 
+const HEADLESS_KEY = 'observer.headless'
+
+/** Only the stored value `1` turns headless on. Any other stored text stays off. */
+export function headlessFrom(stored: string | null): boolean {
+  return stored === '1'
+}
+
+export function readHeadless(): boolean {
+  try {
+    return headlessFrom(localStorage.getItem(HEADLESS_KEY))
+  } catch {
+    return false
+  }
+}
+
+export function writeHeadless(on: boolean): void {
+  try {
+    if (on) localStorage.setItem(HEADLESS_KEY, '1')
+    else localStorage.removeItem(HEADLESS_KEY)
+  } catch {
+    // The choice still applies for this visit when storage is blocked.
+  }
+}
+
 export function readSitesPref(): SitesViewPref {
   const stored = record(readJson(SITES_KEY))
   const filter = stored?.filter

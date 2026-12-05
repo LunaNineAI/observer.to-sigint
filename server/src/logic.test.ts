@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { emptyCatalog, foldScans, presentCatalog, reconcileCatalog, scanHearsSaved, stampFixPostalCode } from '../../shared/catalog.js'
+import { catalogPictureKey, holdPicture } from '../../shared/pictureKey.js'
 import { catalogBundleCsv, catalogCsv } from '../../shared/csv.js'
 import { catalogForensicsMarkdown } from '../../shared/forensics.js'
 import { haversineMeters } from '../../shared/geo.js'
@@ -238,6 +239,33 @@ const clearedBeacons = foldScans(withBeacons, [{
 }])
 assert.equal(presentCatalog(clearedBeacons).range.heardDevices.length, 0)
 assert.equal(clearedBeacons.devices.some((device) => device.address === 'b0:00:00:00:00:02'), true)
+const cafeDevice = withBeacons.devices.find((device) => device.address === 'b0:00:00:00:00:01')
+const cafeNetwork = withBeacons.networks.find((network) => network.bssid.endsWith('01'))
+const hallAgain = foldScans(withBeacons, [{
+  ...hallScan,
+  scanId: '77777777-7777-4777-8777-777777777777',
+  observedAt: '2026-01-01T00:00:40.000Z',
+}])
+assert.equal(hallAgain.devices.find((device) => device.address === 'b0:00:00:00:00:01'), cafeDevice)
+assert.equal(hallAgain.devices.find((device) => device.address === 'b0:00:00:00:00:01')?.observations, cafeDevice?.observations)
+assert.equal(hallAgain.networks.find((network) => network.bssid.endsWith('01')), cafeNetwork)
+assert.notEqual(hallAgain.networks.find((network) => network.bssid.endsWith('09')), withBeacons.networks.find((network) => network.bssid.endsWith('09')))
+assert.equal(foldScans(withBeacons, [beaconScan, hallScan]), withBeacons)
+const picture = presentCatalog(withBeacons)
+const pictureKey = catalogPictureKey(withBeacons, picture.range.radiusM, null, picture.circle.map((network) => network.bssid))
+assert.equal(catalogPictureKey(withBeacons, picture.range.radiusM, null, picture.circle.map((network) => network.bssid)), pictureKey)
+const movedPhone = { ...withBeacons, phone: { ...withBeacons.phone, lat: (withBeacons.phone.lat ?? 0) + 0.01 } }
+assert.notEqual(catalogPictureKey(movedPhone, picture.range.radiusM, null, []), pictureKey)
+const louder = {
+  ...withBeacons,
+  networks: withBeacons.networks.map((network) => network.bssid.endsWith('01') ? { ...network, lastRssi: network.lastRssi + 15 } : network),
+}
+assert.notEqual(catalogPictureKey(louder, picture.range.radiusM, null, []), pictureKey)
+const heldView = { waiting: 1, count: 2, syncedNow: 0, map: 'drawn' }
+assert.equal(holdPicture({ view: heldView, key: pictureKey }, { ...heldView, map: 'next' }, pictureKey), heldView)
+assert.equal(holdPicture({ view: heldView, key: pictureKey }, { ...heldView, map: 'next' }, 'rssi').map, 'next')
+assert.equal(holdPicture({ view: heldView, key: pictureKey }, { ...heldView, waiting: 4 }, pictureKey).waiting, 4)
+assert.equal(holdPicture({ view: heldView, key: pictureKey }, { ...heldView, waiting: 4 }, pictureKey).map, 'drawn')
 const pending = {
   ...scanA,
   scanId: '33333333-3333-4333-8333-333333333333',

@@ -25,6 +25,7 @@ import { assertSitePostal } from './sitePostal.js'
 import { ApiError } from './http.js'
 import { INCLUDED_VIEWERS, isPaidPlan, SESSION_ELSEWHERE } from '../../shared/plans.js'
 import { clientIp } from './clientIp.js'
+import { AUTH_WINDOW_SEC, authBucket, authLimit } from './rateLimit.js'
 import { deviceAddressRefresh } from './sessionLife.js'
 import { asAccountProfile } from '../../shared/profile.js'
 import { unitSystemFromBody } from '../../shared/units.js'
@@ -307,6 +308,16 @@ function viewerBlocked(pathname: string): boolean {
   ].includes(pathname)
 }
 
+async function authGate(
+  store: Store,
+  req: IncomingMessage,
+  route: 'request' | 'verify' | 'totp' | 'redeem',
+): Promise<'allow' | 'silent' | 'limited'> {
+  const allowed = await store.claimRate(authBucket(route, clientIp(req) ?? 'unknown'), authLimit(route), AUTH_WINDOW_SEC)
+  if (allowed) return 'allow'
+  return route === 'request' ? 'silent' : 'limited'
+}
+
 async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMessage, res: ServerResponse): Promise<void> {
   const origin = req.headers.origin
   if (origin && ORIGINS.has(origin)) {
@@ -316,6 +327,8 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
   res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Observer-Org')
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
   res.setHeader('Strict-Transport-Security', 'max-age=15552000; includeSubDomains')
+  res.setHeader('X-Content-Type-Options', 'nosniff')
+  res.setHeader('Referrer-Policy', 'no-referrer')
   if (req.method === 'OPTIONS') {
     res.writeHead(204)
     res.end()
@@ -333,6 +346,11 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/auth/request') {
+    if (await authGate(store, req, 'request') === 'silent') {
+      await readBody(req).catch(() => '')
+      send(res, 200, { ok: true })
+      return
+    }
     let email: string | null = null
     let client: unknown
     try {
@@ -355,26 +373,31 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/auth/verify') {
+    if (await authGate(store, req, 'verify') === 'limited') throw new ApiError(429, 'too many requests')
     const body = JSON.parse(await readBody(req)) as { token?: unknown }
     send(res, 200, await verifyLogin(store, body.token))
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/auth/totp/setup') {
+    if (await authGate(store, req, 'totp') === 'limited') throw new ApiError(429, 'too many requests')
     const body = JSON.parse(await readBody(req)) as { challenge?: unknown }
     send(res, 200, await setupTotp(store, body.challenge))
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/auth/totp/confirm') {
+    if (await authGate(store, req, 'totp') === 'limited') throw new ApiError(429, 'too many requests')
     const body = JSON.parse(await readBody(req)) as { challenge?: unknown; code?: unknown; client?: unknown }
     send(res, 200, await confirmTotp(store, body.challenge, body.code, body.client, clientIp(req)))
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/auth/totp') {
+    if (await authGate(store, req, 'totp') === 'limited') throw new ApiError(429, 'too many requests')
     const body = JSON.parse(await readBody(req)) as { challenge?: unknown; code?: unknown; client?: unknown }
     send(res, 200, await completeTotp(store, body.challenge, body.code, body.client, clientIp(req)))
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/analytics/redeem') {
+    if (await authGate(store, req, 'redeem') === 'limited') throw new ApiError(429, 'too many requests')
     const body = JSON.parse(await readBody(req)) as { code?: unknown }
     const userId = typeof body.code === 'string' ? await store.redeemAnalyticsCode(body.code) : null
     if (!userId) throw new ApiError(403, 'analytics sign-in was refused')

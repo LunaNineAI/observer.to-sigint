@@ -28,12 +28,24 @@ export interface StoredScan {
   uploaded?: boolean
 }
 
+export interface JournalDelta {
+  reset: boolean
+  epoch: number
+  cursor: number
+  waiting: number
+  scans: StoredScan[]
+  catalog?: string
+  journal?: string
+}
+
 export class CatalogStore {
   revision = 0
   private journalItems: StoredScan[] | null = null
   private journalDirty = false
   private catalogObject: Record<string, unknown> | null = null
   private catalogDirty = false
+  private nextCursor = 0
+  private cursorOf = new Map<string, number>()
 
   constructor(
     private readonly catalogFile: string,
@@ -42,6 +54,8 @@ export class CatalogStore {
 
   clear(): void {
     this.revision += 1
+    this.cursorOf.clear()
+    this.nextCursor = 0
     this.journalItems = []
     this.catalogObject = {}
     this.journalDirty = false
@@ -52,12 +66,42 @@ export class CatalogStore {
 
   replace(catalog: string, journal: string): void {
     this.revision += 1
+    this.cursorOf.clear()
+    this.nextCursor = 0
     this.catalogObject = parseObject(catalog)
     this.journalItems = parseJournal(journal)
     this.journalDirty = false
     this.catalogDirty = false
+    this.indexJournal()
     writeText(this.catalogFile, catalog.trim() ? JSON.stringify(this.catalogObject) : '')
     writeText(this.journalFile, JSON.stringify(this.journalItems))
+  }
+
+  head(): { epoch: number; cursor: number } {
+    this.indexJournal()
+    return { epoch: this.revision, cursor: this.nextCursor }
+  }
+
+  journalSince(epoch: number, cursor: number): JournalDelta {
+    this.indexJournal()
+    const waiting = this.unuploaded().length
+    if (!Number.isFinite(epoch) || epoch !== this.revision) {
+      return {
+        reset: true,
+        epoch: this.revision,
+        cursor: this.nextCursor,
+        waiting,
+        scans: [],
+        catalog: this.readCatalog(),
+        journal: this.readJournal(),
+      }
+    }
+    const scans: StoredScan[] = []
+    for (const scan of this.journal()) {
+      const seq = scan.scanId ? this.cursorOf.get(scan.scanId) ?? 0 : 0
+      if (seq > cursor) scans.push(scan)
+    }
+    return { reset: false, epoch: this.revision, cursor: this.nextCursor, waiting, scans }
   }
 
   readCatalog(): string {
@@ -134,6 +178,7 @@ export class CatalogStore {
 
   append(scan: StoredScan): void {
     this.journal().push(scan)
+    this.note(scan)
     this.journalDirty = true
     this.persist()
   }
@@ -141,6 +186,7 @@ export class CatalogStore {
   enqueue(scans: StoredScan[]): void {
     if (!scans.length) return
     this.journal().push(...scans)
+    for (const scan of scans) this.note(scan)
     this.journalDirty = true
     this.persist()
   }
@@ -188,6 +234,16 @@ export class CatalogStore {
   private journal(): StoredScan[] {
     if (!this.journalItems) this.journalItems = parseJournal(readText(this.journalFile))
     return this.journalItems
+  }
+
+  private note(scan: StoredScan): void {
+    if (!scan.scanId || this.cursorOf.has(scan.scanId)) return
+    this.nextCursor += 1
+    this.cursorOf.set(scan.scanId, this.nextCursor)
+  }
+
+  private indexJournal(): void {
+    for (const scan of this.journal()) this.note(scan)
   }
 
   private catalog(): Record<string, unknown> {

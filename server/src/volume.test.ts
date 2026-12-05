@@ -4,7 +4,7 @@ import { distanceFromRssi } from '../../shared/pathloss.js'
 import { floorCenterM } from '../../shared/signalFloor.js'
 import { compactScan, thinTrack, trackFixFrom } from '../../shared/replay.js'
 import { bearingDeg } from '../../shared/stationary.js'
-import { beyondLocalFrame, layoutVolume, radioPoint } from '../../shared/volume.js'
+import { beyondLocalFrame, layoutVolume, radioPoint, volumePoseHolds, type VolumeLayout } from '../../shared/volume.js'
 import type { TravelSample } from '../../shared/travel.js'
 import type { ScenePing } from '../../shared/types.js'
 
@@ -411,3 +411,32 @@ assert.equal(announcedLamp.x, looseLamp.x)
 assert.equal(announcedLamp.z, looseLamp.z)
 assert.equal(beyondLocalFrame({ x: 316, z: 0 }, { x: 0, z: 0 }, 50), true)
 assert.equal(beyondLocalFrame({ x: 20, z: 0 }, { x: 0, z: 0 }, 50), false)
+
+function pose(x: number, radiusM = 10): VolumeLayout {
+  return {
+    origin: { lat: 47, lon: -122 },
+    spheres: [{
+      id: 'cafe',
+      label: 'Cafe',
+      rssi: -40,
+      security: 'wpa2',
+      radiusM,
+      floor: null,
+      color: '#fff',
+      kind: 'wifi',
+      x,
+      y: 0,
+      z: 0,
+    }],
+    rooms: [],
+    plates: [],
+    edges: [],
+    path: [],
+    phone: { x: 0, y: 0, z: 0 },
+    storyM: 3,
+  }
+}
+assert.equal(volumePoseHolds(pose(0), pose(0.4)), true)
+assert.equal(volumePoseHolds(pose(0), pose(2)), false)
+assert.equal(volumePoseHolds(pose(0, 10), pose(0, 12)), false)
+assert.equal(volumePoseHolds(pose(0), { ...pose(0), phone: { x: 3, y: 0, z: 0 } }), false)

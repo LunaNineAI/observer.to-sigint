@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { assembleListening, listeningNames, probeWatchAction, utcDay, type ActiveDecoy } from '../shared/intrusion'
+import type { SubnetHost } from '../shared/ownedNetwork'
 import type { SubnetCatalog } from '../shared/ownedNetwork'
 import type { SiteRecord } from '../shared/sites'
 import { api } from './api'
@@ -18,6 +19,7 @@ export function ProbeWatch({
   onAlert: (text: string) => void
 }) {
   const names = useRef<string[]>([])
+  const hosts = useRef<Pick<SubnetHost, 'ip' | 'name'>[]>([])
   const namedAt = useRef(0)
   const applied = useRef('')
   const appliedSite = useRef('')
@@ -68,6 +70,7 @@ export function ProbeWatch({
         const catalog = await window.wifiMapping?.ownedLan?.catalog()
         if (generation.current !== gen) return names.current
         names.current = catalog?.hosts.flatMap((host) => (host.name ? [host.name] : [])) ?? []
+        hosts.current = catalog?.hosts.map((host) => ({ ip: host.ip, name: host.name })) ?? []
         catalogRef.current(catalog ?? null)
       } catch {
         names.current = names.current
@@ -93,6 +96,7 @@ export function ProbeWatch({
           appliedSite.current = ''
           namedAt.current = 0
           names.current = []
+          hosts.current = []
           listenRef.current([])
           catalogRef.current(null)
           if (generation.current !== gen) return
@@ -124,7 +128,12 @@ export function ProbeWatch({
           }
         }
         const drained = await probes?.drain()
-        if (generation.current !== gen || !drained?.length || !joined) return
+        if (generation.current !== gen || !drained) return
+        const remote = await window.wifiMapping?.remoteAccess?.note({
+          connections: drained,
+          names: hosts.current,
+        })?.catch(() => null)
+        if (generation.current !== gen || !drained.length || !joined) return
         const filed = await api.reportIntrusion({
           siteId,
           ssid: joined.ssid,
@@ -136,12 +145,17 @@ export function ProbeWatch({
             decoyName: row.decoyName,
             port: row.port,
             outcome: row.outcome,
+            transport: row.transport,
+            ...(row.bytes > 0 && row.bytes <= 256 ? { bytes: row.bytes } : {}),
           })),
         })
         if (generation.current !== gen) return
         if (filed.event) {
           alertRef.current(filed.event.detail)
-          void window.wifiMapping?.occupancy?.notify({ title: 'Probe', body: filed.event.detail.slice(0, 180) })
+          const shaped = /port sweep|repeated connections to one port/.test(filed.event.detail)
+          if (!shaped || remote?.alerts !== false) {
+            void window.wifiMapping?.occupancy?.notify({ title: 'Probe', body: filed.event.detail.slice(0, 180) })
+          }
         }
       } finally {
         running = false

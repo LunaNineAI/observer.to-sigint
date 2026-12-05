@@ -9,6 +9,18 @@ export interface DriveStatus {
 export interface LocalCatalogFile {
   catalog: string
   journal: string
+  epoch?: number
+  cursor?: number
+}
+
+export interface JournalSinceResult {
+  reset: boolean
+  epoch: number
+  cursor: number
+  waiting: number
+  scans: JournalScan[]
+  catalog?: string
+  journal?: string
 }
 
 export interface SilentClip {
@@ -29,6 +41,7 @@ interface WardrivePlugin {
   keepStatus(): Promise<{ keep: boolean }>
   getStatus(): Promise<DriveStatus>
   getLocalCatalog(): Promise<LocalCatalogFile>
+  journalSince(options: { epoch: number; cursor: number }): Promise<JournalSinceResult>
   saveLocalCatalog(options: { catalog: string }): Promise<void>
   markUploaded(options: { scanIds: string }): Promise<void>
   enqueue(options: { scans: string }): Promise<void>
@@ -51,6 +64,9 @@ class WardriveWeb extends WebPlugin implements WardrivePlugin {
   private running = false
   private catalog = ''
   private journal = '[]'
+  private epoch = 0
+  private cursor = 0
+  private cursorOf = new Map<string, number>()
 
   async captureSilent(_options: { seconds: number }): Promise<SilentClip> {
     throw new Error('camera capture is available on the Mac and Android apps')
@@ -124,7 +140,34 @@ class WardriveWeb extends WebPlugin implements WardrivePlugin {
   }
 
   async getLocalCatalog(): Promise<LocalCatalogFile> {
-    return { catalog: this.catalog, journal: this.journal }
+    this.indexJournal()
+    return { catalog: this.catalog, journal: this.journal, epoch: this.epoch, cursor: this.cursor }
+  }
+
+  async journalSince(options: { epoch: number; cursor: number }): Promise<JournalSinceResult> {
+    this.indexJournal()
+    const items = parseJournal(this.journal)
+    const waiting = items.filter((item) => !item.uploaded).length
+    const epoch = Number.isFinite(options.epoch) ? Math.trunc(options.epoch) : -1
+    const cursor = Number.isFinite(options.cursor) ? options.cursor : -1
+    if (epoch !== this.epoch) {
+      return {
+        reset: true,
+        epoch: this.epoch,
+        cursor: this.cursor,
+        waiting,
+        scans: [],
+        catalog: this.catalog,
+        journal: this.journal,
+      }
+    }
+    return {
+      reset: false,
+      epoch: this.epoch,
+      cursor: this.cursor,
+      waiting,
+      scans: items.filter((item) => (this.cursorOf.get(item.scanId) ?? 0) > cursor),
+    }
   }
 
   async saveLocalCatalog(options: { catalog: string }): Promise<void> {
@@ -142,7 +185,9 @@ class WardriveWeb extends WebPlugin implements WardrivePlugin {
 
   async enqueue(options: { scans: string }): Promise<void> {
     const items = parseJournal(this.journal)
-    items.push(...parseJournal(options.scans))
+    const added = parseJournal(options.scans)
+    items.push(...added)
+    for (const scan of added) this.cursor = noteScan(this.cursorOf, scan.scanId, this.cursor)
     this.journal = JSON.stringify(items)
     this.notifyListeners('scanQueued', {})
   }
@@ -151,16 +196,36 @@ class WardriveWeb extends WebPlugin implements WardrivePlugin {
     this.running = false
     this.catalog = ''
     this.journal = '[]'
+    this.epoch += 1
+    this.cursor = 0
+    this.cursorOf.clear()
   }
 
   async replaceLocal(options: { catalog: string; journal: string }): Promise<void> {
     this.catalog = options.catalog
     this.journal = options.journal.trim() ? options.journal : '[]'
+    this.epoch += 1
+    this.cursor = 0
+    this.cursorOf.clear()
+    this.indexJournal()
   }
 
   async joinedNetwork(): Promise<{ ssid?: string; bssid?: string } | null> {
     return null
   }
+
+  private indexJournal(): void {
+    for (const scan of parseJournal(this.journal)) {
+      this.cursor = noteScan(this.cursorOf, scan.scanId, this.cursor)
+    }
+  }
+}
+
+function noteScan(cursorOf: Map<string, number>, scanId: string, cursor: number): number {
+  if (!scanId || cursorOf.has(scanId)) return cursor
+  const next = cursor + 1
+  cursorOf.set(scanId, next)
+  return next
 }
 
 function parseJournal(text: string): JournalScan[] {
@@ -184,6 +249,7 @@ interface MacBridge {
   keepStatus(): Promise<{ keep: boolean }>
   getStatus(): Promise<DriveStatus>
   getLocalCatalog(): Promise<LocalCatalogFile>
+  journalSince(options: { epoch: number; cursor: number }): Promise<JournalSinceResult>
   saveLocalCatalog(options: { catalog: string }): Promise<void>
   markUploaded(options: { scanIds: string }): Promise<void>
   enqueue(options: { scans: string }): Promise<void>
@@ -234,6 +300,10 @@ class WardriveMac extends WebPlugin {
 
   getLocalCatalog(): Promise<LocalCatalogFile> {
     return this.bridge.getLocalCatalog()
+  }
+
+  journalSince(options: { epoch: number; cursor: number }): Promise<JournalSinceResult> {
+    return this.bridge.journalSince(options)
   }
 
   saveLocalCatalog(options: { catalog: string }): Promise<void> {

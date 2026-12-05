@@ -10,6 +10,7 @@ import {
 import { useScrollToSearch } from '../searchFocus'
 import { rememberSecurityReadings } from '../searchMemory'
 import { track } from '../analytics'
+import { RemoteAccess } from './RemoteAccess'
 
 export function MacSecurity({ focusId = null }: { focusId?: string | null }) {
   const [readings, setReadings] = useState<SecurityReading[] | null>(null)
@@ -85,6 +86,7 @@ export function MacSecurity({ focusId = null }: { focusId?: string | null }) {
           </ul>
         </>
       )}
+      <RemoteAccess />
     </section>
   )
 }

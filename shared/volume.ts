@@ -566,6 +566,40 @@ function platesFor(
   }))
 }
 
+const POSE_HOLD_M = 0.5
+
+function pointHolds(previous: VolumePoint | null, next: VolumePoint | null): boolean {
+  if (previous == null || next == null) return previous === next
+  return Math.abs(previous.x - next.x) <= POSE_HOLD_M
+    && Math.abs(previous.y - next.y) <= POSE_HOLD_M
+    && Math.abs(previous.z - next.z) <= POSE_HOLD_M
+}
+
+/** True when the drawn phone, spheres, and room marks stayed within half a meter. */
+export function volumePoseHolds(previous: VolumeLayout, next: VolumeLayout): boolean {
+  if (!pointHolds(previous.phone, next.phone)) return false
+  if (previous.spheres.length !== next.spheres.length) return false
+  for (let index = 0; index < previous.spheres.length; index += 1) {
+    const before = previous.spheres[index]
+    const after = next.spheres[index]
+    if (!before || !after || before.id !== after.id) return false
+    if (!pointHolds(before, after)) return false
+    if (Math.abs(before.radiusM - after.radiusM) > POSE_HOLD_M) return false
+  }
+  if (previous.rooms.length !== next.rooms.length) return false
+  for (let index = 0; index < previous.rooms.length; index += 1) {
+    const before = previous.rooms[index]
+    const after = next.rooms[index]
+    if (!before || !after || before.id !== after.id || before.marks.length !== after.marks.length) return false
+    for (let markIndex = 0; markIndex < before.marks.length; markIndex += 1) {
+      const beforeMark = before.marks[markIndex]
+      const afterMark = after.marks[markIndex]
+      if (!beforeMark || !afterMark || beforeMark.id !== afterMark.id || !pointHolds(beforeMark, afterMark)) return false
+    }
+  }
+  return true
+}
+
 function plateSpread(spheres: VolumeSphere[], phone: VolumePoint | null, rooms: VolumeRoom[]): { x: number; z: number; widthM: number; depthM: number } {
   let minX = Infinity
   let maxX = -Infinity

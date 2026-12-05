@@ -404,6 +404,15 @@ export class Store {
     }
   }
 
+  async claimRate(bucket: string, limit: number, windowSec: number): Promise<boolean> {
+    if (!/^auth:[a-z]+:(?:[0-9a-f:.]+|unknown):\d+$/i.test(bucket) || bucket.length > 120) return false
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) return false
+    if (!Number.isInteger(windowSec) || windowSec < 1 || windowSec > 3600) return false
+    const count = await this.redis.incr(bucket)
+    if (count === 1) await this.redis.expire(bucket, windowSec)
+    return count <= limit
+  }
+
   async close(): Promise<void> {
     await this.redis.quit()
     await this.db.end()

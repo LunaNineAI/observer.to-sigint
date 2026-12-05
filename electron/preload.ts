@@ -12,6 +12,11 @@ contextBridge.exposeInMainWorld('wifiMapping', {
   ownedLan: {
     catalog: () => ipcRenderer.invoke('owned-lan:catalog'),
   },
+  remoteAccess: {
+    status: () => ipcRenderer.invoke('remote-access:status'),
+    update: (value: { brute?: boolean; addresses?: boolean; alerts?: boolean; exclusions?: string[] }) => ipcRenderer.invoke('remote-access:update', value),
+    note: (options: { connections: unknown[]; names?: { ip: string; name: string | null }[] }) => ipcRenderer.invoke('remote-access:note', options),
+  },
   probes: {
     apply: (options: { decoys: { profileId: string; name: string | null }[] }) => ipcRenderer.invoke('probes:apply', options),
     status: () => ipcRenderer.invoke('probes:status'),
@@ -27,6 +32,7 @@ contextBridge.exposeInMainWorld('wifiMapping', {
     keepStatus: () => ipcRenderer.invoke('wardrive:keep-status'),
     getStatus: () => ipcRenderer.invoke('wardrive:status'),
     getLocalCatalog: () => ipcRenderer.invoke('wardrive:catalog'),
+    journalSince: (options: { epoch: number; cursor: number }) => ipcRenderer.invoke('wardrive:journal-since', options),
     saveLocalCatalog: (options: { catalog: string }) => ipcRenderer.invoke('wardrive:save', options),
     markUploaded: (options: { scanIds: string }) => ipcRenderer.invoke('wardrive:uploaded', options),
     enqueue: (options: { scans: string }) => ipcRenderer.invoke('wardrive:enqueue', options),

@@ -16,7 +16,7 @@ import { isDemoMode, isEmbedMode, leaveDemo } from './demo'
 import { demoSite } from './demoData'
 import { sessionToken } from './session'
 import { useSessionPresence } from './sessionPresence'
-import { loadView, type RefreshMode } from './localCatalog'
+import { flushLocalCatalog, loadView, type LocalView, type RefreshMode } from './localCatalog'
 import { groupSearchHits, searchNeedle, type SearchHit, type SearchTab } from '../shared/search'
 import { SearchBar } from './SearchBar'
 import { catalogSearchHits, loadAccountHits, loadMacHits } from './searchIndex'
@@ -36,6 +36,7 @@ import { ProbeWatch } from './ProbeWatch'
 import { SiteLaunch } from './views/SiteLaunch'
 import { isViewerOnly, storedWorkspaceId } from './workspace'
 import { UnitSystemProvider, useUnitChoice } from './unitSystem'
+import { readHeadless, writeHeadless } from './viewPrefs'
 import { HostScan } from './views/HostScan'
 import { MacSecurity } from './views/MacSecurity'
 import { AnchorPrompt } from './AnchorPrompt'
@@ -91,6 +92,8 @@ function driveError(reason: unknown): string {
   return raw.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '')
 }
 
+const NO_HITS: SearchHit[] = []
+
 export function App() {
   useSessionPresence()
   const embed = isEmbedMode()
@@ -139,6 +142,7 @@ export function App() {
   const [anchorOpen, setAnchorOpen] = useState(false)
   const [anchorRequired, setAnchorRequired] = useState(false)
   const [keepSensing, setKeepSensing] = useState(false)
+  const [headless, setHeadless] = useState(() => readHeadless())
   const [archiveBusy, setArchiveBusy] = useState(false)
   const [probeListening, setProbeListening] = useState<string[]>([])
   const [probeCatalog, setProbeCatalog] = useState<SubnetCatalog | null>(null)
@@ -183,23 +187,26 @@ export function App() {
       setError(reason instanceof Error ? reason.message : 'The invite could not be accepted')
     })
   }, [account])
-  const catalogHits = useMemo(() => catalogSearchHits({
-    heard: range?.heard ?? [],
-    heardDevices: range?.heardDevices ?? [],
-    accessPoints: map?.accessPoints ?? [],
-    advertisers: map?.advertisers ?? [],
-    networks: map?.networks ?? [],
-    devices: map?.devices ?? [],
-    cells: map?.cells ?? [],
-    rooms: map?.rooms ?? [],
-    movers: map?.movers ?? [],
-    phone: map?.phone ?? range?.phone ?? null,
-    openRows,
-    history: range?.history ?? [],
-    nameFor,
-    nameForGroup,
-    system: units,
-  }), [range, map, openRows, nameFor, nameForGroup, units])
+  const catalogHits = useMemo(() => {
+    if (headless || !searchNeedle(searchQuery)) return NO_HITS
+    return catalogSearchHits({
+      heard: range?.heard ?? [],
+      heardDevices: range?.heardDevices ?? [],
+      accessPoints: map?.accessPoints ?? [],
+      advertisers: map?.advertisers ?? [],
+      networks: map?.networks ?? [],
+      devices: map?.devices ?? [],
+      cells: map?.cells ?? [],
+      rooms: map?.rooms ?? [],
+      movers: map?.movers ?? [],
+      phone: map?.phone ?? range?.phone ?? null,
+      openRows,
+      history: range?.history ?? [],
+      nameFor,
+      nameForGroup,
+      system: units,
+    })
+  }, [headless, searchQuery, range, map, openRows, nameFor, nameForGroup, units])
   const groups = useMemo(
     () => groupSearchHits([...catalogHits, ...remoteHits], searchQuery, macApp ? MAC_SEARCH_TABS : WEB_SEARCH_TABS),
     [catalogHits, remoteHits, searchQuery, macApp],
@@ -293,6 +300,7 @@ export function App() {
     })
   }, [demo, building, anchorLat, anchorLon, anchorBssid, anchorDeviceLat, anchorDeviceLon, sites])
   const queue = useRef(Promise.resolve())
+  const publishedView = useRef<LocalView | null>(null)
   const localGate = useRef({ running: false, again: false })
   const refreshRef = useRef<(mode: RefreshMode) => Promise<unknown>>(() => Promise.resolve())
   const billing = new URLSearchParams(window.location.search).get('billing')
@@ -479,11 +487,14 @@ export function App() {
     ))
     queue.current = run.then(() => undefined, () => undefined)
     return run.then((view) => {
-      setRange(view.range)
-      setMap(view.map)
-      setOpenRows(view.openRows)
-      setCount(view.count)
-      setWaiting(view.waiting)
+      if (view === publishedView.current) return
+      const previous = publishedView.current
+      publishedView.current = view
+      if (previous?.range !== view.range) setRange(view.range)
+      if (previous?.map !== view.map) setMap(view.map)
+      if (previous?.openRows !== view.openRows) setOpenRows(view.openRows)
+      if (previous?.count !== view.count) setCount(view.count)
+      if (previous?.waiting !== view.waiting) setWaiting(view.waiting)
       if (view.syncedNow > 0) setSyncedCount(view.syncedNow)
       setError('')
       if (isDemoMode() || !sessionToken()) {
@@ -502,6 +513,11 @@ export function App() {
     })
   }, [])
   refreshRef.current = refresh
+  useEffect(() => {
+    const flush = () => { void flushLocalCatalog() }
+    window.addEventListener('pagehide', flush)
+    return () => window.removeEventListener('pagehide', flush)
+  }, [])
   const placeSaved = useCallback(() => {
     void refresh(running ? 'pull' : 'sync')
   }, [refresh, running])
@@ -619,6 +635,7 @@ export function App() {
     setRange(null)
     setMap(null)
     setOpenRows([])
+    publishedView.current = null
   }
 
   async function changeSite() {
@@ -794,6 +811,19 @@ export function App() {
         {waiting > 0 && <span>{waitingText(waiting)}</span>}
         {waiting === 0 && syncedCount > 0 && <span>{syncedText(syncedCount)}</span>}
         {syncingNote(note) && <span>{note}</span>}
+        {!gateOpen && (
+          <button
+            type="button"
+            aria-pressed={headless}
+            onClick={() => {
+              const next = !headless
+              setHeadless(next)
+              writeHeadless(next)
+            }}
+          >
+            {headless ? 'Show the picture' : 'Headless'}
+          </button>
+        )}
       </section>}
       {billing === 'success' && account && account.alerts.status !== 'active' && (
         <p className="note">Stripe has not confirmed the subscription yet. Alerts turn on after that confirmation, not from this page.</p>
@@ -830,14 +860,14 @@ export function App() {
         />
       )}
       {error && <p className="warn">{error}</p>}
-      {!embed && <SearchBar
+      {!embed && !headless && <SearchBar
         query={searchQuery}
         groups={groups}
         onQuery={setSearchQuery}
         onChoose={chooseHit}
         onRefresh={refreshRemote}
       />}
-      {!embed && <nav>
+      {!embed && !headless && <nav>
         {tabs.map((item) => (
           <button
             key={item.id}
@@ -871,7 +901,7 @@ export function App() {
             <h3>Probe</h3>
             <p className="probe-mark">{probeAlert}</p>
           </div>
-          <button type="button" onClick={() => { setProbeAlert(''); setTab('probes') }}>Open Probes</button>
+          <button type="button" onClick={() => { setProbeAlert(''); setHeadless(false); writeHeadless(false); setTab('probes') }}>Open Probes</button>
         </div>
       )}
       {!gateOpen && !embed && arrivals.length > 0 && (
@@ -893,6 +923,11 @@ export function App() {
       <div className="stage">
       {gateOpen && account ? (
         <SiteLaunch account={account} onConfirmed={confirmSite} />
+      ) : headless ? (
+        <section className="headless" aria-live="polite">
+          <h2>Headless</h2>
+          <p>Sweeps keep recording. The map and the volume are not drawn.</p>
+        </section>
       ) : <>
       {tab === 'range' && (
         <FieldView

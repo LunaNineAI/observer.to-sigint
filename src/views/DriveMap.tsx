@@ -360,12 +360,65 @@ function rangeHalo(lat: number, lon: number, radius: number, color: string, dash
   })
 }
 
+function optionSame(left: L.CircleMarkerOptions, right: L.CircleMarkerOptions): boolean {
+  return left.radius === right.radius
+    && left.color === right.color
+    && left.fillColor === right.fillColor
+    && left.fillOpacity === right.fillOpacity
+    && left.weight === right.weight
+}
+
+function haloMatches(pin: MapPin, halo: WantedPin['halo']): boolean {
+  if (!halo) return pin.halo == null
+  if (!pin.halo) return false
+  return pin.halo.getRadius() === halo.radius && pin.halo.options.color === halo.color
+}
+
+function pinMatches(pin: MapPin, item: WantedPin): boolean {
+  const at = pin.marker.getLatLng()
+  return Math.abs(at.lat - item.lat) < 1e-6
+    && Math.abs(at.lng - item.lon) < 1e-6
+    && pin.text === item.text
+    && optionSame(pin.style, item.style)
+    && haloMatches(pin, item.halo)
+}
+
+function pinDrift(stable: Map<string, MapPin>, wanted: WantedPin[]): { same: boolean; dirty: Set<string> } {
+  const dirty = new Set<string>()
+  const wantedKeys = new Set<string>()
+  for (const item of wanted) {
+    wantedKeys.add(item.key)
+    const pin = stable.get(item.key)
+    if (!pin || !pinMatches(pin, item)) dirty.add(item.key)
+  }
+  for (const key of stable.keys()) {
+    if (!wantedKeys.has(key)) dirty.add(key)
+  }
+  return { same: dirty.size === 0, dirty }
+}
+
+function deviceIsQuiet(
+  marker: L.CircleMarker | null,
+  halo: L.Circle | null,
+  shown: { lat: number; lon: number },
+  title: string,
+  radiusM: number,
+  showGps: boolean,
+): boolean {
+  if (!marker) return false
+  if (marker.getLatLng().distanceTo(L.latLng(shown.lat, shown.lon)) >= 1) return false
+  if (marker.getTooltip()?.getContent() !== title) return false
+  if (!showGps) return halo == null
+  return halo != null && halo.getRadius() === radiusM
+}
+
 function syncRadioPins(
   mapView: L.Map,
   group: L.LayerGroup,
   stable: Map<string, MapPin>,
   wanted: WantedPin[],
   pickedKey: string | null,
+  dirty: Set<string>,
 ) {
   const keep = new Set(wanted.map((item) => item.key))
   for (const [key, pin] of stable) {
@@ -375,7 +428,10 @@ function syncRadioPins(
     pin.halo?.remove()
     stable.delete(key)
   }
+  const paint = new Set<string>()
+  const retarget = new Set<string>()
   for (const item of wanted) {
+    if (!dirty.has(item.key)) continue
     const existing = stable.get(item.key)
     if (!existing) {
       const halo = item.halo ? rangeHalo(item.lat, item.lon, item.halo.radius, item.halo.color, true).addTo(group) : null
@@ -384,8 +440,12 @@ function syncRadioPins(
       pin.halo = halo
       bindPinClick(marker, item.onClick)
       stable.set(item.key, pin)
+      paint.add(item.key)
+      retarget.add(item.key)
       continue
     }
+    const at = existing.marker.getLatLng()
+    const moved = Math.abs(at.lat - item.lat) > 1e-6 || Math.abs(at.lng - item.lon) > 1e-6
     existing.marker.setLatLng([item.lat, item.lon])
     existing.style = item.style
     if (existing.text !== item.text) {
@@ -394,6 +454,7 @@ function syncRadioPins(
       const size = estimateLabelSize(item.text)
       existing.width = size.width
       existing.height = size.height
+      existing.labelAt = null
     }
     bindPinClick(existing.marker, item.onClick)
     if (item.halo) {
@@ -407,12 +468,14 @@ function syncRadioPins(
       existing.halo.remove()
       existing.halo = null
     }
+    paint.add(item.key)
+    if (moved || existing.labelAt == null) retarget.add(item.key)
   }
   const list = [...stable.values()]
-  for (const pin of list) paintPin(pin, pin.key === pickedKey)
   placeFreshLabels(mapView, list, pickedKey)
   for (const pin of list) {
-    if (pin.labelAt) retargetLeader(mapView, pin, list)
+    if (paint.has(pin.key)) paintPin(pin, pin.key === pickedKey)
+    if (retarget.has(pin.key) && pin.labelAt) retargetLeader(mapView, pin, list)
   }
 }
 
@@ -478,6 +541,7 @@ export const DriveMap = memo(function DriveMap({
   const [replayNote, setReplayNote] = useState('')
   const pins = useRef<MapPin[]>([])
   const stablePins = useRef(new Map<string, MapPin>())
+  const spreadCache = useRef<{ key: string; spots: { id: string; lat: number; lon: number }[] } | null>(null)
   const deviceLayer = useRef<L.LayerGroup | null>(null)
   const contextLayer = useRef<L.LayerGroup | null>(null)
   const deviceMark = useRef<L.CircleMarker | null>(null)
@@ -1023,11 +1087,19 @@ export const DriveMap = memo(function DriveMap({
         onClick: () => setPickedKey(cell.key),
       })
     }
-    const separated = separatePicture(
-      wanted.filter((pin) => roomKeys.has(pin.key)).map((pin) => ({ id: pin.key, lat: pin.lat, lon: pin.lon })),
-      shown,
-      roomKeys,
-    )
+    const roomSpots = wanted.filter((pin) => roomKeys.has(pin.key)).map((pin) => ({ id: pin.key, lat: pin.lat, lon: pin.lon }))
+    const spreadKey = [
+      shown ? `${Math.round(shown.lat * 1e5)}:${Math.round(shown.lon * 1e5)}` : '',
+      [...roomKeys].sort().join('\0'),
+      roomSpots.map((spot) => `${spot.id}:${Math.round(spot.lat * 1e5)}:${Math.round(spot.lon * 1e5)}`).join('\0'),
+    ].join('|')
+    let separated: { id: string; lat: number; lon: number }[]
+    if (spreadCache.current?.key === spreadKey) {
+      separated = spreadCache.current.spots
+    } else {
+      separated = separatePicture(roomSpots, shown, roomKeys)
+      spreadCache.current = { key: spreadKey, spots: separated }
+    }
     const moved = new Map(separated.map((spot) => [spot.id, spot]))
     for (const pin of wanted) {
       const spot = moved.get(pin.key)
@@ -1035,7 +1107,8 @@ export const DriveMap = memo(function DriveMap({
       pin.lat = spot.lat
       pin.lon = spot.lon
     }
-    syncRadioPins(mapView, group, stablePins.current, wanted, pickedRef.current)
+    const drift = pinDrift(stablePins.current, wanted)
+    if (!drift.same) syncRadioPins(mapView, group, stablePins.current, wanted, pickedRef.current, drift.dirty)
     pins.current = [...stablePins.current.values()]
     refreshPins.current = (relayout = false) => {
       const view = leaflet.current
@@ -1050,6 +1123,7 @@ export const DriveMap = memo(function DriveMap({
       }
     }
     const title = nameFor('phone', 'This device')
+    if (shown && drift.same && deviceIsQuiet(deviceMark.current, deviceHalo.current, shown, title, map.radiusM, kinds.has('gps'))) return
     if (shown) {
       const here = L.latLng(shown.lat, shown.lon)
       if (!deviceMark.current) {

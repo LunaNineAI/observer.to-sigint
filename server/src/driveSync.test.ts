@@ -102,6 +102,25 @@ try {
   store.saveCatalog(JSON.stringify({ foldedScanIds: ['live', 'next', 'ghost'], networks: [] }))
   const pruned = JSON.parse(store.readCatalog()) as { foldedScanIds: string[] }
   assert.deepEqual(pruned.foldedScanIds, ['next'])
+  const quiet = new CatalogStore(join(catalogDir, 'quiet-catalog.json'), join(catalogDir, 'quiet-journal.json'))
+  quiet.enqueue([queuedScan('sweep-a')])
+  const head = quiet.head()
+  const firstDelta = quiet.journalSince(head.epoch, 0)
+  assert.equal(firstDelta.reset, false)
+  assert.equal(Object.hasOwn(firstDelta, 'catalog'), false)
+  assert.deepEqual(firstDelta.scans.map((scan) => scan.scanId), ['sweep-a'])
+  const caughtUp = quiet.journalSince(head.epoch, firstDelta.cursor)
+  assert.deepEqual(caughtUp.scans.map((scan) => scan.scanId), [])
+  quiet.enqueue([queuedScan('sweep-b')])
+  const nextDelta = quiet.journalSince(head.epoch, firstDelta.cursor)
+  assert.deepEqual(nextDelta.scans.map((scan) => scan.scanId), ['sweep-b'])
+  assert.equal(Object.hasOwn(nextDelta, 'catalog'), false)
+  const epoch = quiet.revision
+  quiet.replace('{"networks":[]}', '[]')
+  const reset = quiet.journalSince(epoch, nextDelta.cursor)
+  assert.equal(reset.reset, true)
+  assert.equal(typeof reset.catalog, 'string')
+  assert.equal(reset.epoch, epoch + 1)
 } finally {
   rmSync(catalogDir, { recursive: true, force: true })
 }

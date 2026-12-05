@@ -19,6 +19,7 @@ import { applyMacSecurity, readMacSecurity } from './macSecurity'
 import { catalogThisLan, currentPrivateLan } from './ownedLan'
 import { announceOnce } from '../shared/intrusion.js'
 import { announceDecoys, startDecoys, type DecoySession } from './decoy'
+import { createRemoteAccess } from './hostBlock'
 import { listen } from './server'
 import { parseSensor, serializeSensor, type SensorPrefs } from './sensorFile.js'
 
@@ -87,6 +88,7 @@ let quitting = false
 let sleepBlocker = -1
 let probeBlocker = -1
 let stopProbeWatch: (() => Promise<void>) | null = null
+let releaseHostBlock: (() => void) | null = null
 let message = 'Drive is stopped.'
 let apiUrl = ''
 let token = ''
@@ -940,6 +942,7 @@ async function shutdown(): Promise<void> {
   csi.stop()
   scanner?.stopWatch?.()
   if (stopProbeWatch) await stopProbeWatch()
+  releaseHostBlock?.()
   const tokens = [...new Set([rendererToken, token, readSensor().token].filter((value) => value.length > 20))]
   holdAwake(true)
   try {
@@ -1027,6 +1030,14 @@ function deliverAuth(raw: string): void {
 
 function registerIpc(): void {
   discardRetiredMacFiles()
+  const remoteAccess = createRemoteAccess(() => app.getPath('userData'))
+  releaseHostBlock = () => remoteAccess.release()
+  remoteAccess.release()
+  ipcMain.handle('remote-access:status', () => remoteAccess.status())
+  ipcMain.handle('remote-access:update', async (_event, value: unknown) => remoteAccess.update(value))
+  ipcMain.handle('remote-access:note', async (_event, options: { connections?: unknown; names?: unknown }) => (
+    remoteAccess.note(options?.connections, options?.names)
+  ))
   ipcMain.handle('session:set', async (_event, options: { token?: string }) => {
     await acceptRendererToken(typeof options?.token === 'string' ? options.token : '')
   })
@@ -1072,12 +1083,14 @@ function registerIpc(): void {
       announceOnce(decoySession.bound.flatMap((item) => (item.name ? [{ name: item.name, port: item.port, transport: item.transport }] : []))),
     )
     holdProbeAwake(true)
+    await remoteAccess.setPorts(decoySession.bound.map((item) => item.port))
     return { listening: decoySession.bound, address: decoyAddress }
   })
   ipcMain.handle('probes:status', () => probeStatus())
   ipcMain.handle('probes:drain', () => decoySession?.drain() ?? [])
   ipcMain.handle('probes:stop', async () => {
     await stopDecoys()
+    await remoteAccess.clear()
     return { listening: [] }
   })
   ipcMain.handle('wardrive:arm', async (_event, options: { orgId?: unknown; siteId?: unknown; viewer?: unknown }) => {
@@ -1179,10 +1192,20 @@ function registerIpc(): void {
     scanner?.promptLocation()
   })
   ipcMain.handle('wardrive:status', async () => ({ running, message }))
-  ipcMain.handle('wardrive:catalog', async () => exclusive(() => ({
-    catalog: store.readCatalog(),
-    journal: store.readJournal(),
-  })))
+  ipcMain.handle('wardrive:catalog', async () => exclusive(() => {
+    const head = store.head()
+    return {
+      catalog: store.readCatalog(),
+      journal: store.readJournal(),
+      epoch: head.epoch,
+      cursor: head.cursor,
+    }
+  }))
+  ipcMain.handle('wardrive:journal-since', async (_event, options: { epoch?: unknown; cursor?: unknown }) => {
+    const epoch = typeof options?.epoch === 'number' && Number.isFinite(options.epoch) ? Math.trunc(options.epoch) : -1
+    const cursor = typeof options?.cursor === 'number' && Number.isFinite(options.cursor) ? options.cursor : -1
+    return exclusive(() => store.journalSince(epoch, cursor))
+  })
   ipcMain.handle('wardrive:save', async (_event, options: { catalog?: string }) => {
     await exclusive(() => store.saveCatalog(options?.catalog ?? ''))
   })

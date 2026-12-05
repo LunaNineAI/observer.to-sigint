@@ -14,9 +14,13 @@ import {
   intrusionAlertText,
   judgeIntrusion,
   pickDecoys,
+  profilesFromLog,
   responsibleAddress,
   sameSubnet,
+  scanProfiles,
 } from '../../shared/intrusion.js'
+import { anchorRules, chooseBlocks, rulesAreSafe } from '../../shared/hostBlock.js'
+import { authBucket, loginDecision } from './rateLimit.js'
 import { asStoredSite, type SiteEvent } from '../../shared/sites.js'
 import type { SubnetHost } from '../../shared/ownedNetwork.js'
 
@@ -239,6 +243,14 @@ assert.equal(logged.some((row) => row.ip === '8.8.8.8'), false)
 assert.equal(JSON.stringify(logged).includes('secret'), false)
 assert.equal(logged.some((row) => row.outcome === 'attempted'), true)
 assert.equal(logged.some((row) => row.ip === '10.1.1.5' && row.profiled), true)
+const counted = acceptDecoyConnections([
+  { at: NOW, ip: '10.1.1.5', profileId: 'xbox', port: 3074, outcome: 'hit', decoyName: 'XboxOne', bytes: 12, transport: 'tcp' },
+  { at: NOW, ip: '10.1.1.5', profileId: 'xbox', port: 3074, outcome: 'hit', decoyName: 'XboxOne', bytes: 'secret' },
+], [kitchen])
+assert.equal(counted.length, 1)
+assert.equal(counted[0]?.bytes, 12)
+assert.equal(counted[0]?.transport, 'tcp')
+assert.equal(JSON.stringify(counted).includes('secret'), false)
 assert.equal(responsibleAddress(logged)?.name, 'kitchen')
 const mail = intrusionAlertText('Home', known.event?.detail ?? '', logged)
 assert.match(mail, /kitchen/)
@@ -301,5 +313,150 @@ try {
 } finally {
   await session.stop()
 }
+
+const sweepAt = (port: number, seconds: number) => ({
+  at: new Date(Date.parse(NOW) + seconds * 1000).toISOString(),
+  ip: '10.1.1.5',
+  profileId: 'canary',
+  port,
+  outcome: 'hit' as const,
+  decoyName: 'Canary',
+  transport: 'tcp' as const,
+  bytes: port === 2222 ? 20 : 0,
+})
+const sweepTouches = [sweepAt(2222, 0), sweepAt(3389, 1), sweepAt(5900, 2), sweepAt(9200, 3)]
+const sweep = judgeIntrusion({
+  touches: sweepTouches,
+  hosts: [kitchen],
+  previousHosts: [kitchen],
+  radioEvents: [],
+  priorEvents: known.event ? [known.event] : [],
+  now: sweepTouches[3]?.at ?? NOW,
+})
+assert.equal(sweep.event?.severity, 'critical')
+assert.match(sweep.event?.detail ?? '', /port sweep/)
+assert.match(sweep.event?.detail ?? '', /kitchen/)
+assert.match(sweep.event?.episode ?? '', /\|sweep\|/)
+assert.equal(sweep.profiles[0]?.ports.join(','), '2222,3389,5900,9200')
+assert.equal(sweep.profiles[0]?.bytes, 20)
+assert.match(sweep.profiles[0]?.summary ?? '', /20 bytes arrived/)
+assert.equal(sweep.profiles.some((profile) => /nmap|masscan/i.test(profile.summary)), false)
+
+const bruteTouches = Array.from({ length: 8 }, (_, index) => ({
+  at: new Date(Date.parse(NOW) + index * 1000).toISOString(),
+  ip: '10.1.1.5',
+  profileId: 'xbox',
+  port: 3074,
+  outcome: index < 6 ? 'hit' as const : 'attempted' as const,
+  decoyName: 'XboxOne',
+}))
+const brute = judgeIntrusion({
+  touches: bruteTouches,
+  hosts: [kitchen],
+  previousHosts: [kitchen],
+  radioEvents: [],
+  priorEvents: [],
+  now: bruteTouches[7]?.at ?? NOW,
+})
+assert.equal(brute.event?.severity, 'critical')
+assert.match(brute.event?.detail ?? '', /repeated connections to one port/)
+assert.match(brute.event?.episode ?? '', /\|brute\|/)
+assert.equal(brute.events.length, 1)
+
+const both = judgeIntrusion({
+  touches: [
+    ...sweepTouches,
+    ...Array.from({ length: 8 }, (_, index) => sweepAt(2222, index)),
+  ],
+  hosts: [kitchen],
+  previousHosts: [kitchen],
+  radioEvents: [],
+  priorEvents: [],
+  now: new Date(Date.parse(NOW) + 7000).toISOString(),
+})
+assert.equal(both.events.map((event) => event.episode.includes('|sweep|') ? 'sweep' : 'brute').join(','), 'sweep,brute')
+
+const stale = scanProfiles(sweepTouches, new Date(Date.parse(NOW) + 120_000).toISOString())
+assert.equal(stale.length, 0)
+const kept = profilesFromLog(sweepTouches)
+assert.equal(kept[0]?.pattern, 'sweep')
+
+const slow = scanProfiles([
+  sweepAt(2222, 0),
+  { ...sweepAt(3389, 0), at: new Date(Date.parse(NOW) + 61_000).toISOString() },
+], new Date(Date.parse(NOW) + 61_000).toISOString())
+assert.equal(slow.length, 0)
+
+const rules = anchorRules({
+  blocks: [{ ip: '10.1.1.5' }, { ip: '10.1.1.9' }],
+  self: '10.1.1.8',
+  gateway: '10.1.1.1',
+  exclusions: [],
+  decoyPorts: [3074, 2020, 21, 70000],
+})
+assert.equal(rulesAreSafe(rules), true)
+assert.match(rules, /^pass in quick inet proto \{ tcp, udp \} from 10\.1\.1\.5 to 10\.1\.1\.8 port \{ 2020, 3074 \}/)
+assert.match(rules, /pass in quick inet proto \{ tcp, udp \} from 10\.1\.1\.9 to 10\.1\.1\.8 port \{ 2020, 3074 \}/)
+assert.match(rules, /block drop in quick inet from 10\.1\.1\.5 to 10\.1\.1\.8/)
+assert.ok(rules.indexOf('pass') < rules.indexOf('block'))
+assert.equal(rules.includes('21'), false)
+assert.equal(anchorRules({
+  blocks: [{ ip: '10.1.1.1' }],
+  self: '10.1.1.8',
+  gateway: '10.1.1.1',
+  exclusions: [],
+  decoyPorts: [3074],
+}), '')
+assert.equal(anchorRules({
+  blocks: [{ ip: '8.8.8.8' }],
+  self: '10.1.1.8',
+  gateway: '10.1.1.1',
+  exclusions: [],
+  decoyPorts: [3074],
+}), '')
+assert.equal(anchorRules({
+  blocks: [{ ip: '10.1.1.5' }],
+  self: '10.1.1.8',
+  gateway: '10.1.1.1',
+  exclusions: ['10.1.1.5'],
+  decoyPorts: [3074],
+}), '')
+assert.equal(anchorRules({
+  blocks: [{ ip: '10.1.1.8' }],
+  self: '10.1.1.8',
+  gateway: null,
+  exclusions: [],
+  decoyPorts: [3074],
+}), '')
+assert.equal(anchorRules({
+  blocks: [{ ip: '10.1.1.5\nblock drop in quick all' }],
+  self: '10.1.1.8',
+  gateway: null,
+  exclusions: [],
+  decoyPorts: [3074],
+}), '')
+assert.equal(chooseBlocks({
+  profiles: sweep.profiles,
+  now: Date.parse(NOW),
+  self: '10.1.1.8',
+  gateway: '10.1.1.1',
+  exclusions: [],
+  blockSweeps: true,
+  blockBrute: true,
+  names: { '10.1.1.5': 'kitchen' },
+})[0]?.name, 'kitchen')
+assert.equal(chooseBlocks({
+  profiles: brute.profiles,
+  now: Date.parse(NOW),
+  self: '10.1.1.8',
+  gateway: '10.1.1.1',
+  exclusions: [],
+  blockSweeps: false,
+  blockBrute: false,
+}).length, 0)
+assert.equal(loginDecision(10), 'issue')
+assert.equal(loginDecision(11), 'silent')
+assert.match(authBucket('request', '203.0.113.9', 1_700_000_000_000), /^auth:request:203\.0\.113\.9:\d+$/)
+assert.match(authBucket('verify', 'unknown', 1_700_000_000_000), /^auth:verify:unknown:\d+$/)
 
 console.log('intrusion checks passed')
