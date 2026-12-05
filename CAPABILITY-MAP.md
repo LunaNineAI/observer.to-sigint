@@ -12,7 +12,7 @@ Three programs share one TypeScript model in `shared/`.
 | --- | --- |
 | `macos/addon/scanner.mm` plus `electron/` | Mac scanner. CoreWLAN beacons, CoreBluetooth advertisements, CoreLocation. Electron keeps the drive alive and uploads. |
 | `android/` | Optional phone scanner. Wi-Fi, BLE, handset cell identity, GPS, barometer, and an owned-LAN catalog. |
-| `src/` | Signed-in observer. Vite and React. Tabs: In range, Map, Open, Log, Sites, Changes, and on the Mac app, This Mac. The header shows this device's local time beside the theme control. The clock updates every second and is not uploaded. |
+| `src/` | Signed-in observer. Vite and React. Tabs: In range, Map, Open, Log, Sites, Changes, Record, Probes, and on the Mac app, This Mac. The header shows this device's local time beside the theme control. The clock updates every second and is not uploaded. |
 | `server/` | API. Postgres for the account record, Redis for a short snapshot. Encrypts records, runs enrichment, reviews, and billing. |
 | `site/` | Public Next.js site at observer.to. The observer is mounted at `/app`. The public site includes `/about`, which states who we work with and that Windows is not supported. |
 
@@ -208,6 +208,20 @@ This runs only after a separate consent, and only while the phone is joined to a
 The collection side is Android and, on the Mac, `electron/ownedLan.ts`. The Mac collector runs only from the Record tab, only after the owned-network consent, and only while the joined network matches a claim. A claim with a BSSID must match that radio. It lists addresses on the local private subnet with ping and the ARP table. It does not take a target from the page, and it does not open video, try passwords, or record traffic. The shared modules and the API accept, store, and diff the catalog.
 
 Depends on being associated to a LAN you own. That is the one place the product joins a network, and it is the network the phone is already on.
+
+### Owned-network intrusion watch
+
+Files: `shared/intrusion.ts`, `electron/decoy.ts`, `electron/ownedLan.ts`, `src/ProbeWatch.tsx`, `src/views/ProbesView.tsx`, `server/src/decoyLog.ts`, `server/src/alerts.ts`, `server/src/intrusion.test.ts`.
+
+The Probes tab is the watch. A separate consent, which also requires the owned-network address consent, lets the Mac listen on a claimed network. Each day it picks six decoys from a catalog of ordinary household devices. Xbox and a Tapo C210 come first. FTP on port 21, SSH on port 22, and the camera's RTSP port 554 stay in the catalog and are not bound. Nothing below port 1024 is bound, and ports 88, 500, 3544, and 4500 are not in the live set. The listener binds the private IPv4 address only. It counts at most 256 received bytes, zeroes the buffer, and does not send a banner or a reply. Names are registered with `dns-sd` on that interface and removed when the watch stops. A name already in the inventory is not used.
+
+The operator can add up to four more decoys from device kinds the site catalog has assumed at least twice, using `assumeWifi` and `assumeBluetooth`. The heard name and hardware address are not copied onto the decoy. An access point, a phone, an Apple device, and a Raspberry Pi are not offers.
+
+Every connection from the owned subnet is stored encrypted on that site, capped at 500 rows, and deleted on the same clock as the owned-network inventory. A row is the time, the private address, the inventory name and hardware address when already known, the decoy, the port, and whether it was attempted or accepted. Two or more accepted ports, or two or more decoys, from one address are marked profiled. A public address is dropped. The address with the most accepted connections is marked as the responsible device. One accepted connection from a known host is a review finding. A new host, two decoys, or an open evil-twin, downgrade, fingerprint, or unstable finding in the last day makes it critical, and in the radio case the likely source is that radio. The same episode is not filed or mailed twice. A paid plan sends the summary immediately. The weekly review includes the finding. The Mac shows the same summary and opens the Probes tab.
+
+This works because the decoy is a closed socket on a network the account already claimed. The finding names a host the inventory already listed, or a radio the beacon survey already heard. It does not read the bytes, and it does not name a person.
+
+Depends on the Mac app, the owned-network consent, and a claimed joined network. No packet capture.
 
 ### This Mac, kept on the Mac
 

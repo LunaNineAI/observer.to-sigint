@@ -12,6 +12,11 @@ contextBridge.exposeInMainWorld('wifiMapping', {
   ownedLan: {
     catalog: () => ipcRenderer.invoke('owned-lan:catalog'),
   },
+  probes: {
+    apply: (options: { decoys: { profileId: string; name: string | null }[] }) => ipcRenderer.invoke('probes:apply', options),
+    drain: () => ipcRenderer.invoke('probes:drain'),
+    stop: () => ipcRenderer.invoke('probes:stop'),
+  },
   wardrive: {
     armSite: (options: { orgId?: string; siteId?: string; viewer?: boolean }) => ipcRenderer.invoke('wardrive:arm', options),
     disarmSite: () => ipcRenderer.invoke('wardrive:disarm'),

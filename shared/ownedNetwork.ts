@@ -8,6 +8,7 @@ export type OwnedPrompt = 'addresses' | 'details'
 export interface OwnedConsent {
   addresses: boolean
   details: boolean
+  intrusion: boolean
 }
 
 export interface OwnedToggle {
@@ -53,26 +54,32 @@ const ROLES = new Set<AddressRole>(['network', 'broadcast', 'device', 'host'])
 
 export function normalizeOwnedConsent(value: Partial<OwnedConsent> | null | undefined): OwnedConsent {
   const addresses = value?.addresses === true
-  return { addresses, details: addresses && value?.details === true }
+  return {
+    addresses,
+    details: addresses && value?.details === true,
+    intrusion: addresses && value?.intrusion === true,
+  }
 }
 
 export function toggleAddresses(consent: OwnedConsent): OwnedToggle {
-  if (consent.addresses) return { consent: { addresses: false, details: false }, prompt: null }
+  if (consent.addresses) return { consent: { addresses: false, details: false, intrusion: false }, prompt: null }
   return { consent, prompt: 'addresses' }
 }
 
 export function toggleDetails(consent: OwnedConsent): OwnedToggle {
   if (!consent.addresses || consent.details) {
-    return { consent: { addresses: consent.addresses, details: false }, prompt: null }
+    return { consent: { addresses: consent.addresses, details: false, intrusion: consent.addresses && consent.intrusion }, prompt: null }
   }
   return { consent, prompt: 'details' }
 }
 
 export function allowOwned(consent: OwnedConsent, prompt: OwnedPrompt): OwnedToggle {
-  if (prompt === 'addresses') return { consent: { addresses: true, details: false }, prompt: 'details' }
-  if (prompt === 'details' && consent.addresses) return { consent: { addresses: true, details: true }, prompt: null }
+  if (prompt === 'addresses') return { consent: { addresses: true, details: false, intrusion: false }, prompt: 'details' }
+  if (prompt === 'details' && consent.addresses) {
+    return { consent: { addresses: true, details: true, intrusion: consent.intrusion }, prompt: null }
+  }
   return {
-    consent: { addresses: consent.addresses, details: consent.addresses ? consent.details : false },
+    consent: { addresses: consent.addresses, details: consent.addresses ? consent.details : false, intrusion: consent.addresses && consent.intrusion },
     prompt: null,
   }
 }

@@ -107,36 +107,36 @@ assert.equal(catalog.hosts.find((item) => item.role === 'device')?.name, 'This M
 assert.equal(catalog.hosts.find((item) => item.ip === '192.168.1.1')?.present, true)
 assert.equal(catalog.hosts.find((item) => item.ip === '192.168.1.1')?.mac, 'aa:bb:cc:dd:ee:10')
 
-assert.deepEqual(toggleAddresses({ addresses: false, details: false }), {
-  consent: { addresses: false, details: false },
+assert.deepEqual(toggleAddresses({ addresses: false, details: false, intrusion: false }), {
+  consent: { addresses: false, details: false, intrusion: false },
   prompt: 'addresses',
 })
-assert.deepEqual(toggleAddresses({ addresses: true, details: true }), {
-  consent: { addresses: false, details: false },
+assert.deepEqual(toggleAddresses({ addresses: true, details: true, intrusion: true }), {
+  consent: { addresses: false, details: false, intrusion: false },
   prompt: null,
 })
-assert.deepEqual(toggleDetails({ addresses: false, details: false }), {
-  consent: { addresses: false, details: false },
+assert.deepEqual(toggleDetails({ addresses: false, details: false, intrusion: false }), {
+  consent: { addresses: false, details: false, intrusion: false },
   prompt: null,
 })
-assert.deepEqual(toggleDetails({ addresses: true, details: false }), {
-  consent: { addresses: true, details: false },
+assert.deepEqual(toggleDetails({ addresses: true, details: false, intrusion: true }), {
+  consent: { addresses: true, details: false, intrusion: true },
   prompt: 'details',
 })
-assert.deepEqual(allowOwned({ addresses: false, details: false }, 'addresses'), {
-  consent: { addresses: true, details: false },
+assert.deepEqual(allowOwned({ addresses: false, details: false, intrusion: false }, 'addresses'), {
+  consent: { addresses: true, details: false, intrusion: false },
   prompt: 'details',
 })
-assert.deepEqual(allowOwned({ addresses: true, details: false }, 'details'), {
-  consent: { addresses: true, details: true },
+assert.deepEqual(allowOwned({ addresses: true, details: false, intrusion: true }, 'details'), {
+  consent: { addresses: true, details: true, intrusion: true },
   prompt: null,
 })
-assert.deepEqual(allowOwned({ addresses: false, details: false }, 'details'), {
-  consent: { addresses: false, details: false },
+assert.deepEqual(allowOwned({ addresses: false, details: false, intrusion: true }, 'details'), {
+  consent: { addresses: false, details: false, intrusion: false },
   prompt: null,
 })
-assert.deepEqual(normalizeOwnedConsent({ addresses: true, details: true }), { addresses: true, details: true })
-assert.deepEqual(normalizeOwnedConsent({ addresses: false, details: true }), { addresses: false, details: false })
-assert.deepEqual(normalizeOwnedConsent(null), { addresses: false, details: false })
+assert.deepEqual(normalizeOwnedConsent({ addresses: true, details: true, intrusion: true }), { addresses: true, details: true, intrusion: true })
+assert.deepEqual(normalizeOwnedConsent({ addresses: false, details: true, intrusion: true }), { addresses: false, details: false, intrusion: false })
+assert.deepEqual(normalizeOwnedConsent(null), { addresses: false, details: false, intrusion: false })
 assert.equal(formatBytes(8 * 1024 * 1024 * 1024), '8.0 GB')
 assert.equal(formatBytes(512 * 1024 * 1024), '512 MB')

@@ -197,6 +197,11 @@ export async function pruneRetention(db: Db): Promise<void> {
        AND lan_inventories.observed_at < now() - make_interval(days => users.observation_retention_days)`,
   )
   await db.query(
+    `DELETE FROM decoy_connections USING users
+     WHERE decoy_connections.user_id = users.id
+       AND decoy_connections.observed_at < now() - make_interval(days => users.observation_retention_days)`,
+  )
+  await db.query(
     `DELETE FROM reviews USING users
      WHERE reviews.user_id = users.id
        AND reviews.built_at < now() - make_interval(days => users.review_retention_days)`,

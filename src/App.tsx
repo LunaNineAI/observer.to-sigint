@@ -31,6 +31,8 @@ import { OpenList } from './views/OpenList'
 import { SitesView } from './views/SitesView'
 import { ChangesView } from './views/ChangesView'
 import { RecordView } from './views/RecordView'
+import { ProbesView } from './views/ProbesView'
+import { ProbeWatch } from './ProbeWatch'
 import { SiteLaunch } from './views/SiteLaunch'
 import { isViewerOnly, storedWorkspaceId } from './workspace'
 import { UnitSystemProvider, useUnitChoice } from './unitSystem'
@@ -40,7 +42,7 @@ import { AnchorPrompt } from './AnchorPrompt'
 import { unsetAnchor, type StoredAnchor } from '../shared/anchor'
 import { writeMapCamera } from './viewPrefs'
 
-type Tab = SearchTab | 'record'
+type Tab = SearchTab | 'record' | 'probes'
 
 const TABS: { id: SearchTab; label: string }[] = [
   { id: 'range', label: 'In range' },
@@ -126,6 +128,7 @@ export function App() {
   const tabs: { id: Tab; label: string }[] = [
     ...TABS,
     { id: 'record', label: 'Record' },
+    { id: 'probes', label: 'Probes' },
     ...(macApp ? [{ id: 'mac' as const, label: 'This Mac' }] : []),
   ]
   const { nameFor, nameForGroup, draftFor, rename } = useLabels()
@@ -136,12 +139,18 @@ export function App() {
   const [anchorRequired, setAnchorRequired] = useState(false)
   const [keepSensing, setKeepSensing] = useState(false)
   const [archiveBusy, setArchiveBusy] = useState(false)
+  const [probeListening, setProbeListening] = useState<string[]>([])
+  const [probeAlert, setProbeAlert] = useState('')
+  const [probeOn, setProbeOn] = useState(false)
   useEffect(() => {
     page(`/app/${tab}`, tab)
   }, [tab])
   useEffect(() => {
     if (!account?.consent.accepted) return
     identifyAccount(account)
+  }, [account])
+  useEffect(() => {
+    setProbeOn(account?.owned?.intrusion === true)
   }, [account])
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
@@ -841,6 +850,23 @@ export function App() {
       </nav>}
       <div className="workspace">
       {!embed && <MotionAlarm />}
+      {macApp && !gateOpen && (
+        <ProbeWatch
+          enabled={probeOn}
+          site={sessionSite}
+          onListening={setProbeListening}
+          onAlert={setProbeAlert}
+        />
+      )}
+      {!gateOpen && !embed && probeAlert && (
+        <div className="prompt presence-dialog" role="status">
+          <div>
+            <h3>Probe</h3>
+            <p className="probe-mark">{probeAlert}</p>
+          </div>
+          <button type="button" onClick={() => { setProbeAlert(''); setTab('probes') }}>Open Probes</button>
+        </div>
+      )}
       {!gateOpen && !embed && arrivals.length > 0 && (
         <div className="prompt presence-dialog" role="status" aria-labelledby="presence-title">
           <div>
@@ -981,6 +1007,23 @@ export function App() {
           macApp={macApp}
           onOpenMac={() => setTab('mac')}
           lockedSiteId={sessionSite?.id ?? null}
+          intrusion={probeOn}
+        />
+      )}
+      {tab === 'probes' && (
+        <ProbesView
+          account={account}
+          sites={viewSites}
+          lockedSiteId={sessionSite?.id ?? null}
+          macApp={macApp}
+          networks={map?.networks ?? []}
+          devices={map?.devices ?? []}
+          listening={probeListening}
+          onConsent={(consent) => setProbeOn(consent.intrusion)}
+          onSite={(site) => {
+            setSites((list) => list.map((item) => item.id === site.id ? site : item))
+            setSessionSite((current) => current?.id === site.id ? site : current)
+          }}
         />
       )}
       </>}

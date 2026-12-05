@@ -758,12 +758,46 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/owned') {
-    const body = JSON.parse(await readBody(req)) as { addresses?: unknown; details?: unknown }
+    const body = JSON.parse(await readBody(req)) as { addresses?: unknown; details?: unknown; intrusion?: unknown }
     const saved = await store.saveOwnedConsent(user.id, {
       addresses: body.addresses === true,
       details: body.details === true,
+      intrusion: body.intrusion === true,
     })
     send(res, 200, saved)
+    return
+  }
+  if (req.method === 'GET' && url.pathname === '/api/intrusion') {
+    const siteId = await ownedSiteId(store, dataUser, url.searchParams.get('siteId'))
+    const site = (await store.sites(dataUser)).find((item) => item.id === siteId) ?? null
+    send(res, 200, {
+      extraDecoys: site?.extraDecoys ?? [],
+      connections: await store.decoyConnections(dataUser, siteId),
+    })
+    return
+  }
+  if (req.method === 'POST' && url.pathname === '/api/intrusion/decoys') {
+    const body = JSON.parse(await readBody(req)) as { siteId?: unknown; extraDecoys?: unknown }
+    const siteId = await ownedSiteId(store, dataUser, typeof body.siteId === 'string' ? body.siteId : null)
+    const savedDecoys = await store.saveExtraDecoys(dataUser, siteId, body.extraDecoys)
+    if (!savedDecoys) throw new ApiError(404, 'site not found')
+    send(res, 200, savedDecoys)
+    return
+  }
+  if (req.method === 'POST' && url.pathname === '/api/intrusion') {
+    const consent = await store.ownedConsentFor(user.id)
+    if (!consent.intrusion) throw new ApiError(403, 'intrusion watch consent is required')
+    const body = JSON.parse(await readBody(req)) as { siteId?: unknown; ssid?: unknown; bssid?: unknown; connections?: unknown }
+    const siteId = await ownedSiteId(store, dataUser, typeof body.siteId === 'string' ? body.siteId : null)
+    const filed = await store.fileIntrusion(dataUser, siteId, body.ssid, body.bssid, body.connections)
+    if (!filed) throw new ApiError(404, 'site not found')
+    if (filed === 'claim') throw new ApiError(403, 'join a network claimed on this site')
+    if (filed.event) {
+      void deliverCriticalAlerts(store, undefined, dataUser).catch(() => {
+        console.error('intrusion alert failed')
+      })
+    }
+    send(res, 200, filed)
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/device') {

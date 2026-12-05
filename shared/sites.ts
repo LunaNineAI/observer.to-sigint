@@ -3,6 +3,8 @@ import { haversineMeters } from './geo.js'
 import { formatSpan, type UnitSystem } from './units.js'
 import { asNearbyBusinessList, type NearbyBusinessList } from './nearbyBusiness.js'
 import { isUnitedStates, stateCode, zipCode } from './places.js'
+import { isPrivateIpv4 } from './subnet.js'
+import { normalizeExtraDecoys } from './intrusion.js'
 import type { SecurityLabel } from './types.js'
 
 export const SITE_WALK_GAP_MS = 30 * 60 * 1000
@@ -102,7 +104,7 @@ export interface HeardBeacon {
   band?: string | null
 }
 
-export type SiteEventKind = 'arrived' | 'departed' | 'evil_twin' | 'channel' | 'open' | 'wep' | 'unclaimed' | 'open_network' | 'interference' | 'unstable' | 'fingerprint' | 'copied_name' | 'jam'
+export type SiteEventKind = 'arrived' | 'departed' | 'evil_twin' | 'channel' | 'open' | 'wep' | 'unclaimed' | 'open_network' | 'interference' | 'unstable' | 'fingerprint' | 'copied_name' | 'jam' | 'intrusion'
 export type SiteSeverity = 'critical' | 'review'
 export type SiteAlertKind = 'evil_twin' | 'channel' | 'open' | 'wep' | 'open_network' | 'unstable' | 'fingerprint'
 export type RadioBand = '2.4' | '5'
@@ -213,6 +215,7 @@ export interface SiteRecord {
   regionCode?: string | null
   address?: SiteAddress
   nearbyBusinesses?: NearbyBusinessList | null
+  extraDecoys?: string[]
 }
 
 export interface SiteDraft {
@@ -416,8 +419,8 @@ const MAX_OUIS = 16
 const MAX_ADVERTISER_CLAIMS = 100
 const MAX_SERVICE_UUIDS = 8
 const ALERT_KINDS = new Set<SiteAlertKind>(['evil_twin', 'channel', 'open', 'wep', 'open_network', 'unstable', 'fingerprint'])
-const EVENT_KINDS = new Set<SiteEventKind>(['arrived', 'departed', 'evil_twin', 'channel', 'open', 'wep', 'unclaimed', 'open_network', 'interference', 'unstable', 'fingerprint', 'copied_name', 'jam'])
-const REVIEW_KINDS = new Set<SiteEventKind>(['channel', 'interference', 'fingerprint', 'copied_name', 'jam'])
+const EVENT_KINDS = new Set<SiteEventKind>(['arrived', 'departed', 'evil_twin', 'channel', 'open', 'wep', 'unclaimed', 'open_network', 'interference', 'unstable', 'fingerprint', 'copied_name', 'jam', 'intrusion'])
+const REVIEW_KINDS = new Set<SiteEventKind>(['channel', 'interference', 'fingerprint', 'copied_name', 'jam', 'intrusion'])
 
 export function estimateArea(samples: RadioSample[]): RadioArea | null {
   if (samples.length < 2) return null
@@ -1955,7 +1958,10 @@ function asEvent(value: unknown): SiteEvent | null {
   if (event.severity !== 'critical' && event.severity !== 'review') return null
   if (typeof event.at !== 'string' || Number.isNaN(Date.parse(event.at))) return null
   const address = typeof event.bssid === 'string' ? eventAddress(event.bssid) : null
-  if (!address || (event.kind !== 'copied_name' && !BSSID.test(address))) return null
+  if (!address) return null
+  if (event.kind === 'intrusion') {
+    if (!BSSID.test(address) && !isPrivateIpv4(address)) return null
+  } else if (event.kind !== 'copied_name' && !BSSID.test(address)) return null
   if (typeof event.ssid !== 'string' || event.ssid.length > 200) return null
   if (typeof event.detail !== 'string' || event.detail.length > 400) return null
   if (typeof event.episode !== 'string' || !event.episode || event.episode.length > 80) return null
@@ -1990,8 +1996,10 @@ export function asStoredSite(id: string, value: unknown): SiteRecord | null {
   const noise = storedNoise(value)
   const gate = storedCameraGate(value)
   const nearby = storedBusinesses(value)
+  const extraDecoys = normalizeExtraDecoys((value as { extraDecoys?: unknown }).extraDecoys)
+  const extras = extraDecoys.length ? { extraDecoys } : {}
   if (record.lastWalk == null) {
-    return { id, ...draft, ...noise, ...gate, ...nearby, lastWalk: null, radios, events }
+    return { id, ...draft, ...noise, ...gate, ...nearby, ...extras, lastWalk: null, radios, events }
   }
   if (!record.lastWalk || typeof record.lastWalk !== 'object') return null
   const walk = record.lastWalk as { startedAt?: unknown; walkedAt?: unknown; heard?: unknown; heardDevices?: unknown }
@@ -2008,6 +2016,7 @@ export function asStoredSite(id: string, value: unknown): SiteRecord | null {
     ...nearby,
     radios,
     events,
+    ...extras,
     lastWalk: { startedAt: walk.startedAt, walkedAt: walk.walkedAt, heard, heardDevices },
   }
 }

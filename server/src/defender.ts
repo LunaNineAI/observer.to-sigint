@@ -81,6 +81,7 @@ export async function updateSite(db: Db, userId: string, siteId: string, value: 
     walkEveryDays: draft.walkEveryDays ?? existing.walkEveryDays,
     floor: draft.floor ?? existing.floor,
     address: draft.address ?? existing.address,
+    extraDecoys: existing.extraDecoys,
     recordingSignConfirmedAt: existing.recordingSignConfirmedAt ?? null,
     countryCode: boundaryChanged ? null : existing.countryCode ?? null,
     regionCode: boundaryChanged ? null : existing.regionCode ?? null,

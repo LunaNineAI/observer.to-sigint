@@ -30,6 +30,12 @@ interface MacOwnedLanBridge {
   catalog(): Promise<import('../shared/ownedNetwork').SubnetCatalog>
 }
 
+interface MacProbeBridge {
+  apply(options: { decoys: { profileId: string; name: string | null }[] }): Promise<{ listening: { profileId: string; name: string | null; port: number; transport: 'tcp' | 'udp' }[] }>
+  drain(): Promise<{ at: string; ip: string; profileId: string; decoyName: string; port: number; outcome: 'attempted' | 'hit'; bytes: number }[]>
+  stop(): Promise<{ listening: [] }>
+}
+
 interface MacSecurityBridge {
   scan(): Promise<import('../shared/hostScan').HostScanReport>
   read(): Promise<import('../shared/macSecurity').SecurityReading[]>
@@ -70,6 +76,7 @@ interface Window {
     wardrive: MacWardriveBridge
     security?: MacSecurityBridge
     ownedLan?: MacOwnedLanBridge
+    probes?: MacProbeBridge
     occupancy?: MacOccupancyBridge
     camera?: MacCameraBridge
     session?: {

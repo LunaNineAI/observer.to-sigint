@@ -36,6 +36,7 @@ import { normalizeBssid } from './merge.js'
 import { inferScene, stripPing, trimHistory } from '../../shared/scene.js'
 import { applyScanBatch } from './ingestBatch.js'
 import { listFindingEvents } from './findingLog.js'
+import { claimMatches, fileIntrusion, listDecoyConnections, saveExtraDecoys } from './decoyLog.js'
 import { listPlaceRecords, savePlaceRecord } from './placeRuns.js'
 import { DEFAULT_RADIUS_M, timingFor } from './dwell.js'
 import type { DeepSeekCallKind, EnrichmentLookupRecord } from './enrichment/cache.js'
@@ -2065,8 +2066,26 @@ export class Store {
     return ownedConsentFor(this.db, userId)
   }
 
-  async saveOwnedConsent(userId: string, consent: { addresses: boolean; details: boolean }) {
+  async saveOwnedConsent(userId: string, consent: { addresses: boolean; details: boolean; intrusion: boolean }) {
     return saveOwnedConsent(this.db, userId, consent)
+  }
+
+  async decoyConnections(userId: string, siteId: string) {
+    return listDecoyConnections(this.db, userId, siteId)
+  }
+
+  async saveExtraDecoys(userId: string, siteId: string, value: unknown) {
+    const site = (await this.sites(userId)).find((item) => item.id === siteId) ?? null
+    if (!site) return null
+    const extraDecoys = await saveExtraDecoys(this.db, userId, site, value)
+    return { extraDecoys }
+  }
+
+  async fileIntrusion(userId: string, siteId: string, ssid: unknown, bssid: unknown, connections: unknown) {
+    const site = (await this.sites(userId)).find((item) => item.id === siteId) ?? null
+    if (!site) return null
+    if (!claimMatches(site, ssid, bssid)) return 'claim' as const
+    return fileIntrusion(this.db, userId, site, connections)
   }
 
   async searchWifi(userId: string, filter: { zip?: string | null; state?: string | null; city?: string | null; country?: string | null; region?: string | null; locality?: string | null; postal?: string | null }) {

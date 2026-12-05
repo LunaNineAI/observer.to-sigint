@@ -16,7 +16,8 @@ import { CatalogStore, type StoredScan } from './catalog'
 import { scanThisMac } from './hostScan'
 import { CsiListener, validAllow } from './occupancy'
 import { applyMacSecurity, readMacSecurity } from './macSecurity'
-import { catalogThisLan } from './ownedLan'
+import { catalogThisLan, currentPrivateLan } from './ownedLan'
+import { announceDecoys, startDecoys, type DecoySession } from './decoy'
 import { listen } from './server'
 import { parseSensor, serializeSensor, type SensorPrefs } from './sensorFile.js'
 
@@ -1018,6 +1019,38 @@ function registerIpc(): void {
   ipcMain.handle('mac-security:read', async () => readMacSecurity())
   ipcMain.handle('mac-security:apply', async () => applyMacSecurity())
   ipcMain.handle('owned-lan:catalog', async () => catalogThisLan())
+  let decoySession: DecoySession | null = null
+  let decoyNames: { stop(): void } | null = null
+  async function stopDecoys(): Promise<void> {
+    decoyNames?.stop()
+    decoyNames = null
+    if (decoySession) await decoySession.stop()
+    decoySession = null
+  }
+  ipcMain.handle('probes:apply', async (_event, options: { decoys?: unknown }) => {
+    const requested = Array.isArray(options?.decoys) ? options.decoys.flatMap((item) => {
+      if (!item || typeof item !== 'object') return []
+      const row = item as { profileId?: unknown; name?: unknown }
+      if (typeof row.profileId !== 'string') return []
+      const name = row.name == null || row.name === '' ? null : typeof row.name === 'string' ? row.name : null
+      if (row.name != null && row.name !== '' && typeof row.name !== 'string') return []
+      return [{ profileId: row.profileId, name }]
+    }).slice(0, 10) : []
+    const lan = currentPrivateLan()
+    if (!lan) throw new Error('Connect to a private network you own.')
+    await stopDecoys()
+    decoySession = await startDecoys({ address: lan.address, prefix: lan.prefix, decoys: requested })
+    decoyNames = announceDecoys(
+      lan.name,
+      decoySession.bound.flatMap((item) => (item.name ? [{ name: item.name, port: item.port }] : [])),
+    )
+    return { listening: decoySession.bound }
+  })
+  ipcMain.handle('probes:drain', () => decoySession?.drain() ?? [])
+  ipcMain.handle('probes:stop', async () => {
+    await stopDecoys()
+    return { listening: [] }
+  })
   ipcMain.handle('wardrive:arm', async (_event, options: { orgId?: unknown; siteId?: unknown; viewer?: unknown }) => {
     await queueArm(async () => {
       if (options?.viewer === true) {

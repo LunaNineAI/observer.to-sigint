@@ -92,22 +92,23 @@ export async function acceptLegal(
 }
 
 export async function ownedConsentFor(db: Db, userId: string): Promise<OwnedConsent> {
-  const result = await db.query<{ owned_addresses: boolean | null; owned_details: boolean | null }>(
-    `SELECT owned_addresses, owned_details FROM users WHERE id = $1`,
+  const result = await db.query<{ owned_addresses: boolean | null; owned_details: boolean | null; owned_intrusion: boolean | null }>(
+    `SELECT owned_addresses, owned_details, owned_intrusion FROM users WHERE id = $1`,
     [userId],
   )
   const row = result.rows[0]
   return normalizeOwnedConsent({
     addresses: row?.owned_addresses === true,
     details: row?.owned_details === true,
+    intrusion: row?.owned_intrusion === true,
   })
 }
 
 export async function saveOwnedConsent(db: Db, userId: string, consent: OwnedConsent): Promise<OwnedConsent> {
   const next = normalizeOwnedConsent(consent)
   await db.query(
-    `UPDATE users SET owned_addresses = $2, owned_details = $3 WHERE id = $1`,
-    [userId, next.addresses, next.details],
+    `UPDATE users SET owned_addresses = $2, owned_details = $3, owned_intrusion = $4 WHERE id = $1`,
+    [userId, next.addresses, next.details, next.intrusion],
   )
   return next
 }
@@ -375,7 +376,7 @@ export async function wipePersonal(db: Db, userId: string, held: ReadonlySet<str
   if (!held.has('radios')) {
     await db.query(
       `UPDATE users
-       SET owned_addresses = false, owned_details = false, anchor_payload = NULL, anchor_nonce = NULL
+       SET owned_addresses = false, owned_details = false, owned_intrusion = false, anchor_payload = NULL, anchor_nonce = NULL
        WHERE id = $1`,
       [userId],
     )
@@ -397,6 +398,7 @@ export async function wipePersonal(db: Db, userId: string, held: ReadonlySet<str
       'lan_changes',
       'lan_saved',
       'lan_inventories',
+      'decoy_connections',
       'critical_alerts',
       'scans',
       'scanners',

@@ -1,7 +1,7 @@
 # Privacy Policy
 
 Last updated: 5 December 2026
-Version: 2026-12-05.1
+Version: 2026-12-05.2
 
 This policy explains what Observer.to stores, who can see it, and how to delete it. It covers the Mac app, the Android app, the website, and the account API. Read it with the Terms of Service. You must accept the current version of both before an app opens your data or the website shows stored data.
 
@@ -34,6 +34,8 @@ After you accept, a drive can record:
 - Cell tower identifiers the phone reports during normal operation, such as mobile country and network codes, area, and cell id. Observer.to does not collect IMSI, TMSI, or call content.
 
 If you turn on the owned-network check, Observer.to stores the current device description you allowed (operating system, browser string, memory, processor, and hostname) and the address inventory of a network you own (address, role, announced name, and related service names). Each named site keeps its own inventory history for the retention window. A check on one site does not replace another site's inventory. Those rows are saved to your account. They are not a record of other people's traffic. The website cannot see a local network. Only the Mac or Android app on that network can take the inventory.
+
+If you turn on the decoy watch, the Mac announces a changing set of ordinary device names on that network and listens on their ports. You can add up to four more kinds from device kinds already common in that site's catalog. Observer.to stores each connection a decoy receives from that subnet: the time, the private source address, the inventory name and hardware address when the inventory already has them, the decoy name, the port, and whether the connection was attempted or accepted. Profiled is computed when one address accepts two or more ports or two or more decoys. The contents of the connection are not stored. A public address is not stored. The log stays on that site. A paid plan can email the summary. The Probes tab shows the log, and it marks the address with the most accepted connections and the inventory device for that address.
 
 While the Mac app is open, it can receive channel-state frames on UDP port 5005 from addresses you allow. The app keeps a short ring of amplitudes on the Mac for the waterfall. It does not upload the raw samples. It can store a body-motion hypothesis for a room you assigned at a site you are responsible for, including motion past an interior wall: the class, the count against the roster you set, the node ids, the confidence, and the time. The class is a hypothesis. It is not a person profile, not a medical measurement, and not a recording of traffic. If you save normal hours for that site, movement outside those hours can store one alert for a room when motion starts. A pet-like motion does not store that alert. The alert names the room and the time. It does not name a person, and it is not a gait template. The Mac stores it only while it has a position inside that site.
 
@@ -110,7 +112,7 @@ The place record is the one-page markdown for a site, plus the log of how that p
 
 ## 8. How long information is kept
 
-Raw scans, site walks, owned-network inventory snapshots, and occupant alerts stay for 90 days unless you set that window to 7 or 30 days. Silent clips follow that same window. The finding log, stored reviews, and place records stay for 365 days. Room rosters and the drone name list stay until you delete them or the account is removed. Raw channel samples stay on the Mac and are not stored on the account. Plate text stays for the site's state limit: 60 days in Arkansas, and 30 days in California and in every other state where plate text is stored. Maine, New Hampshire, and Connecticut do not store it. You can delete one drive, one Wi-Fi radio, one Bluetooth advertiser, one clip, or one plate sooner. Everything else stays until you delete that record or the account is removed. A preservation hold pauses deletion for the categories it names. Acceptance of these documents is kept so the service can require a new acceptance when the text changes.
+Raw scans, site walks, owned-network inventory snapshots, decoy connection logs, and occupant alerts stay for 90 days unless you set that window to 7 or 30 days. Silent clips follow that same window. The finding log, stored reviews, and place records stay for 365 days. Room rosters and the drone name list stay until you delete them or the account is removed. Raw channel samples stay on the Mac and are not stored on the account. Plate text stays for the site's state limit: 60 days in Arkansas, and 30 days in California and in every other state where plate text is stored. Maine, New Hampshire, and Connecticut do not store it. You can delete one drive, one Wi-Fi radio, one Bluetooth advertiser, one clip, or one plate sooner. Everything else stays until you delete that record or the account is removed. A preservation hold pauses deletion for the categories it names. Acceptance of these documents is kept so the service can require a new acceptance when the text changes.
 
 Weekly review mail is sent only for an active plan, and not more than about once a week. Immediate critical mail is sent only for an active plan. The same finding is not emailed again. An account receives at most 20 of those messages a day.
 

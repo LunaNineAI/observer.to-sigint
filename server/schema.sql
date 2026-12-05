@@ -119,6 +119,7 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS privacy_version text;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS privacy_accepted_at timestamptz;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS owned_addresses boolean NOT NULL DEFAULT false;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS owned_details boolean NOT NULL DEFAULT false;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS owned_intrusion boolean NOT NULL DEFAULT false;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_payload bytea;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_nonce bytea;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_completed_at timestamptz;
@@ -372,6 +373,17 @@ CREATE TABLE IF NOT EXISTS lan_inventories (
 );
 
 CREATE INDEX IF NOT EXISTS lan_inventories_site ON lan_inventories (user_id, site_id, observed_at DESC);
+
+CREATE TABLE IF NOT EXISTS decoy_connections (
+  connection_id uuid PRIMARY KEY,
+  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  site_id uuid NOT NULL,
+  observed_at timestamptz NOT NULL,
+  payload bytea NOT NULL,
+  nonce bytea NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS decoy_connections_site ON decoy_connections (user_id, site_id, observed_at DESC);
 
 CREATE TABLE IF NOT EXISTS occupant_rooms (
   user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,

@@ -15,6 +15,7 @@ export function RecordView({
   macApp,
   onOpenMac,
   lockedSiteId = null,
+  intrusion = false,
 }: {
   account: Account | null
   paid: boolean
@@ -22,6 +23,7 @@ export function RecordView({
   macApp: boolean
   onOpenMac: () => void
   lockedSiteId?: string | null
+  intrusion?: boolean
 }) {
   const demo = isDemoMode()
   const [records, setRecords] = useState<PlaceRecordRun[]>(() => (demo ? [] : readCache(account?.id ?? '')))
@@ -144,13 +146,13 @@ export function RecordView({
           <button type="button" onClick={() => void write()} disabled={busy}>{busy ? 'Writing…' : 'Write the record'}</button>
         </div>
       )}
-      {macApp && <OwnedLan account={account} sites={sites} lockedSiteId={lockedSiteId} />}
+      {macApp && <OwnedLan account={account} sites={sites} lockedSiteId={lockedSiteId} intrusion={intrusion} />}
       {error && <p className="warn">{error}</p>}
     </section>
   )
 }
 
-function OwnedLan({ account, sites, lockedSiteId = null }: { account: Account | null; sites: SiteRecord[]; lockedSiteId?: string | null }) {
+function OwnedLan({ account, sites, lockedSiteId = null, intrusion = false }: { account: Account | null; sites: SiteRecord[]; lockedSiteId?: string | null; intrusion?: boolean }) {
   const [catalog, setCatalog] = useState<SubnetCatalog | null>(null)
   const [joined, setJoined] = useState<{ ssid?: string; bssid?: string } | null>(null)
   const [note, setNote] = useState('')
@@ -168,7 +170,7 @@ function OwnedLan({ account, sites, lockedSiteId = null }: { account: Account | 
         return
       }
       if (!owned) {
-        await api.saveOwned({ addresses: true, details: false })
+        await api.saveOwned({ addresses: true, details: false, intrusion })
         setOwned(true)
       }
       const next = await window.wifiMapping?.ownedLan?.catalog()

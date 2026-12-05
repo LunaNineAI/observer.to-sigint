@@ -6,6 +6,7 @@ import type { WeeklyReview } from '../../shared/review.js'
 import { familiarSsid, pointInSite, reviewSiteEvents, siteFindings, walkDue, type SiteEvent, type SiteFinding, type SiteRecord, type SiteWalk, type SsidWalk } from '../../shared/sites.js'
 import { bssidHmac } from './crypto.js'
 import { appOrigin } from './auth.js'
+import { intrusionAlertText } from '../../shared/intrusion.js'
 import { postDestination, type FindingNotice } from './destinations.js'
 import { sendEmail } from './mail.js'
 import type { Store } from './store.js'
@@ -432,13 +433,13 @@ async function deliverCriticalTo(
   const sites = await store.sites(user.id)
   const sentKeys = await store.criticalFindingKeys(user.id)
   const seen = new Set<string>()
-  const pending: (FindingNotice & { hmac: Buffer })[] = sites.flatMap((site) => (site.events ?? []).flatMap((event) => {
-    if (event.severity !== 'critical') return []
+  const pending: (FindingNotice & { hmac: Buffer; siteId: string })[] = sites.flatMap((site) => (site.events ?? []).flatMap((event) => {
+    if (event.severity !== 'critical' && event.kind !== 'intrusion') return []
     const hmac = bssidHmac(findingKey(site.id, event))
     const hex = hmac.toString('hex')
     if (sentKeys.has(hex) || seen.has(hex)) return []
     seen.add(hex)
-    return [{ site: site.name, detail: event.detail, hmac, kind: event.kind, bssid: event.bssid, at: event.at }]
+    return [{ site: site.name, siteId: site.id, detail: event.detail, hmac, kind: event.kind, bssid: event.bssid, at: event.at }]
   }))
   const occupant = await store.occupantAlerts(user.id, null, null)
   for (const alert of occupant) {
@@ -448,6 +449,7 @@ async function deliverCriticalTo(
     seen.add(hex)
     pending.push({
       site: alert.siteName,
+      siteId: '',
       detail: alert.detail,
       hmac,
       kind: 'unexpected_occupant',
@@ -460,11 +462,23 @@ async function deliverCriticalTo(
   if (claimed.length === 0) return 0
   const claimedHex = new Set(claimed.map((hmac) => hmac.toString('hex')))
   const rows = pending.filter((item) => claimedHex.has(item.hmac.toString('hex')))
+  const intrusionBlocks: string[] = []
+  for (const row of rows) {
+    if (row.kind !== 'intrusion' || !row.siteId) continue
+    const logged = await store.decoyConnections(user.id, row.siteId)
+    const day = row.at.slice(0, 10)
+    intrusionBlocks.push(intrusionAlertText(row.site, row.detail, logged.filter((item) => item.at.slice(0, 10) === day)))
+  }
+  const others = rows.filter((row) => row.kind !== 'intrusion')
+  const text = [
+    others.length ? criticalAlertText(others) : '',
+    ...intrusionBlocks,
+  ].filter(Boolean).join('\n\n') || criticalAlertText(rows)
   try {
     await send({
       to: contact?.email ?? user.email,
       subject: 'Observer.to site alert',
-      text: criticalAlertText(rows),
+      text,
     })
   } catch {
     await store.releaseCriticalFindings(user.id, claimed)

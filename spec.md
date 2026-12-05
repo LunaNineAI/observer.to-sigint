@@ -45,6 +45,7 @@ The product records public wireless beacons and the observer's own position arou
 | M30 | Fixture feed | Analysis | A stand-in catalog when no radio is present |
 | M31 | Place record | Analysis | A one-page record and the log of how it was written |
 | M35 | Signal orientation | Analysis | An assumed product, and businesses near the site |
+| M36 | Owned-network intrusion watch | Network | Decoy connections on a network the account owns, and a likely source |
 
 ## Shared records
 
@@ -336,6 +337,24 @@ A radio already stored from an earlier walk does not open another evil-twin, cha
 
 **Boundaries.** This is a checklist of one computer, not a scan of the network. Several switches require an administrator. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#this-mac-kept-on-the-mac).
 
+## M36. Owned-network intrusion watch
+
+**Category.** Network mapping.
+
+**Populates.** A site finding when a host on a network the account owns opens a decoy, and a log of those connections.
+
+**Inputs.** A separate consent, distinct from the account sign-in and from the owned-network inventory consent, though the watch also requires the address inventory consent. The scanner must already be joined to a network claimed on the confirmed site. The owned-network inventory, when one has been saved. Open site findings from the last day whose kind is an evil twin, an open or WEP downgrade, a fingerprint mismatch, or an unstable channel. The operator may add up to four extra decoy kinds from device kinds the site catalog has already assumed at least twice.
+
+**How it works.** Each UTC day the Mac chooses six decoy profiles whose ports are above 1024. An Xbox profile and a Tapo C210 profile are chosen first. The other four come from a printer, a Roku, a DiskStation, a PlayStation, a Chromecast, a generic camera, a Windows name, a Kasa plug, and a quiet canary. The next day the mix and the names change. A name already announced on the network is skipped. FTP, SSH, and the Tapo RTSP port stay in the catalog and are not opened. The Mac binds those ports on its private IPv4 address only. It counts at most 256 bytes, zeroes that buffer, and sends nothing back. Every connection from the owned subnet is stored: the time, the private source address, the inventory name and hardware address when the inventory already has them, the decoy name, the port, and whether the connection was attempted or accepted. An address that accepts two or more ports, or two or more decoys, is marked profiled. A public address is not stored.
+
+One accepted connection from a host already in the inventory is a review. A host that was not in the previous inventory, or one host that opens two or more decoys, is critical. If one of the radio findings named above is open on the site, the finding is critical and the likely source is that radio. The host that opened the decoy is named as the foothold. The address with the most accepted connections is the responsible address. The finding says the observer did not record what was sent, did not join the radio, and did not identify a person. The same source, decoys, and radio episode on the same UTC day are not filed again.
+
+The Probes tab shows the watch, the offers, the names that are listening, the connection log, and the result. The responsible address and its inventory device are marked. The watch control runs in the Mac app. The log is visible on the web. A paid plan emails the same summary immediately. The weekly review includes the finding.
+
+**Output.** A site finding, a connection log of at most 500 rows, and the alert summary.
+
+**Boundaries.** Run this only on a network the account owns or is allowed to inventory, and only while the joined network matches a claim. Do not bind a port below 1024. Do not bind IPsec or Kerberos ports. Do not record what was sent. Do not record connections between other devices. Do not complete a login. Do not name a person. The connection log is kept for the same window as the owned-network inventory. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#owned-network-intrusion-watch).
+
 ## M19. Rooms
 
 **Category.** Subject mapping.
@@ -585,6 +604,7 @@ These rules apply to every module above. They are not a separate sensing feature
 - The account record is encrypted at rest. Hardware addresses are indexed by a keyed digest so a lookup does not require storing the address in the clear as an index.
 - A session exists only while the observer is open. Catalog modules refuse a caller that has not accepted the current terms and an age requirement.
 - M17 consent is separate. Owning an account does not consent to an owned-network inventory.
+- M36 consent is separate from M17. The watch also requires the M17 address consent. It does not record what a connection sent.
 - M18 never uploads the host report. An explicit opt-in may send the ids of open checklist items, and nothing else.
 - M24, M25, and M31, when they call an external language service, send the narrow excerpt defined in those modules and nothing else.
 - M35 may send the site street, city, state, and ZIP, without the apartment number, to the research service, and may ask the map database for named places near the site center. It does not send the apartment number, a heard name, or a hardware address.

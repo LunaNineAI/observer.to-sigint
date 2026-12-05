@@ -406,6 +406,12 @@ export const api = {
   },
   saveOwned: (consent: OwnedConsent): Promise<OwnedConsent> =>
     request('/api/owned', { method: 'POST', body: JSON.stringify(consent) }).then((response) => response.json()),
+  intrusion: async (siteId: string): Promise<{ extraDecoys: string[]; connections: import('../shared/intrusion').DecoyConnection[] }> =>
+    request(`/api/intrusion?siteId=${encodeURIComponent(siteId)}`).then((response) => response.json()),
+  saveDecoys: (siteId: string, extraDecoys: string[]): Promise<{ extraDecoys: string[] }> =>
+    request('/api/intrusion/decoys', { method: 'POST', body: JSON.stringify({ siteId, extraDecoys }) }).then((response) => response.json()),
+  reportIntrusion: (body: { siteId: string; ssid?: string | null; bssid?: string | null; connections: unknown[] }): Promise<{ event: import('../shared/sites').SiteEvent | null; repeat: boolean; connections: import('../shared/intrusion').DecoyConnection[] }> =>
+    request('/api/intrusion', { method: 'POST', body: JSON.stringify(body) }).then((response) => response.json()),
   saveLan: (catalog: SubnetCatalog, siteId: string): Promise<{ count: number }> =>
     request('/api/lan', { method: 'POST', body: JSON.stringify({ ...catalog, siteId }) }).then((response) => response.json()),
   reviewFile: (id: string, kind: 'md' | 'csv'): Promise<Blob> =>

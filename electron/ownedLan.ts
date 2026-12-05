@@ -15,9 +15,15 @@ import {
 const exec = promisify(execFile)
 const PING_WIDTH = 24
 
-export async function catalogThisLan(): Promise<SubnetCatalog> {
+export function currentPrivateLan(): { name: string; address: string; prefix: number; mac: string | null } | null {
   const chosen = chooseLanInterface(lanCandidates(), 'en0')
-  if (!chosen || !isPrivateIpv4(chosen.address)) {
+  if (!chosen || !isPrivateIpv4(chosen.address)) return null
+  return { name: chosen.name, address: chosen.address, prefix: chosen.prefix, mac: chosen.mac }
+}
+
+export async function catalogThisLan(): Promise<SubnetCatalog> {
+  const chosen = currentPrivateLan()
+  if (!chosen) {
     throw new Error('Connect to a private network you own to catalog its addresses.')
   }
   const plan = planSubnet(chosen.address, chosen.prefix)
