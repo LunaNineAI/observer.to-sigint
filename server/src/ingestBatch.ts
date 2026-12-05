@@ -9,12 +9,14 @@ import { scoreStep, walkAlreadyEarned, walkAward, type ScoreAward, type ScoreSta
 import {
   evilTwinNotices,
   interfaceNoise,
+  newAdvertiserNotices,
   observeSite,
   takePushedEvents,
   bssidMayTakePlace,
   sitesForSighting,
   walksBeforeSighting,
   type EvilTwinNotice,
+  type NewAdvertiserNotice,
   type SiteRecord,
   type SiteSighting,
   type SiteWalk,
@@ -96,6 +98,7 @@ export interface AppliedObservation {
   heard: NetworkRecord[]
   devices: DeviceRecord[]
   evilTwins: EvilTwinNotice[]
+  newAdvertisers: NewAdvertiserNotice[]
   postalCode: string | null
   fix: Fix
   speedMps: number | null
@@ -379,7 +382,7 @@ export async function applyScanBatch(
       })
     }
     const awardCount = awards.length
-    const twins = foldSites(siteState, changedSites, walkSnapshots, {
+    const folded = foldSites(siteState, changedSites, walkSnapshots, {
       at: seenAt,
       lat: fix.lat,
       lon: fix.lon,
@@ -406,6 +409,7 @@ export async function applyScanBatch(
       }),
       siteId: source.siteId,
     }, awards, loggedFindings)
+    const twins = folded.evilTwins
     const siteAwards = awards.slice(awardCount)
     if (siteAwards.length > 0) {
       scoreState = {
@@ -440,6 +444,7 @@ export async function applyScanBatch(
       heard,
       devices: observedDevices,
       evilTwins: twins,
+      newAdvertisers: folded.newAdvertisers,
       postalCode,
       fix,
       speedMps,
@@ -626,9 +631,10 @@ function foldSites(
   sighting: SiteSighting,
   awards: ScoreAward[],
   logged: FindingInsert[],
-): EvilTwinNotice[] {
-  if (sighting.lat == null || sighting.lon == null) return []
+): { evilTwins: EvilTwinNotice[]; newAdvertisers: NewAdvertiserNotice[] } {
+  if (sighting.lat == null || sighting.lon == null) return { evilTwins: [], newAdvertisers: [] }
   const notices: EvilTwinNotice[] = []
+  const advertisers: NewAdvertiserNotice[] = []
   for (const site of sitesForSighting([...state.sites.values()], sighting)) {
     const siteId = site.id
     const stored = state.walks.get(siteId) ?? []
@@ -637,6 +643,7 @@ function foldSites(
     const next = taken.value
     if (next === site) continue
     notices.push(...evilTwinNotices(site, next))
+    advertisers.push(...newAdvertiserNotices(site, next))
     for (const event of taken.events) logged.push({ siteId, site: next.name, event })
     state.sites.set(siteId, next)
     changed.set(siteId, next)
@@ -656,7 +663,7 @@ function foldSites(
     })
     if (award) awards.push(award)
   }
-  return notices
+  return { evilTwins: notices, newAdvertisers: advertisers }
 }
 
 function hexSeal(value: unknown): { payload: string; nonce: string } {

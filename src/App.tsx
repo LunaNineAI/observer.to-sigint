@@ -600,6 +600,30 @@ export function App() {
     }
   }, [refresh])
 
+  useEffect(() => {
+    const bridge = window.wifiMapping?.wardrive
+    if (!bridge) return
+    let stop = false
+    let remove: (() => Promise<void>) | undefined
+    void bridge.addListener('newAdvertiser', (event) => {
+      const site = typeof event?.site === 'string' ? event.site.trim() : ''
+      const label = typeof event?.name === 'string' ? event.name.trim() : ''
+      if (!site || !label || stop) return
+      const key = `adv:${site}:${label}`
+      setArrivals((current) => {
+        if (current.some((item) => item.key === key)) return current
+        return [...current, { key, kind: 'new', label, site }]
+      })
+    }).then((handle) => {
+      if (stop) void handle.remove()
+      else remove = () => handle.remove()
+    })
+    return () => {
+      stop = true
+      void remove?.()
+    }
+  }, [])
+
   async function downloadArchive() {
     if (!paidAccount(account)) {
       setError('The findings archive is on Pro and Team.')

@@ -225,6 +225,63 @@ try {
     throw new Error('free account')
   }, plain.id), 0)
 
+  const bleHome = await store.createSite(userA.id, {
+    name: 'Headset house',
+    boundary: { kind: 'radius', lat: 47.6205, lon: -122.3493, radiusM: 150 },
+    claims: [{ ssid: 'Office', bssid: 'aa:bb:cc:dd:ee:01', baseline: 'wpa2' }],
+  })
+  assert.ok(bleHome)
+  const bleScan = (at: string, device: { address: string; addressType: 'public' | 'random'; name: string | null }): ScanInput => {
+    const body = scan('Office', 'aa:bb:cc:dd:ee:01')
+    body.networks[0].capabilities = '[WPA2-PSK-CCMP][ESS]'
+    return {
+      ...body,
+      scanId: crypto.randomUUID(),
+      observedAt: at,
+      siteId: bleHome.id,
+      devices: [{
+        address: device.address,
+        addressType: device.addressType,
+        name: device.name,
+        rssi: -55,
+        txPower: null,
+        serviceUuids: [],
+      }],
+    }
+  }
+  const baselineBle = await store.ingest(userA.id, bleScan(new Date(Date.now() - 40 * 60 * 1000).toISOString(), {
+    address: 'aa:bb:cc:dd:ee:21',
+    addressType: 'public',
+    name: 'Watch',
+  }))
+  assert.equal(baselineBle.newAdvertisers.length, 0)
+  const heardBle = await store.ingest(userA.id, bleScan(new Date(Date.now() - 60 * 1000).toISOString(), {
+    address: 'aa:bb:cc:dd:ee:42',
+    addressType: 'public',
+    name: 'Headset',
+  }))
+  assert.equal(heardBle.applied, true)
+  assert.deepEqual(heardBle.newAdvertisers, [])
+  const secondBle = bleScan(new Date().toISOString(), {
+    address: 'aa:bb:cc:dd:ee:42',
+    addressType: 'public',
+    name: 'Headset',
+  })
+  const confirmedBle = await store.ingest(userA.id, secondBle)
+  assert.equal(confirmedBle.newAdvertisers.length, 1)
+  assert.equal(confirmedBle.newAdvertisers[0]?.name, 'Headset')
+  assert.equal(confirmedBle.newAdvertisers[0]?.site, 'Headset house')
+  assert.equal(confirmedBle.newAdvertisers[0]?.name.includes('aa:bb:cc:dd:ee:42'), false)
+  const replayBle = await store.ingest(userA.id, secondBle)
+  assert.equal(replayBle.applied, false)
+  assert.deepEqual(replayBle.newAdvertisers, [])
+  const bleFinding = (await store.sites(userA.id)).find((item) => item.id === bleHome.id)?.events.find((event) => event.kind === 'new_advertiser')
+  assert.equal(bleFinding?.severity, 'review')
+  assert.equal(bleFinding?.detail.includes('aa:bb:cc:dd:ee:42'), false)
+  assert.equal(await deliverCriticalAlerts(store, async () => {
+    throw new Error('bluetooth notice is not critical')
+  }, userA.id), 0)
+
   assert.equal((await store.profileFor(userA.id)).completed, false)
   const profile = asAccountProfile({
     firstName: 'Ada',

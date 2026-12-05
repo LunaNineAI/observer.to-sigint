@@ -467,6 +467,7 @@ class WardriveService : Service() {
                         break
                     }
                     notifyEvilTwins(saved)
+                    notifyNewAdvertisers(saved)
                     uploadedIds += body.getString("scanId")
                     val networks = body.optJSONArray("networks")
                     if (networks != null) {
@@ -628,6 +629,43 @@ class WardriveService : Service() {
                 .build()
             manager.notify(ALERT_NOTIFICATION_ID + (bssid.hashCode() and 0x0fff), alert)
         }
+    }
+
+    private fun notifyNewAdvertisers(response: JSONObject) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return
+        val rows = response.optJSONArray("newAdvertisers") ?: return
+        val manager = getSystemService(NotificationManager::class.java)
+        val channel = NotificationChannel(ALERT_CHANNEL_ID, "Site alerts", NotificationManager.IMPORTANCE_HIGH)
+        manager.createNotificationChannel(channel)
+        val open = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        for (index in 0 until rows.length()) {
+            val item = rows.optJSONObject(index) ?: continue
+            val site = noticeText(item.optString("site"), "Site")
+            val body = noticeText(item.optString("name"), "Unnamed Bluetooth")
+            val alert = Notification.Builder(this, ALERT_CHANNEL_ID)
+                .setContentTitle("$site: New Bluetooth")
+                .setContentText(body)
+                .setSmallIcon(android.R.drawable.stat_notify_error)
+                .setAutoCancel(true)
+                .setContentIntent(open)
+                .build()
+            val address = item.optString("address")
+            manager.notify(ALERT_NOTIFICATION_ID + 0x1000 + (("$site|$body|$address").hashCode() and 0x0fff), alert)
+        }
+    }
+
+    private fun noticeText(value: String, fallback: String): String {
+        val cleaned = value.filter { it.code >= 32 && it.code != 127 }.trim().take(80)
+        return cleaned.ifBlank { fallback }
     }
 
     private fun notification(): Notification {

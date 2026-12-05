@@ -655,7 +655,7 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     const scans = body.scans.map((entry) => asScan(entry))
     for (const scan of scans) assertScanWorkspace(scan, dataUser)
     const result = await store.ingestMany(dataUser, scans, user.id)
-    send(res, 200, { applied: result.applied, ...result.snapshot, evilTwins: result.evilTwins })
+    send(res, 200, { applied: result.applied, ...result.snapshot, evilTwins: result.evilTwins, newAdvertisers: result.newAdvertisers })
     queueIngestFollowup(store, dataUser, result)
     return
   }
@@ -663,7 +663,7 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     const scan = asScan(JSON.parse(await readBody(req)) as unknown)
     assertScanWorkspace(scan, dataUser)
     const result = await store.ingestMany(dataUser, [scan], user.id)
-    send(res, 200, { applied: result.applied > 0, ...result.snapshot, evilTwins: result.evilTwins })
+    send(res, 200, { applied: result.applied > 0, ...result.snapshot, evilTwins: result.evilTwins, newAdvertisers: result.newAdvertisers })
     queueIngestFollowup(store, dataUser, result)
     return
   }

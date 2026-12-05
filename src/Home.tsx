@@ -41,7 +41,7 @@ export function Home() {
         </article>
         <article>
           <h2>$5 per month</h2>
-          <p>One purple-team alert email each week, the same review shown on the Changes tab, plus an immediate email when a site finding is critical. Open networks, high-risk public research, site findings, site events, and what is new since the last review. Questions use this account's own records. The Android app notifies the uploading phone when a scan opens an evil twin.</p>
+          <p>One purple-team alert email each week, the same review shown on the Changes tab, plus an immediate email when a site finding is critical. Open networks, high-risk public research, site findings, site events, and what is new since the last review. Questions use this account's own records. The Android app and the Mac app notify the uploading device when a scan opens an evil twin, and when a new Bluetooth advertiser is heard at the site.</p>
         </article>
       </section>
       <section>

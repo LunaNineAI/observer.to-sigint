@@ -74,6 +74,7 @@ interface NativeScan {
 
 interface ScanReply {
   evilTwins?: { site?: string; ssid?: string; bssid?: string }[]
+  newAdvertisers?: { site?: string; name?: string; address?: string }[]
 }
 
 let window: BrowserWindow | null = null
@@ -467,6 +468,11 @@ function scannerIdentity(): { scannerId: string; scannerLabel: string } {
   return { scannerId, scannerLabel: hostname().slice(0, 80) || 'Mac' }
 }
 
+function noticeText(value: unknown, max: number): string {
+  if (typeof value !== 'string') return ''
+  return value.replace(/[\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim().slice(0, max)
+}
+
 function notifyEvilTwins(twins: ScanReply['evilTwins']): void {
   for (const twin of twins ?? []) {
     if (!twin?.bssid) continue
@@ -478,6 +484,19 @@ function notifyEvilTwins(twins: ScanReply['evilTwins']): void {
     } catch {
       // A desktop notification is local and optional.
     }
+  }
+}
+
+function notifyNewAdvertisers(rows: ScanReply['newAdvertisers']): void {
+  for (const row of rows ?? []) {
+    const site = noticeText(row?.site, 80) || 'Site'
+    const body = noticeText(row?.name, 80) || 'Unnamed Bluetooth'
+    try {
+      new Notification({ title: `${site}: New Bluetooth`, body }).show()
+    } catch {
+      // A desktop notification is local and optional.
+    }
+    if (window && !window.isDestroyed()) window.webContents.send('wardrive:new-advertiser', { site, name: body })
   }
 }
 
@@ -831,6 +850,7 @@ async function deliverBatches(batches: StoredScan[][], revision: number, orgId: 
     })
     if (wrote) accepted += batch.length
     notifyEvilTwins(result.reply.evilTwins)
+    notifyNewAdvertisers(result.reply.newAdvertisers)
     if (!permissionNotice(message)) {
       const left = await exclusive(() => store.unuploaded().length)
       if (left > 0) {

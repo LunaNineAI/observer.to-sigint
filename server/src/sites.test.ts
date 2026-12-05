@@ -13,6 +13,7 @@ import {
   interfaceNoise,
   familiarSsid,
   freshSiteEvents,
+  newAdvertiserNotices,
   observeSite,
   takePushedEvents,
   parseSiteFloor,
@@ -1077,6 +1078,99 @@ assert.deepEqual(sitesForSighting([west, east], { ...here, siteId: '33333333-333
 assert.deepEqual(sitesForSighting([west, east], here), [])
 assert.deepEqual(sitesForSighting([west], here).map((site) => site.id), [west.id])
 assert.deepEqual(sitesForSighting([west], { lat: 0, lon: 0 }), [])
+
+function priorAdvertiserWalks(devices: SiteWalk['heardDevices'] = [{ address: 'aa:bb:cc:dd:ee:21', name: 'Watch', addressType: 'public' }]): SiteWalk[] {
+  return [{
+    startedAt: '2026-11-24T16:00:00.000Z',
+    walkedAt: '2026-11-24T16:20:00.000Z',
+    heard: [],
+    heardDevices: devices,
+  }]
+}
+
+function hearAdvertisers(
+  site: SiteRecord,
+  minutes: number,
+  devices: SiteWalk['heardDevices'],
+  walks: SiteWalk[],
+  lat = 47.62,
+  lon = -122.35,
+): SiteRecord {
+  return observeSite(site, {
+    at: minutesLater(minutes),
+    lat,
+    lon,
+    heard: [],
+    heardDevices: devices,
+  }, walks)
+}
+
+const advertiserWalks = priorAdvertiserWalks()
+const headset = [{ address: 'aa:bb:cc:dd:ee:42', name: 'Headset', addressType: 'public' as const }]
+let firstAdvertiserWalk = hearAdvertisers(office, 0, headset, [])
+firstAdvertiserWalk = hearAdvertisers(firstAdvertiserWalk, 2, headset, [])
+assert.equal(firstAdvertiserWalk.events.some((event) => event.kind === 'new_advertiser'), false)
+
+let knownAdvertiser = hearAdvertisers(office, 0, [{ address: 'aa:bb:cc:dd:ee:21', name: 'Watch', addressType: 'public' }], advertiserWalks)
+knownAdvertiser = hearAdvertisers(knownAdvertiser, 2, [{ address: 'aa:bb:cc:dd:ee:21', name: 'Watch', addressType: 'public' }], advertiserWalks)
+assert.equal(knownAdvertiser.events.some((event) => event.kind === 'new_advertiser'), false)
+
+let freshAdvertiser = hearAdvertisers(office, 0, headset, advertiserWalks)
+assert.equal(freshAdvertiser.events.some((event) => event.kind === 'new_advertiser'), false)
+assert.equal(newAdvertiserNotices(office, freshAdvertiser).length, 0)
+const beforeHeadset = freshAdvertiser
+freshAdvertiser = hearAdvertisers(freshAdvertiser, 2, headset, advertiserWalks)
+const headsetNotices = newAdvertiserNotices(beforeHeadset, freshAdvertiser)
+assert.equal(headsetNotices.length, 1)
+assert.equal(headsetNotices[0]?.name, 'Headset')
+assert.equal(headsetNotices[0]?.site, 'Office')
+const headsetEvent = freshAdvertiser.events.find((event) => event.kind === 'new_advertiser')
+assert.equal(headsetEvent?.severity, 'review')
+assert.equal(headsetEvent?.detail.includes('aa:bb:cc:dd:ee:42'), false)
+assert.match(headsetEvent?.detail ?? '', /Headset is a new Bluetooth advertiser/)
+assert.equal(reviewSiteEvents(freshAdvertiser, null).some((event) => event.kind === 'new_advertiser'), true)
+const thirdAdvertiser = hearAdvertisers(freshAdvertiser, 4, headset, advertiserWalks)
+assert.equal(thirdAdvertiser.events.filter((event) => event.kind === 'new_advertiser').length, 1)
+assert.equal(newAdvertiserNotices(freshAdvertiser, thirdAdvertiser).length, 0)
+
+const randomAdvertiser = [{ address: 'bb:bb:cc:dd:ee:42', name: null, addressType: 'random' as const }]
+let rotatingAdvertiser = hearAdvertisers(office, 0, randomAdvertiser, advertiserWalks)
+rotatingAdvertiser = hearAdvertisers(rotatingAdvertiser, 2, randomAdvertiser, advertiserWalks)
+assert.equal(rotatingAdvertiser.events.some((event) => event.kind === 'new_advertiser'), false)
+
+const claimedAdvertiserSite: SiteRecord = {
+  ...office,
+  advertiserClaims: [{ name: 'Lock', address: 'aa:bb:cc:dd:ee:10', random: false, serviceUuids: [] }],
+}
+const ownedAdvertiser = [{ address: 'aa:bb:cc:dd:ee:10', name: 'Lock', addressType: 'public' as const }]
+let claimedAdvertiser = hearAdvertisers(claimedAdvertiserSite, 0, ownedAdvertiser, advertiserWalks)
+claimedAdvertiser = hearAdvertisers(claimedAdvertiser, 2, ownedAdvertiser, advertiserWalks)
+assert.equal(claimedAdvertiser.events.some((event) => event.kind === 'new_advertiser'), false)
+const copiedAdvertiser = [{ address: 'aa:bb:cc:dd:ee:99', name: 'Lock', addressType: 'public' as const }]
+let copiedAdvertiserSite = hearAdvertisers(claimedAdvertiserSite, 0, copiedAdvertiser, advertiserWalks)
+copiedAdvertiserSite = hearAdvertisers(copiedAdvertiserSite, 2, copiedAdvertiser, advertiserWalks)
+assert.equal(copiedAdvertiserSite.events.some((event) => event.kind === 'copied_name'), true)
+assert.equal(copiedAdvertiserSite.events.some((event) => event.kind === 'new_advertiser'), false)
+
+const unnamedAdvertiser = [{ address: 'aa:bb:cc:dd:ee:55', name: null, addressType: 'public' as const }]
+let unnamedSite = hearAdvertisers(office, 0, unnamedAdvertiser, advertiserWalks)
+unnamedSite = hearAdvertisers(unnamedSite, 2, unnamedAdvertiser, advertiserWalks)
+const unnamedEvent = unnamedSite.events.find((event) => event.kind === 'new_advertiser')
+assert.equal(unnamedEvent?.ssid, '')
+assert.equal(unnamedEvent?.detail, 'A new unnamed Bluetooth advertiser was heard at this site')
+assert.equal(unnamedEvent?.detail.includes('aa:bb:cc:dd:ee:55'), false)
+assert.equal(newAdvertiserNotices(office, unnamedSite)[0]?.name, '')
+
+let outsideAdvertiser = hearAdvertisers(office, 0, headset, advertiserWalks, 10, 10)
+outsideAdvertiser = hearAdvertisers(outsideAdvertiser, 2, headset, advertiserWalks, 10, 10)
+assert.equal(outsideAdvertiser.events.some((event) => event.kind === 'new_advertiser'), false)
+
+const badge = [{ address: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', name: 'Badge', addressType: 'random' as const }]
+let badgeSite = hearAdvertisers(office, 0, badge, advertiserWalks)
+badgeSite = hearAdvertisers(badgeSite, 2, badge, advertiserWalks)
+const storedBadge = asStoredSite(badgeSite.id, JSON.parse(JSON.stringify(badgeSite)))
+assert.equal(storedBadge?.events.some((event) => event.kind === 'new_advertiser' && event.ssid === 'Badge'), true)
+assert.equal(storedBadge?.events.find((event) => event.kind === 'new_advertiser')?.detail.includes('aaaaaaaa-bbbb'), false)
 
 function loggedBssid(index: number): string {
   const hex = index.toString(16).padStart(4, '0')

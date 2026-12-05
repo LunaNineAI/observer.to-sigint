@@ -30,7 +30,7 @@ import { browserFreshSql, browserStaleSql, deviceFreshSql, deviceSession, device
 import { ApiError } from './http.js'
 import { deleteOccupantRoom, insertOccupantAlerts, listOccupantAlerts, listOccupantRooms, readOccupantSettings, saveOccupantRoom, saveOccupantSettings } from './occupancyStore.js'
 import { circleFor, snapshotFrom } from '../../shared/range.js'
-import type { EvilTwinNotice, SiteRecord } from '../../shared/sites.js'
+import type { EvilTwinNotice, NewAdvertiserNotice, SiteRecord } from '../../shared/sites.js'
 import { SCAN_BATCH_COUNT } from '../../shared/scanBatch.js'
 import { normalizeBssid } from './merge.js'
 import { inferScene, stripPing, trimHistory } from '../../shared/scene.js'
@@ -239,6 +239,19 @@ function uniqueTwins(twins: EvilTwinNotice[]): EvilTwinNotice[] {
   return unique
 }
 
+function uniqueAdvertisers(rows: NewAdvertiserNotice[]): NewAdvertiserNotice[] {
+  const seen = new Set<string>()
+  const unique: NewAdvertiserNotice[] = []
+  for (const row of rows) {
+    const name = row.name.trim().toLowerCase()
+    const key = name ? `${row.site}\0name:${name}` : `${row.site}\0addr:${row.address}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    unique.push(row)
+  }
+  return unique
+}
+
 function completeSnapshot(snapshot: RangeSnapshot): RangeSnapshot {
   return {
     ...snapshot,
@@ -418,17 +431,18 @@ export class Store {
     await this.db.end()
   }
 
-  async ingest(userId: string, scan: ScanInput, actorId = userId): Promise<{ applied: boolean; snapshot: RangeSnapshot; evilTwins: EvilTwinNotice[]; pendingEnrichment: PendingEnrichment }> {
+  async ingest(userId: string, scan: ScanInput, actorId = userId): Promise<{ applied: boolean; snapshot: RangeSnapshot; evilTwins: EvilTwinNotice[]; newAdvertisers: NewAdvertiserNotice[]; pendingEnrichment: PendingEnrichment }> {
     const result = await this.ingestMany(userId, [scan], actorId)
     return {
       applied: result.applied > 0,
       snapshot: result.snapshot,
       evilTwins: result.evilTwins,
+      newAdvertisers: result.newAdvertisers,
       pendingEnrichment: result.pendingEnrichment,
     }
   }
 
-  async ingestMany(userId: string, scans: ScanInput[], actorId = userId): Promise<{ applied: number; snapshot: RangeSnapshot; evilTwins: EvilTwinNotice[]; pendingEnrichment: PendingEnrichment }> {
+  async ingestMany(userId: string, scans: ScanInput[], actorId = userId): Promise<{ applied: number; snapshot: RangeSnapshot; evilTwins: EvilTwinNotice[]; newAdvertisers: NewAdvertiserNotice[]; pendingEnrichment: PendingEnrichment }> {
     const ordered = [...scans].sort((a, b) => Date.parse(a.observedAt) - Date.parse(b.observedAt)).slice(0, SCAN_BATCH_COUNT)
     const siteIds = [...new Set(ordered.flatMap((scan) => typeof scan.siteId === 'string' && scan.siteId ? [scan.siteId] : []))]
     const previous = new Map<string, RangeSnapshot>()
@@ -454,7 +468,7 @@ export class Store {
       if (batch.applied.length === 0) {
         await client.query('ROLLBACK')
         const siteId = siteIds[0]
-        return { applied: 0, snapshot: siteId ? await this.readSnapshot(userId, siteId) : emptyRange(), evilTwins: [], pendingEnrichment: emptyEnrichment }
+        return { applied: 0, snapshot: siteId ? await this.readSnapshot(userId, siteId) : emptyRange(), evilTwins: [], newAdvertisers: [], pendingEnrichment: emptyEnrichment }
       }
       const filed = new Map<string, typeof batch.applied>()
       for (const outcome of batch.applied) {
@@ -501,6 +515,7 @@ export class Store {
         applied: batch.applied.length,
         snapshot,
         evilTwins: uniqueTwins(batch.applied.flatMap((outcome) => outcome.evilTwins)),
+        newAdvertisers: uniqueAdvertisers(batch.applied.flatMap((outcome) => outcome.newAdvertisers)),
         pendingEnrichment: { networks: batch.enrichNetworks, devices: batch.enrichDevices },
       }
     } catch (error) {

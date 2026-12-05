@@ -32,7 +32,7 @@ interface MacWardriveBridge {
   apiOrigin(): Promise<string>
   joinedNetwork(): Promise<{ ssid?: string; bssid?: string } | null>
   promptLocation(): Promise<void>
-  addListener(eventName: 'scanQueued' | 'scansSynced', listener: (event?: { count?: number }) => void): Promise<{ remove: () => Promise<void> }>
+  addListener(eventName: 'scanQueued' | 'scansSynced' | 'newAdvertiser', listener: (event?: { count?: number; site?: string; name?: string }) => void): Promise<{ remove: () => Promise<void> }>
 }
 
 interface MacOwnedLanBridge {

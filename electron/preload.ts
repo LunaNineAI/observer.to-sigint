@@ -41,9 +41,13 @@ contextBridge.exposeInMainWorld('wifiMapping', {
     apiOrigin: () => ipcRenderer.invoke('wardrive:api-origin'),
     joinedNetwork: () => ipcRenderer.invoke('wardrive:joined'),
     promptLocation: () => ipcRenderer.invoke('wardrive:prompt-location'),
-    addListener: (eventName: 'scanQueued' | 'scansSynced', listener: (event?: { count?: number }) => void) => {
-      const channel = eventName === 'scansSynced' ? 'wardrive:synced' : 'wardrive:queued'
-      const wrapped = (_event: IpcRendererEvent, payload: { count?: number }) => listener(payload ?? {})
+    addListener: (eventName: 'scanQueued' | 'scansSynced' | 'newAdvertiser', listener: (event?: { count?: number; site?: string; name?: string }) => void) => {
+      const channel = eventName === 'scansSynced'
+        ? 'wardrive:synced'
+        : eventName === 'newAdvertiser'
+          ? 'wardrive:new-advertiser'
+          : 'wardrive:queued'
+      const wrapped = (_event: IpcRendererEvent, payload: { count?: number; site?: string; name?: string }) => listener(payload ?? {})
       ipcRenderer.on(channel, wrapped)
       return Promise.resolve({
         remove: () => {

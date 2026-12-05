@@ -104,7 +104,7 @@ export interface HeardBeacon {
   band?: string | null
 }
 
-export type SiteEventKind = 'arrived' | 'departed' | 'evil_twin' | 'channel' | 'open' | 'wep' | 'unclaimed' | 'open_network' | 'interference' | 'unstable' | 'fingerprint' | 'copied_name' | 'jam' | 'intrusion'
+export type SiteEventKind = 'arrived' | 'departed' | 'evil_twin' | 'channel' | 'open' | 'wep' | 'unclaimed' | 'open_network' | 'interference' | 'unstable' | 'fingerprint' | 'copied_name' | 'new_advertiser' | 'jam' | 'intrusion'
 export type SiteSeverity = 'critical' | 'review'
 export type SiteAlertKind = 'evil_twin' | 'channel' | 'open' | 'wep' | 'open_network' | 'unstable' | 'fingerprint'
 export type RadioBand = '2.4' | '5'
@@ -170,6 +170,12 @@ export interface EvilTwinNotice {
   ssid: string
   bssid: string
   detail: string
+}
+
+export interface NewAdvertiserNotice {
+  site: string
+  name: string
+  address: string
 }
 
 export interface HeardAdvertiser {
@@ -419,8 +425,8 @@ const MAX_OUIS = 16
 const MAX_ADVERTISER_CLAIMS = 100
 const MAX_SERVICE_UUIDS = 8
 const ALERT_KINDS = new Set<SiteAlertKind>(['evil_twin', 'channel', 'open', 'wep', 'open_network', 'unstable', 'fingerprint'])
-const EVENT_KINDS = new Set<SiteEventKind>(['arrived', 'departed', 'evil_twin', 'channel', 'open', 'wep', 'unclaimed', 'open_network', 'interference', 'unstable', 'fingerprint', 'copied_name', 'jam', 'intrusion'])
-const REVIEW_KINDS = new Set<SiteEventKind>(['channel', 'interference', 'fingerprint', 'copied_name', 'jam', 'intrusion'])
+const EVENT_KINDS = new Set<SiteEventKind>(['arrived', 'departed', 'evil_twin', 'channel', 'open', 'wep', 'unclaimed', 'open_network', 'interference', 'unstable', 'fingerprint', 'copied_name', 'new_advertiser', 'jam', 'intrusion'])
+const REVIEW_KINDS = new Set<SiteEventKind>(['channel', 'interference', 'fingerprint', 'copied_name', 'new_advertiser', 'jam', 'intrusion'])
 
 export function estimateArea(samples: RadioSample[]): RadioArea | null {
   if (samples.length < 2) return null
@@ -441,7 +447,10 @@ export function radioAreas(sites: SiteRecord[]): { label: string; area: RadioAre
   }))
 }
 
-export type SsidWalk = { heard?: readonly { ssid?: string }[] | null }
+export type SsidWalk = {
+  heard?: readonly { ssid?: string }[] | null
+  heardDevices?: readonly HeardAdvertiser[] | null
+}
 
 export function familiarSsid(walks: readonly SsidWalk[], ssid: string): boolean {
   const key = ssidKey(ssid)
@@ -584,6 +593,8 @@ export function observeSite(
     }
   }
   events = noteCopiedNames(events, site.advertiserClaims ?? [], sighting.heardDevices, atIso, walkStarted)
+  const currentDevices = gap ? [] : previous?.heardDevices ?? []
+  events = noteNewAdvertisers(events, site.advertiserClaims ?? [], sighting.heardDevices, currentDevices, priorWalks, atIso, walkStarted)
   const heard = gap ? mergeBeacons([], sighting.heard) : mergeBeacons(previous.heard, sighting.heard)
   const heardDevices = gap ? mergeAdvertisers([], sighting.heardDevices) : mergeAdvertisers(previous.heardDevices, sighting.heardDevices)
   const lastWalk: SiteWalk = {
@@ -630,6 +641,14 @@ export function evilTwinNotices(before: SiteRecord, after: SiteRecord): EvilTwin
   return (after.events ?? []).flatMap((event) => {
     if (event.kind !== 'evil_twin' || prior.has(eventIdentity(event))) return []
     return [{ site: after.name, ssid: event.ssid, bssid: event.bssid, detail: event.detail }]
+  })
+}
+
+export function newAdvertiserNotices(before: SiteRecord, after: SiteRecord): NewAdvertiserNotice[] {
+  const prior = new Set((before.events ?? []).map(eventIdentity))
+  return (after.events ?? []).flatMap((event) => {
+    if (event.kind !== 'new_advertiser' || prior.has(eventIdentity(event))) return []
+    return [{ site: after.name, name: event.ssid, address: event.bssid }]
   })
 }
 
@@ -1178,6 +1197,75 @@ function jamDetail(noise: InterfaceNoise, radios: readonly SiteRadio[], quietAdv
     text += ` Advertisers quiet since earlier in this walk: ${quietAdvertisers.join(', ')}.`
   }
   return text.slice(0, 400)
+}
+
+function advertiserKey(device: HeardAdvertiser): string | null {
+  const address = eventAddress(device.address)
+  if (!address) return null
+  const name = cleanLabel(device.name ?? '', 80)
+  if (name) return `name:${ssidKey(name)}`
+  if (device.addressType === 'public') return `addr:${address}`
+  return null
+}
+
+function advertiserKnown(devices: readonly HeardAdvertiser[], key: string): boolean {
+  return devices.some((device) => advertiserKey(device) === key)
+}
+
+function claimCoversAdvertiser(claims: readonly AdvertiserClaim[], device: HeardAdvertiser, key: string): boolean {
+  const address = eventAddress(device.address) ?? ''
+  return claims.some((claim) => {
+    const claimName = ssidKey(cleanLabel(claim.name, 80))
+    const claimAddress = claim.address ? eventAddress(claim.address) ?? '' : ''
+    if (key.startsWith('name:')) return claimName.length > 0 && `name:${claimName}` === key
+    return claimAddress.length > 0 && claimAddress === address
+  })
+}
+
+function newAdvertiserAnnounced(events: readonly SiteEvent[], key: string): boolean {
+  return events.some((event) => {
+    if (event.kind !== 'new_advertiser') return false
+    if (key.startsWith('name:')) return `name:${ssidKey(event.ssid)}` === key
+    return event.ssid.trim().length === 0 && `addr:${event.bssid}` === key
+  })
+}
+
+function noteNewAdvertisers(
+  events: SiteEvent[],
+  claims: readonly AdvertiserClaim[],
+  incoming: readonly HeardAdvertiser[],
+  currentWalk: readonly HeardAdvertiser[],
+  priorWalks: readonly SsidWalk[],
+  at: string,
+  walkStarted: string,
+): SiteEvent[] {
+  if (priorWalks.length === 0) return events
+  let next = events
+  const seen = new Set<string>()
+  for (const device of incoming) {
+    const key = advertiserKey(device)
+    const address = eventAddress(device.address)
+    if (!key || !address || seen.has(key)) continue
+    seen.add(key)
+    if (claimCoversAdvertiser(claims, device, key)) continue
+    if (priorWalks.some((walk) => advertiserKnown(walk.heardDevices ?? [], key))) continue
+    if (newAdvertiserAnnounced(next, key)) continue
+    if (!advertiserKnown(currentWalk, key)) continue
+    const name = key.startsWith('name:') ? cleanLabel(device.name ?? '', 80) : ''
+    next = pushEvent(next, {
+      kind: 'new_advertiser',
+      severity: 'review',
+      at,
+      bssid: address,
+      ssid: name,
+      channel: null,
+      detail: name
+        ? `${name} is a new Bluetooth advertiser at this site`.slice(0, 400)
+        : 'A new unnamed Bluetooth advertiser was heard at this site',
+      episode: walkStarted,
+    })
+  }
+  return next
 }
 
 function noteCopiedNames(
@@ -1961,7 +2049,7 @@ function asEvent(value: unknown): SiteEvent | null {
   if (!address) return null
   if (event.kind === 'intrusion') {
     if (!BSSID.test(address) && !isPrivateIpv4(address)) return null
-  } else if (event.kind !== 'copied_name' && !BSSID.test(address)) return null
+  } else if (event.kind !== 'copied_name' && event.kind !== 'new_advertiser' && !BSSID.test(address)) return null
   if (typeof event.ssid !== 'string' || event.ssid.length > 200) return null
   if (typeof event.detail !== 'string' || event.detail.length > 400) return null
   if (typeof event.episode !== 'string' || !event.episode || event.episode.length > 80) return null
