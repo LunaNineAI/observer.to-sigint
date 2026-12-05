@@ -181,6 +181,19 @@ header .actions {
 
 .theme-select { flex: none; }
 
+.header-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.header-clock {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .brand {
   display: flex;
   align-items: center;
@@ -387,7 +400,8 @@ main.observer .eyebrow {
 
 main.observer .account-bar,
 main.observer header .actions,
-main.observer .theme-select {
+main.observer .theme-select,
+main.observer .header-clock {
   gap: 6px;
   font-size: 13px;
 }

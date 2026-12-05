@@ -948,11 +948,66 @@ function siblingBand(radios: readonly SiteRadio[], bssid: string, ssid: string):
   return radios.some((radio) => radio.bssid !== bssid && ssidKey(radio.ssid) === key && sameRouter(radio.bssid, bssid))
 }
 
-function isEvilTwinRadio(claims: SiteClaim[], bssid: string, ssid: string): boolean {
+function isEvilTwinRadio(claims: readonly SiteClaim[], bssid: string, ssid: string): boolean {
   const owned = claimedBssids(claims, ssid)
   if (!owned) return false
   const id = bssid.trim().toLowerCase()
   return !owned.some((claimed) => claimed === id || sameRouter(claimed, id))
+}
+
+export interface QuietMark {
+  tag: string
+  detail: string
+}
+
+/** Review marks for a Wi-Fi radio that has left the sweep. These reuse the claim checks. They do not add a new observation. */
+export function quietWifiMarks(input: {
+  ssids: readonly string[]
+  bssids: readonly string[]
+  security: SecurityLabel
+  claims: readonly SiteClaim[]
+}): QuietMark[] {
+  const names = input.ssids.map((ssid) => ssid.trim()).filter((ssid) => ssid.length > 0)
+  const ids = input.bssids.map((bssid) => bssid.trim().toLowerCase()).filter((bssid) => bssid.length > 0)
+  const marks: QuietMark[] = []
+  if (names.some((name) => ids.some((id) => isEvilTwinRadio(input.claims, id, name)))) {
+    marks.push({
+      tag: 'unclaimed name',
+      detail: 'Same name as a claimed radio, on a radio that is not claimed.',
+    })
+  }
+  if (input.security === 'open') marks.push({ tag: 'open', detail: 'Open network.' })
+  else if (input.security === 'wep') marks.push({ tag: 'WEP', detail: 'WEP.' })
+  else if (ids.some((id) => input.claims.some((claim) => {
+    if (!claim.bssid) return false
+    const claimed = claim.bssid.trim().toLowerCase()
+    if (claimed !== id && !sameRouter(claimed, id)) return false
+    return SECURITY_RANK[input.security] < SECURITY_RANK[claim.baseline]
+  }))) {
+    marks.push({ tag: 'weaker', detail: 'Weaker than the claimed baseline.' })
+  }
+  return marks
+}
+
+/** Review mark for a Bluetooth advertiser that has left the sweep. A matching owned address is not a copy. */
+export function quietBluetoothMarks(input: {
+  names: readonly string[]
+  addresses: readonly string[]
+  claims: readonly AdvertiserClaim[]
+}): QuietMark[] {
+  const names = new Set(input.names.map((name) => name.trim().toLowerCase()).filter((name) => name.length > 0))
+  if (names.size === 0) return []
+  const ids = new Set(input.addresses.map((address) => address.trim().toLowerCase()).filter((address) => address.length > 0))
+  const copied = input.claims.some((claim) => {
+    const name = claim.name.trim().toLowerCase()
+    const address = claim.address?.trim().toLowerCase() ?? ''
+    return names.has(name) && address.length > 0 && !ids.has(address)
+  })
+  if (!copied) return []
+  return [{
+    tag: 'copied name',
+    detail: 'A claimed name from another advertiser. This is not proof of the device.',
+  }]
 }
 
 function syncCritical(
@@ -1201,7 +1256,7 @@ function copiedAlready(events: readonly SiteEvent[], bssid: string, ssid: string
   })
 }
 
-function claimedBssids(claims: SiteClaim[], ssid: string): string[] | null {
+function claimedBssids(claims: readonly SiteClaim[], ssid: string): string[] | null {
   const key = ssidKey(ssid)
   if (!key) return null
   const matches = claims.flatMap((claim) => ssidKey(claim.ssid) === key && claim.bssid ? [claim.bssid] : [])

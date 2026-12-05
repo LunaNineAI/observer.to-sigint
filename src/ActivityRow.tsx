@@ -1,18 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
+import { shortWhen } from '../shared/seen'
 
-export function shortWhen(iso: string): { short: string; full: string } {
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return { short: iso, full: iso }
-  const full = date.toLocaleString()
-  const now = new Date()
-  const sameDay = date.getFullYear() === now.getFullYear()
-    && date.getMonth() === now.getMonth()
-    && date.getDate() === now.getDate()
-  const short = sameDay
-    ? date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-    : date.toLocaleDateString([], { month: 'short', day: 'numeric' })
-  return { short, full }
-}
+export { shortWhen }
 
 export function ActivityRow({
   searchId,

@@ -22,10 +22,11 @@ import { titleProgress, type AccountScore } from '../../shared/score'
 import type { TrackFix } from '../../shared/replay'
 import { FIELD_LABEL_MAX_PX, placeFieldLabels, type FieldLabelPlacement, type FieldMarker } from '../../shared/labelLayout'
 import { activeDevice, blendedDevice, joinedRssi, PHONE_ID } from '../../shared/rangeLayout'
-import { asSiteDraft, parseSiteFloor, pointInSite, radioAreas, securitiesInCatalog, siteClaimingBssid, type SiteRecord } from '../../shared/sites'
+import { asSiteDraft, parseSiteFloor, pointInSite, quietBluetoothMarks, quietWifiMarks, radioAreas, securitiesInCatalog, siteClaimingBssid, type QuietMark, type SiteRecord } from '../../shared/sites'
 import { MAX_RADIUS_M } from '../../shared/dwell'
 import { eastNorthMeters } from '../../shared/height'
 import { SELECTED_COLOR, SIGNAL_COLORS, type SignalKind } from '../../shared/sources'
+import { earliestSeen, latestSeen, quietLabel } from '../../shared/seen'
 import { rangeDrawPoint } from '../../shared/stationary'
 import { layoutVolume, radioPoint, type VolumeLayout, type VolumeMarkInput, type VolumeRadio, type VolumeRoom, type VolumeRoomInput, type VolumeSphere } from '../../shared/volume'
 import type { TravelKind, TravelSample } from '../../shared/travel'
@@ -90,6 +91,9 @@ interface GatheredRadio {
   radio: VolumeRadio
   mobility: Mobility
   broadcasting: boolean
+  firstSeen: string | null
+  lastSeen: string | null
+  seenCount: number
   layer: FilterLayer
   reachM: number | null
 }
@@ -146,6 +150,9 @@ function gatheredRadios(input: {
     radios.push({
       mobility,
       broadcasting,
+      firstSeen: earliestSeen(ap.networks.map((network) => network.firstSeen)),
+      lastSeen: latestSeen(ap.networks.map((network) => network.lastSeen)),
+      seenCount: ap.networks.reduce((sum, network) => sum + (Number.isFinite(network.seenCount) ? network.seenCount : 0), 0),
       layer: 'wifi',
       reachM: null,
       radio: {
@@ -168,6 +175,9 @@ function gatheredRadios(input: {
     radios.push({
       mobility: 'static',
       broadcasting: true,
+      firstSeen: null,
+      lastSeen: null,
+      seenCount: 0,
       layer: 'wifi',
       reachM: null,
       radio: {
@@ -213,6 +223,9 @@ function gatheredRadios(input: {
     radios.push({
       mobility,
       broadcasting,
+      firstSeen: earliestSeen(group.devices.map((device) => device.firstSeen)),
+      lastSeen: latestSeen(group.devices.map((device) => device.lastSeen)),
+      seenCount: group.devices.reduce((sum, device) => sum + (Number.isFinite(device.seenCount) ? device.seenCount : 0), 0),
       layer: 'bluetooth',
       reachM: null,
       radio: {
@@ -238,6 +251,9 @@ function gatheredRadios(input: {
     radios.push({
       mobility: 'static',
       broadcasting: true,
+      firstSeen: null,
+      lastSeen: null,
+      seenCount: 0,
       layer: 'cell',
       reachM: reach != null && Number.isFinite(reach) && reach > 0 ? Math.min(reach, RING_CAP_M) : null,
       radio: {
@@ -256,6 +272,30 @@ function gatheredRadios(input: {
     })
   }
   return radios
+}
+
+function quietMarks(item: GatheredRadio, map: MapState | null, site: SiteRecord | null): QuietMark[] {
+  if (!map || item.broadcasting) return []
+  const claims = site?.claims ?? []
+  const advertiserClaims = site?.advertiserClaims ?? []
+  if (item.layer === 'wifi') {
+    const ap = map.accessPoints.find((radio) => radio.id === item.radio.id)
+    if (!ap) return []
+    return quietWifiMarks({
+      ssids: ap.ssids,
+      bssids: ap.networks.map((network) => network.bssid),
+      security: ap.best.security,
+      claims,
+    })
+  }
+  if (item.layer !== 'bluetooth') return []
+  const group = map.advertisers.find((radio) => item.radio.id === radio.id || item.radio.id === `bluetooth:${radio.id}`)
+  if (!group) return []
+  return quietBluetoothMarks({
+    names: group.devices.flatMap((device) => device.name?.trim() ? [device.name] : []),
+    addresses: group.devices.map((device) => device.address),
+    claims: advertiserClaims,
+  })
 }
 
 function wifiHidden(kind: VolumeSphere['kind'], security: SecurityLabel, hidden: ReadonlySet<SecurityLabel>): boolean {
@@ -1152,18 +1192,23 @@ export function FieldView({
       const kind = item.mobility
       setMotion((current) => current.has(kind) ? current : new Set<MotionFilter>([...current, kind]))
     }
-    if (item && !item.broadcasting) setShowQuiet(true)
+    if (item) setShowQuiet(!item.broadcasting)
     if (shownRef.current.spheres.some((sphere) => sphere.id === focusId)) setSelected(focusId)
   }, [focusId, shown, gathered])
   viewState.current = { hidden, showReach, showGps: kinds.has('gps'), showSites, hovered, selected }
   const titles = useMemo(() => {
     const names = new Map<string, string>()
+    const byId = new Map(gathered.map((item) => [item.radio.id, item]))
     for (const sphere of shown.spheres) {
       const ap = map?.accessPoints.find((item) => item.id === sphere.id)
-      names.set(sphere.id, ap ? nameForGroup(labelIds(ap), ap.label) : sphere.label)
+      const base = ap ? nameForGroup(labelIds(ap), ap.label) : sphere.label
+      const item = byId.get(sphere.id)
+      const marks = item ? quietMarks(item, map, site) : []
+      const named = item ? quietLabel(base, item.broadcasting, item.lastSeen) : base
+      names.set(sphere.id, marks.length > 0 ? `${named} · ${marks.map((mark) => mark.tag).join(' · ')}` : named)
     }
     return names
-  }, [shown, map, nameForGroup])
+  }, [shown, map, nameForGroup, gathered, site])
   const titlesRef = useRef(titles)
   titlesRef.current = titles
   const securityCounts = useMemo(() => {
@@ -1183,7 +1228,9 @@ export function FieldView({
   const picked = shown.spheres.find((sphere) => sphere.id === selected && !wifiHidden(sphere.kind, sphere.security, hidden)) ?? null
   const pickedAp = map?.accessPoints.find((ap) => ap.id === picked?.id) ?? null
   const title = pickedAp ? nameForGroup(labelIds(pickedAp), pickedAp.label) : picked?.label ?? ''
-  const pickedMobility = visible.find((item) => item.radio.id === picked?.id)?.mobility
+  const pickedEntry = visible.find((item) => item.radio.id === picked?.id) ?? null
+  const pickedMarks = pickedEntry ? quietMarks(pickedEntry, map, site) : []
+  const pickedMobility = pickedEntry?.mobility
 
   useEffect(() => {
     if (demo || !sessionToken()) {
@@ -1598,12 +1645,16 @@ export function FieldView({
             <div className="field-canvas-host" ref={host} />
             <div className="field-graph" ref={graphHost} />
             <div className="field-labels" ref={labelHost} />
-            {!matched && <p className="note field-filter-note">No access points match this filter.</p>}
+            {!matched && <p className="note field-filter-note">{showQuiet ? 'No radios have left the sweep.' : 'No access points match this filter.'}</p>}
             {picked && (
               <aside className="field-card" data-search-id={picked.id}>
                 <h3>{title}</h3>
                 <p>{picked.kind === 'bluetooth' ? 'Bluetooth' : picked.kind === 'cell' ? 'Cell' : picked.security} · {picked.rssi} dBm{picked.floor != null ? ` · Floor ${picked.floor}` : ''} · {pickedMobility === 'moving' ? 'Moving' : pickedMobility === 'static' ? 'Static' : 'Unclassified'}</p>
                 <p>{picked.radiusM.toFixed(1)} m reach</p>
+                {pickedEntry && !pickedEntry.broadcasting && pickedEntry.firstSeen && <p>First seen {new Date(pickedEntry.firstSeen).toLocaleString()}</p>}
+                {pickedEntry?.lastSeen && <p>Last seen {new Date(pickedEntry.lastSeen).toLocaleString()}</p>}
+                {pickedEntry && !pickedEntry.broadcasting && pickedEntry.seenCount > 0 && <p>Heard {pickedEntry.seenCount} time{pickedEntry.seenCount === 1 ? '' : 's'}</p>}
+                {pickedMarks.map((mark) => <p className="warn" key={mark.tag}>{mark.detail}</p>)}
               </aside>
             )}
           </div>
@@ -1618,6 +1669,13 @@ export function FieldView({
             nameForGroup={nameForGroup}
             draftFor={draftFor}
             rename={rename}
+            quietAdvertiserSeen={pickedEntry?.layer === 'bluetooth' ? pickedEntry.lastSeen : null}
+            quietFacts={pickedEntry && !pickedEntry.broadcasting ? {
+              firstSeen: pickedEntry.firstSeen,
+              lastSeen: pickedEntry.lastSeen,
+              heard: pickedEntry.seenCount,
+              marks: pickedMarks,
+            } : null}
           />
         </>
       )}

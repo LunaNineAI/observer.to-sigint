@@ -4,7 +4,7 @@ import { activeDevice, blendedDevice, joinedRssi } from '../../shared/rangeLayou
 import { haversineMeters } from '../../shared/geo'
 import { adoptFix, adoptTrack, type TravelSample } from '../../shared/travel'
 import { businessLine, currentBusinesses, matchBusinessNames } from '../../shared/nearbyBusiness'
-import { radioAreas, securitiesInCatalog, type SiteRecord } from '../../shared/sites'
+import { quietBluetoothMarks, quietWifiMarks, radioAreas, securitiesInCatalog, type QuietMark, type SiteRecord } from '../../shared/sites'
 import type { BuildingFootprint } from '../../shared/building'
 import { labelIds } from '../../shared/accessPoints'
 import {
@@ -18,6 +18,7 @@ import {
   type MotionFilter,
 } from '../../shared/mobility'
 import { estimateLabelSize, labelEdgeTowardAnchor, leaderIsClear, spreadLabels } from '../../shared/labelLayout'
+import { earliestSeen, latestSeen, quietLabel } from '../../shared/seen'
 import { channelLoadText } from '../../shared/qbss'
 import type { CompactScan } from '../../shared/replay'
 import { SELECTED_COLOR, SIGNAL_COLORS, type SignalKind } from '../../shared/sources'
@@ -156,6 +157,11 @@ function typingTarget(target: EventTarget | null): boolean {
 
 function leadId(ids: string[]): string {
   return ids.map((id) => id.trim().toLowerCase()).filter(Boolean).sort()[0] ?? ''
+}
+
+function markCaption(label: string, marks: readonly QuietMark[]): string {
+  if (marks.length === 0) return label
+  return `${label} · ${marks.map((mark) => mark.tag).join(' · ')}`
 }
 
 function leadReading(records: { id: string; rssi: number }[]): { id: string; rssi: number } | null {
@@ -764,14 +770,18 @@ export function DriveMap({
         onClick: () => setPickedKey('device'),
       })
     }
+    const activeSite = sites.find((item) => item.id === siteId) ?? null
+    const wifiClaims = activeSite?.claims ?? []
+    const bleClaims = activeSite?.advertiserClaims ?? []
     const anchorAp = map.anchor
       ? map.accessPoints.find((ap) => ap.networks.some((network) => network.bssid.toLowerCase() === map.anchor?.bssid.toLowerCase()))
       : undefined
+    const anchorBroadcasting = anchorAp ? isBroadcasting(anchorAp.networks.map((network) => network.bssid), liveWifi) : true
     const anchorAllowed = layerVisible({
       layer: 'wifi',
       security: anchorAp?.best.security ?? null,
       mobility: anchorAp ? mobilityById.wifi.get(anchorAp.id) ?? 'unknown' : 'unknown',
-      broadcasting: anchorAp ? isBroadcasting(anchorAp.networks.map((network) => network.bssid), liveWifi) : true,
+      broadcasting: anchorBroadcasting,
       kinds,
       motion,
       showQuiet,
@@ -781,11 +791,12 @@ export function DriveMap({
     if (kinds.has('wifi')) {
       for (const ap of map.accessPoints) {
         const mobility = mobilityById.wifi.get(ap.id) ?? 'unknown'
+        const broadcasting = isBroadcasting(ap.networks.map((network) => network.bssid), liveWifi)
         if (!layerVisible({
           layer: 'wifi',
           security: ap.best.security,
           mobility,
-          broadcasting: isBroadcasting(ap.networks.map((network) => network.bssid), liveWifi),
+          broadcasting,
           kinds,
           motion,
           showQuiet,
@@ -799,7 +810,17 @@ export function DriveMap({
         const business = businessLine(matchBusinessNames(ap.networks.flatMap((network) => (
           network.hidden || !network.ssid ? [] : [network.ssid]
         )), businesses))
-        const caption = [plot.anchored ? `${title} · joined` : plot.moving ? `${title} · moving` : title, business].filter(Boolean).join(' · ')
+        const marks = broadcasting ? [] : quietWifiMarks({
+          ssids: ap.ssids,
+          bssids: ap.networks.map((network) => network.bssid),
+          security: ap.best.security,
+          claims: wifiClaims,
+        })
+        const caption = markCaption(quietLabel(
+          [plot.anchored ? `${title} · joined` : plot.moving ? `${title} · moving` : title, business].filter(Boolean).join(' · '),
+          broadcasting,
+          latestSeen(ap.networks.map((network) => network.lastSeen)),
+        ), marks)
         wanted.push({
           key: ap.id,
           lat: plot.lat,
@@ -823,7 +844,16 @@ export function DriveMap({
         key: 'anchor',
         lat: map.anchor.lat,
         lon: map.anchor.lon,
-        text: `${title} · joined`,
+        text: markCaption(quietLabel(
+          `${title} · joined`,
+          anchorBroadcasting,
+          anchorAp ? latestSeen(anchorAp.networks.map((network) => network.lastSeen)) : null,
+        ), anchorBroadcasting || !anchorAp ? [] : quietWifiMarks({
+          ssids: anchorAp.ssids,
+          bssids: anchorAp.networks.map((network) => network.bssid),
+          security: anchorAp.best.security,
+          claims: wifiClaims,
+        })),
         style: { radius: 9, color: '#f5d76e', fillColor: '#f5d76e', fillOpacity: 1, weight: 1 },
         halo: null,
         onClick: () => setPickedKey('anchor'),
@@ -831,10 +861,11 @@ export function DriveMap({
     }
     if (kinds.has('bluetooth')) for (const advertiser of map.advertisers) {
       const mobility = mobilityById.ble.get(advertiser.id) ?? 'unknown'
+      const broadcasting = isBroadcasting(advertiser.devices.map((device) => device.address), liveBle)
       if (!layerVisible({
         layer: 'bluetooth',
         mobility,
-        broadcasting: isBroadcasting(advertiser.devices.map((device) => device.address), liveBle),
+        broadcasting,
         kinds,
         motion,
         showQuiet,
@@ -847,9 +878,18 @@ export function DriveMap({
       const business = businessLine(matchBusinessNames(advertiser.devices.flatMap((device) => (
         device.name?.trim() ? [device.name] : []
       )), businesses))
-      const caption = [plot.moving
-        ? `${name} · moving`
-        : advertiser.named ? name : `${name} · ${advertiser.devices.length}`, business].filter(Boolean).join(' · ')
+      const marks = broadcasting ? [] : quietBluetoothMarks({
+        names: advertiser.devices.flatMap((device) => device.name?.trim() ? [device.name] : []),
+        addresses: advertiser.devices.map((device) => device.address),
+        claims: bleClaims,
+      })
+      const caption = markCaption(quietLabel(
+        [plot.moving
+          ? `${name} · moving`
+          : advertiser.named ? name : `${name} · ${advertiser.devices.length}`, business].filter(Boolean).join(' · '),
+        broadcasting,
+        latestSeen(advertiser.devices.map((device) => device.lastSeen)),
+      ), marks)
       wanted.push({
         key: advertiser.id,
         lat: plot.lat,
@@ -1059,7 +1099,7 @@ export function DriveMap({
       }).addTo(context)
     }
     mapView.invalidateSize()
-  }, [map, roomsByAp, nameFor, nameForGroup, areas, showSites, kinds, hidden, showReach, history, building, mobilityById, liveWifi, liveBle, motion, showQuiet, businesses])
+  }, [map, roomsByAp, nameFor, nameForGroup, areas, showSites, kinds, hidden, showReach, history, building, mobilityById, liveWifi, liveBle, motion, showQuiet, businesses, sites, siteId])
 
   useEffect(() => {
     for (const pin of pins.current) {
@@ -1111,7 +1151,7 @@ export function DriveMap({
         : advertiser
           ? isBroadcasting(advertiser.devices.map((device) => device.address), liveBle)
           : true
-      if (!broadcasting) setShowQuiet(true)
+      setShowQuiet(!broadcasting)
     }
     setPickedKey(focusId)
   }, [focusId, map, mobilityById, liveWifi, liveBle])
@@ -1262,6 +1302,43 @@ export function DriveMap({
   const pickedMobility = pickedKey
     ? mobilityById.wifi.get(pickedKey) ?? mobilityById.ble.get(pickedKey) ?? 'static'
     : 'static'
+  const quietAdvertiserSeen = (() => {
+    if (!map || !pickedKey) return null
+    const advertiser = map.advertisers.find((item) => item.id === pickedKey)
+    if (!advertiser || isBroadcasting(advertiser.devices.map((device) => device.address), liveBle)) return null
+    return latestSeen(advertiser.devices.map((device) => device.lastSeen))
+  })()
+  const quietFacts = (() => {
+    if (!map || !pickedKey) return null
+    const activeSite = sites.find((item) => item.id === siteId) ?? null
+    const ap = map.accessPoints.find((item) => item.id === pickedKey)
+    if (ap) {
+      if (isBroadcasting(ap.networks.map((network) => network.bssid), liveWifi)) return null
+      return {
+        firstSeen: earliestSeen(ap.networks.map((network) => network.firstSeen)),
+        lastSeen: latestSeen(ap.networks.map((network) => network.lastSeen)),
+        heard: ap.networks.reduce((sum, network) => sum + (Number.isFinite(network.seenCount) ? network.seenCount : 0), 0),
+        marks: quietWifiMarks({
+          ssids: ap.ssids,
+          bssids: ap.networks.map((network) => network.bssid),
+          security: ap.best.security,
+          claims: activeSite?.claims ?? [],
+        }),
+      }
+    }
+    const advertiser = map.advertisers.find((item) => item.id === pickedKey)
+    if (!advertiser || isBroadcasting(advertiser.devices.map((device) => device.address), liveBle)) return null
+    return {
+      firstSeen: earliestSeen(advertiser.devices.map((device) => device.firstSeen)),
+      lastSeen: latestSeen(advertiser.devices.map((device) => device.lastSeen)),
+      heard: advertiser.devices.reduce((sum, device) => sum + (Number.isFinite(device.seenCount) ? device.seenCount : 0), 0),
+      marks: quietBluetoothMarks({
+        names: advertiser.devices.flatMap((device) => device.name?.trim() ? [device.name] : []),
+        addresses: advertiser.devices.map((device) => device.address),
+        claims: activeSite?.advertiserClaims ?? [],
+      }),
+    }
+  })()
 
   return (
     <div className="panel fill-view">
@@ -1370,6 +1447,8 @@ export function DriveMap({
         draftFor={draftFor}
         rename={rename}
         deviceFix={deviceFix}
+        quietAdvertiserSeen={quietAdvertiserSeen}
+        quietFacts={quietFacts}
       />
     </div>
   )

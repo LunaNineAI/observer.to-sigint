@@ -215,6 +215,8 @@ export function RadioDetail({
   draftFor,
   rename,
   deviceFix = null,
+  quietAdvertiserSeen = null,
+  quietFacts = null,
 }: {
   map: MapState | null
   pinKey: string | null
@@ -227,6 +229,8 @@ export function RadioDetail({
   draftFor: (id: string, fallback: string) => string
   rename: (id: string, value: string) => void
   deviceFix?: DeviceFix | null
+  quietAdvertiserSeen?: string | null
+  quietFacts?: { firstSeen: string | null; lastSeen: string | null; heard: number; marks: { tag: string; detail: string }[] } | null
 }) {
   const demo = isDemoMode()
   const [card, setCard] = useState<PlaceCard | null>(null)
@@ -424,6 +428,11 @@ export function RadioDetail({
           />
           {pickedSignals.some((signal) => signal.kind === 'wifi') && <p>{pickedLoad ?? 'Not reported by this radio.'}</p>}
           {advertiserNote && <p>{advertiserNote}</p>}
+          {pickedAdvertiser && quietAdvertiserSeen && !quietFacts?.lastSeen && <p>Last seen {new Date(quietAdvertiserSeen).toLocaleString()}</p>}
+          {quietFacts?.firstSeen && <p>First seen {new Date(quietFacts.firstSeen).toLocaleString()}</p>}
+          {quietFacts?.lastSeen && !card?.lastSeen && <p>Last seen {new Date(quietFacts.lastSeen).toLocaleString()}</p>}
+          {quietFacts && quietFacts.heard > 0 && <p>Heard {quietFacts.heard} time{quietFacts.heard === 1 ? '' : 's'}</p>}
+          {quietFacts?.marks.map((mark) => <p className="warn" key={mark.tag}>{mark.detail}</p>)}
         </article>
       )}
       {card && (

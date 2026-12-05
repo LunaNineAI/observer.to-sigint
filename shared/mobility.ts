@@ -38,7 +38,8 @@ export function radioVisible(input: {
   showQuiet: boolean
 }): boolean {
   if (!showsMobility(input.mobility, input.motion)) return false
-  return input.broadcasting || input.showQuiet
+  if (input.showQuiet) return !input.broadcasting
+  return input.broadcasting
 }
 
 export type FilterLayer = 'wifi' | 'bluetooth' | 'cell'
