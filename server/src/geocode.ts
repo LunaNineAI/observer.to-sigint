@@ -1,6 +1,6 @@
 import { cleanPostalCode } from '../../shared/postal.js'
 import { buildingFromOverpass, type BuildingFootprint } from '../../shared/building.js'
-import { publicPlaceCategory, publicPlaceName } from '../../shared/nearbyBusiness.js'
+import { publicPhone, publicPlaceCategory, publicPlaceName, publicStreet } from '../../shared/nearbyBusiness.js'
 import { haversineMeters } from './geo.js'
 
 export interface PlaceLookup {
@@ -170,25 +170,58 @@ const OVERPASS_ENDPOINTS = [
   'https://overpass-api.de/api/interpreter',
 ]
 
+export const PLACE_RADIUS_M = 800
+const PLACE_LIMIT = 80
+
 export interface NearbyPlace {
   name: string
   category: string | null
+  lat: number | null
+  lon: number | null
+  street: string | null
+  phone: string | null
 }
 
 export function nearbyPlaceQuery(lat: number, lon: number, radiusM: number): string {
   if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
     throw new Error('nearby place lookup needs a coordinate')
   }
-  const radius = Math.max(20, Math.min(200, Math.round(radiusM)))
+  const radius = Math.max(20, Math.min(PLACE_RADIUS_M, Math.round(radiusM)))
   const point = `${radius},${trimCoord(lat)},${trimCoord(lon)}`
-  return `[out:json][timeout:8];(node(around:${point})["name"]["shop"];node(around:${point})["name"]["amenity"~"^(cafe|restaurant|bar|fast_food|bank|pharmacy|fuel|clinic|dentist)$"];node(around:${point})["name"]["office"];);out tags;`
+  const amenity = '["name"]["amenity"~"^(cafe|restaurant|bar|fast_food|bank|pharmacy|fuel|clinic|dentist)$"]'
+  return `[out:json][timeout:8];(node(around:${point})["name"]["shop"];node(around:${point})${amenity};node(around:${point})["name"]["office"];way(around:${point})["name"]["shop"];way(around:${point})${amenity};way(around:${point})["name"]["office"];);out center;`
 }
 
 function trimCoord(value: number): string {
   return (Math.round(value * 1e6) / 1e6).toFixed(6)
 }
 
-export function placesFromOverpass(body: unknown): NearbyPlace[] {
+function tagText(value: unknown): string {
+  return typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim() : ''
+}
+
+function streetFromTags(tags: Record<string, unknown>): string | null {
+  const house = tagText(tags['addr:housenumber'])
+  const street = tagText(tags['addr:street'])
+  const unit = tagText(tags['addr:unit'])
+  const city = tagText(tags['addr:city'])
+  const region = tagText(tags['addr:state'])
+  const postal = tagText(tags['addr:postcode'])
+  const number = [house, street].filter(Boolean).join(' ')
+  const withUnit = unit && number ? `${number} ${unit}` : number
+  const tail = [city, [region, postal].filter(Boolean).join(' ')].filter(Boolean).join(', ')
+  return publicStreet([withUnit, tail].filter(Boolean).join(', ')) ?? publicStreet([number, tail].filter(Boolean).join(', '))
+}
+
+function elementPoint(element: { lat?: unknown; lon?: unknown; center?: { lat?: unknown; lon?: unknown } }): { lat: number; lon: number } | null {
+  const lat = typeof element.lat === 'number' ? element.lat : element.center?.lat
+  const lon = typeof element.lon === 'number' ? element.lon : element.center?.lon
+  if (typeof lat !== 'number' || typeof lon !== 'number') return null
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return null
+  return { lat, lon }
+}
+
+export function placesFromOverpass(body: unknown, origin?: { lat: number; lon: number } | null): NearbyPlace[] {
   const elements = body && typeof body === 'object' && Array.isArray((body as { elements?: unknown }).elements)
     ? (body as { elements: unknown[] }).elements
     : []
@@ -196,7 +229,8 @@ export function placesFromOverpass(body: unknown): NearbyPlace[] {
   const seen = new Set<string>()
   for (const element of elements) {
     if (!element || typeof element !== 'object') continue
-    const tags = (element as { tags?: unknown }).tags
+    const record = element as { lat?: unknown; lon?: unknown; center?: { lat?: unknown; lon?: unknown }; tags?: unknown }
+    const tags = record.tags
     if (!tags || typeof tags !== 'object') continue
     const rawName = (tags as { name?: unknown }).name
     const name = typeof rawName === 'string' ? publicPlaceName(rawName) : null
@@ -204,14 +238,25 @@ export function placesFromOverpass(body: unknown): NearbyPlace[] {
     const key = name.toLowerCase()
     if (seen.has(key)) continue
     seen.add(key)
-    const record = tags as { amenity?: unknown; shop?: unknown; office?: unknown }
+    const tagRecord = tags as Record<string, unknown>
+    const point = elementPoint(record)
     places.push({
       name,
-      category: publicPlaceCategory(record.amenity) ?? publicPlaceCategory(record.shop) ?? publicPlaceCategory(record.office),
+      category: publicPlaceCategory(tagRecord.amenity) ?? publicPlaceCategory(tagRecord.shop) ?? publicPlaceCategory(tagRecord.office),
+      lat: point?.lat ?? null,
+      lon: point?.lon ?? null,
+      street: streetFromTags(tagRecord),
+      phone: publicPhone(tagRecord.phone) ?? publicPhone(tagRecord['contact:phone']),
     })
-    if (places.length === 24) break
   }
-  return places
+  if (origin && Number.isFinite(origin.lat) && Number.isFinite(origin.lon)) {
+    places.sort((left, right) => {
+      const leftDistance = left.lat == null || left.lon == null ? Number.POSITIVE_INFINITY : haversineMeters(origin.lat, origin.lon, left.lat, left.lon)
+      const rightDistance = right.lat == null || right.lon == null ? Number.POSITIVE_INFINITY : haversineMeters(origin.lat, origin.lon, right.lat, right.lon)
+      return leftDistance - rightDistance || left.name.localeCompare(right.name)
+    })
+  }
+  return places.slice(0, PLACE_LIMIT)
 }
 
 export async function lookupNearbyPlaces(lat: number, lon: number, radiusM: number): Promise<NearbyPlace[]> {
@@ -220,7 +265,7 @@ export async function lookupNearbyPlaces(lat: number, lon: number, radiusM: numb
   const valid = settled.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []))
   if (valid.length === 0) throw new Error('nearby place lookup failed')
   const withNames = valid.find((body) => placesFromOverpass(body).length > 0)
-  return placesFromOverpass(withNames ?? valid[0])
+  return placesFromOverpass(withNames ?? valid[0], { lat, lon })
 }
 
 async function nearestRoads(lat: number, lon: number): Promise<string[]> {

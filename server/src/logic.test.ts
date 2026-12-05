@@ -4,7 +4,7 @@ import { emptyCatalog, foldScans, presentCatalog, reconcileCatalog, scanHearsSav
 import { catalogBundleCsv, catalogCsv } from '../../shared/csv.js'
 import { catalogForensicsMarkdown } from '../../shared/forensics.js'
 import { haversineMeters } from '../../shared/geo.js'
-import { distanceFromRssi } from '../../shared/pathloss.js'
+import { accessPointRangeM, accessPointReferenceDbm, distanceFromRssi } from '../../shared/pathloss.js'
 import { collapseDevices, mergeCell, mergeDevice } from '../../shared/radios.js'
 import { findRotatingAddresses } from '../../shared/rotation.js'
 import { inferScene, stripPing } from '../../shared/scene.js'
@@ -290,6 +290,18 @@ assert.ok(csvHeader.includes('remediation_prompt'))
 assert.ok(Math.abs(distanceFromRssi(-59, -59) - 1) < 0.01)
 assert.ok(Math.abs(distanceFromRssi(-81, -59) - 10) < 0.05)
 assert.equal(distanceFromRssi(-120, -59), 30)
+assert.equal(accessPointReferenceDbm('5'), -20)
+assert.equal(accessPointReferenceDbm('2.4'), -15)
+assert.equal(accessPointReferenceDbm(null), -20)
+assert.notEqual(accessPointReferenceDbm('5'), 23)
+const apReach = accessPointRangeM(-90, '5')
+assert.ok(Math.abs(apReach - 316.2) < 0.2, `5 GHz access point at -90 dBm is ${apReach} m`)
+assert.ok(apReach > 30)
+assert.ok(Math.abs(accessPointRangeM(-40, '5') - 5.2) < 0.1)
+assert.equal(accessPointRangeM(-120, '5'), 800)
+const phoneReach = distanceFromRssi(-90, null)
+assert.ok(Math.abs(phoneReach - 25.7) < 0.1)
+assert.ok(phoneReach <= 30)
 
 function rssiFor(distance: number): number {
   return -59 - 22 * Math.log10(distance)

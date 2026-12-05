@@ -3,7 +3,7 @@ import L from 'leaflet'
 import { activeDevice, blendedDevice, joinedRssi } from '../../shared/rangeLayout'
 import { haversineMeters } from '../../shared/geo'
 import { adoptFix, adoptTrack, type TravelSample } from '../../shared/travel'
-import { businessLine, currentBusinesses, matchBusinessNames } from '../../shared/nearbyBusiness'
+import { currentBusinesses, radioBusinessLine, uniquePlacePin } from '../../shared/nearbyBusiness'
 import { quietBluetoothMarks, quietWifiMarks, radioAreas, securitiesInCatalog, type QuietMark, type SiteRecord } from '../../shared/sites'
 import type { BuildingFootprint } from '../../shared/building'
 import { labelIds } from '../../shared/accessPoints'
@@ -27,7 +27,7 @@ import { api, type WifiPlace } from '../api'
 import { AskBox } from '../AskBox'
 import { isDemoMode } from '../demo'
 import { onMacApp } from '../native/drive'
-import { placeAround } from '../../shared/stationary'
+import { accessPointReachM, drawPicture, separatePicture } from '../../shared/stationary'
 import { advertiserPlot, apPlot, type DeviceFix, RadioDetail } from '../RadioDetail'
 import { useScrollToSearch } from '../searchFocus'
 import { streetTiles } from '../tiles'
@@ -756,6 +756,7 @@ export function DriveMap({
     const gps = frame.gps
     const blendOrigin = anchor && rssi != null ? blendedDevice({ lat: anchor.lat, lon: anchor.lon }, gps, rssi) : null
     const shown = blendOrigin ?? activeDevice(frame.phone, anchor, frame.history)
+    const roomKeys = new Set<string>()
     const wanted: WantedPin[] = []
     if (map.anchor?.deviceLat != null && map.anchor.deviceLon != null && (!shown || haversineMeters(shown.lat, shown.lon, map.anchor.deviceLat, map.anchor.deviceLon) > 3)) {
       const lat = map.anchor.deviceLat
@@ -803,13 +804,30 @@ export function DriveMap({
           hidden,
         })) continue
         const lead = leadReading(ap.networks.map((network) => ({ id: network.bssid, rssi: network.lastRssi })))
-        const plot = placeAround(apPlot(map, ap, mobility), blendOrigin, lead?.id ?? '', lead?.rssi ?? null)
+        const leadNetwork = lead ? ap.networks.find((network) => network.bssid.trim().toLowerCase() === lead.id.trim().toLowerCase()) : undefined
+        const names = ap.networks.flatMap((network) => (network.hidden || !network.ssid ? [] : [network.ssid]))
+        const reach = lead && leadNetwork ? accessPointReachM({
+          bssid: lead.id,
+          ssid: leadNetwork.ssid,
+          hidden: leadNetwork.hidden,
+          vendorOuis: leadNetwork.vendorOuis,
+          rssi: lead.rssi,
+          band: leadNetwork.band,
+        }) : null
+        const venue = uniquePlacePin(names, businesses)
+        const plot = drawPicture({
+          plot: apPlot(map, ap, mobility),
+          origin: shown,
+          id: lead?.id ?? '',
+          rssi: lead?.rssi ?? null,
+          reachM: reach,
+          pin: venue,
+        })
         if (!plot) continue
+        if (!plot.anchored && !venue && reach == null) roomKeys.add(ap.id)
         if (plot.anchored) anchorDrawn = true
         const title = nameForGroup(labelIds(ap), ap.label)
-        const business = businessLine(matchBusinessNames(ap.networks.flatMap((network) => (
-          network.hidden || !network.ssid ? [] : [network.ssid]
-        )), businesses))
+        const business = radioBusinessLine(names, businesses)
         const marks = broadcasting ? [] : quietWifiMarks({
           ssids: ap.ssids,
           bssids: ap.networks.map((network) => network.bssid),
@@ -872,12 +890,20 @@ export function DriveMap({
         hidden,
       })) continue
       const lead = leadReading(advertiser.devices.map((device) => ({ id: device.address, rssi: device.lastRssi })))
-      const plot = placeAround(advertiserPlot(map, advertiser, mobility), blendOrigin, lead?.id ?? '', lead?.rssi ?? null)
+      const plot = drawPicture({
+        plot: advertiserPlot(map, advertiser, mobility),
+        origin: shown,
+        id: lead?.id ?? '',
+        rssi: lead?.rssi ?? null,
+        reachM: null,
+        pin: null,
+      })
       if (!plot) continue
+      roomKeys.add(advertiser.id)
       const name = nameForGroup(labelIds(advertiser), advertiser.label)
-      const business = businessLine(matchBusinessNames(advertiser.devices.flatMap((device) => (
+      const business = radioBusinessLine(advertiser.devices.flatMap((device) => (
         device.name?.trim() ? [device.name] : []
-      )), businesses))
+      )), businesses)
       const marks = broadcasting ? [] : quietBluetoothMarks({
         names: advertiser.devices.flatMap((device) => device.name?.trim() ? [device.name] : []),
         addresses: advertiser.devices.map((device) => device.address),
@@ -964,6 +990,18 @@ export function DriveMap({
         halo: showReach ? { radius, color } : null,
         onClick: () => setPickedKey(cell.key),
       })
+    }
+    const separated = separatePicture(
+      wanted.filter((pin) => roomKeys.has(pin.key)).map((pin) => ({ id: pin.key, lat: pin.lat, lon: pin.lon })),
+      shown,
+      roomKeys,
+    )
+    const moved = new Map(separated.map((spot) => [spot.id, spot]))
+    for (const pin of wanted) {
+      const spot = moved.get(pin.key)
+      if (!spot) continue
+      pin.lat = spot.lat
+      pin.lon = spot.lon
     }
     syncRadioPins(mapView, group, stablePins.current, wanted, pickedRef.current)
     pins.current = [...stablePins.current.values()]
@@ -1261,7 +1299,7 @@ export function DriveMap({
         .bindTooltip([
           network.ssid || network.bssid,
           channelLoadText(network),
-          businessLine(matchBusinessNames(network.ssid ? [network.ssid] : [], businesses)),
+          radioBusinessLine(network.ssid ? [network.ssid] : [], businesses),
         ].filter(Boolean).join(' · '))
     }
     for (const device of current.bluetooth) {
@@ -1270,7 +1308,7 @@ export function DriveMap({
         .bindTooltip([
           device.name,
           device.address,
-          businessLine(matchBusinessNames(device.name ? [device.name] : [], businesses)),
+          radioBusinessLine(device.name ? [device.name] : [], businesses),
         ].filter(Boolean).join(' · '))
     }
   }, [replay, replayFrame, businesses])

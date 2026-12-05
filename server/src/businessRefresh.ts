@@ -1,4 +1,4 @@
-import { boundaryCenter, type SiteBoundary, type SiteRecord } from '../../shared/sites.js'
+import { boundaryCenter, type SiteRecord } from '../../shared/sites.js'
 import {
   addressSearchLine,
   assertAddressQueries,
@@ -10,7 +10,7 @@ import {
   type PublicAddress,
 } from '../../shared/nearbyBusiness.js'
 import { BusinessSearchClient } from './businessLookup.js'
-import { lookupNearbyPlaces, type NearbyPlace } from './geocode.js'
+import { lookupNearbyPlaces, PLACE_RADIUS_M, type NearbyPlace } from './geocode.js'
 
 export interface BusinessStore {
   sites(userId: string): Promise<SiteRecord[]>
@@ -21,16 +21,14 @@ export interface BusinessStore {
 export interface BusinessSources {
   now?: () => Date
   web?: ((address: PublicAddress) => Promise<NearbyBusiness[]>) | null
-  places?: (lat: number, lon: number, radiusM: number) => Promise<NearbyPlace[]>
+  places?: (lat: number, lon: number, radiusM: number) => Promise<Array<Pick<NearbyPlace, 'name' | 'category'> & Partial<NearbyPlace>>>
 }
 
 const inflight = new Set<string>()
 const LOOKUP_CAP = 25
 
-function lookupRadius(boundary: SiteBoundary): number {
-  const radius = boundary.kind === 'radius' ? boundary.radiusM : boundary.corridorM
-  if (!Number.isFinite(radius)) return 150
-  return Math.max(20, Math.min(200, Math.round(radius)))
+function lookupRadius(): number {
+  return PLACE_RADIUS_M
 }
 
 function defaultWeb(): ((address: PublicAddress) => Promise<NearbyBusiness[]>) | null {
@@ -60,12 +58,16 @@ async function collect(site: SiteRecord, sources: BusinessSources): Promise<Near
   let mapOk = false
   if (center) {
     try {
-      const places = await (sources.places ?? lookupNearbyPlaces)(center.lat, center.lon, lookupRadius(site.boundary))
+      const places = await (sources.places ?? lookupNearbyPlaces)(center.lat, center.lon, lookupRadius())
       fromMap = places.map((place) => ({
         name: place.name,
         category: place.category,
         relation: 'nearby' as const,
         source: 'map' as const,
+        lat: place.lat ?? null,
+        lon: place.lon ?? null,
+        street: place.street ?? null,
+        phone: place.phone ?? null,
       }))
       mapOk = true
     } catch {

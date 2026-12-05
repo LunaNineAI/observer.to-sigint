@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { haversineMeters } from '../../shared/geo.js'
 import { latLonFromEastNorth } from '../../shared/height.js'
 import { staticPlace } from '../../shared/mobility.js'
-import { placeAround, rangeDrawPoint, signalPlace } from '../../shared/stationary.js'
+import { accessPointRangeM } from '../../shared/pathloss.js'
+import { accessPointReachM, drawPicture, placeAround, rangeDrawPoint, separatePicture, signalPlace } from '../../shared/stationary.js'
 
 const bssid = 'aa:bb:cc:dd:ee:21'
 
@@ -108,3 +109,65 @@ const quiet = rangeDrawPoint({
 })
 assert.equal(quiet?.lat, near.lat)
 assert.equal(quiet?.lon, near.lon)
+
+const apReach = accessPointRangeM(-90, '5')
+const apRing = signalPlace(origin, '24:5a:4c:aa:bb:cc', -90, apReach)
+assert.ok(apRing)
+assert.ok(Math.abs(haversineMeters(origin.lat, origin.lon, apRing.lat, apRing.lon) - apReach) < 1)
+assert.ok(haversineMeters(origin.lat, origin.lon, apRing.lat, apRing.lon) > 30)
+const roomRing = rangeDrawPoint({
+  broadcasting: true,
+  anchored: false,
+  saved: null,
+  origin,
+  radiusM: 50,
+  id: '24:5a:4c:aa:bb:cc',
+  rssi: -90,
+})
+assert.ok(roomRing)
+assert.ok(haversineMeters(origin.lat, origin.lon, roomRing.lat, roomRing.lon) <= 30)
+
+const bar = { lat: origin.lat + 0.003, lon: origin.lon + 0.004 }
+const pinnedBar = drawPicture({
+  plot: { lat: origin.lat, lon: origin.lon, fix: null, distanceM: null, anchored: false, moving: false },
+  origin,
+  id: '24:5a:4c:aa:bb:cc',
+  rssi: -90,
+  reachM: apReach,
+  pin: bar,
+})
+assert.equal(pinnedBar?.lat, bar.lat)
+assert.equal(pinnedBar?.lon, bar.lon)
+assert.equal(pinnedBar?.distanceM, apReach)
+assert.ok(haversineMeters(origin.lat, origin.lon, bar.lat, bar.lon) > 50)
+const unpinned = drawPicture({
+  plot: null,
+  origin,
+  id: '24:5a:4c:aa:bb:cc',
+  rssi: -90,
+  reachM: apReach,
+  pin: null,
+})
+assert.ok(unpinned)
+assert.ok(Math.abs(haversineMeters(origin.lat, origin.lon, unpinned.lat, unpinned.lon) - apReach) < 1)
+const joined = drawPicture({
+  plot: { lat: 39.623, lon: -104.9, fix: null, distanceM: null, anchored: true, moving: false },
+  origin,
+  id: 'aa:bb:cc:dd:ee:10',
+  rssi: -40,
+  reachM: accessPointRangeM(-40, '5'),
+  pin: bar,
+})
+assert.equal(joined?.lat, 39.623)
+assert.equal(joined?.lon, -104.9)
+assert.equal(accessPointReachM({ bssid: '24:5a:4c:aa:bb:cc', ssid: 'Barcelona Guest', rssi: -90, band: '5' }), apReach)
+assert.equal(accessPointReachM({ bssid: '04:52:c7:aa:bb:cc', ssid: 'Airmega 400S', rssi: -90, band: '5' }), null)
+
+const piled = separatePicture([
+  { id: 'phone-a', lat: origin.lat, lon: origin.lon },
+  { id: 'phone-b', lat: origin.lat, lon: origin.lon },
+], origin, new Set(['phone-a', 'phone-b']))
+const gap = haversineMeters(piled[0].lat, piled[0].lon, piled[1].lat, piled[1].lon)
+assert.ok(gap >= 8, `room-scale dots are ${gap} m apart`)
+assert.ok(haversineMeters(origin.lat, origin.lon, piled[0].lat, piled[0].lon) <= 30)
+assert.ok(haversineMeters(origin.lat, origin.lon, piled[1].lat, piled[1].lon) <= 30)

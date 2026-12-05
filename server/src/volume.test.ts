@@ -4,7 +4,7 @@ import { distanceFromRssi } from '../../shared/pathloss.js'
 import { floorCenterM } from '../../shared/signalFloor.js'
 import { compactScan, thinTrack, trackFixFrom } from '../../shared/replay.js'
 import { bearingDeg } from '../../shared/stationary.js'
-import { layoutVolume, radioPoint } from '../../shared/volume.js'
+import { beyondLocalFrame, layoutVolume, radioPoint } from '../../shared/volume.js'
 import type { TravelSample } from '../../shared/travel.js'
 import type { ScenePing } from '../../shared/types.js'
 
@@ -409,3 +409,5 @@ const announcedLamp = announced.spheres.find((sphere) => sphere.id === bleRadio.
 assert.ok(announcedLamp)
 assert.equal(announcedLamp.x, looseLamp.x)
 assert.equal(announcedLamp.z, looseLamp.z)
+assert.equal(beyondLocalFrame({ x: 316, z: 0 }, { x: 0, z: 0 }, 50), true)
+assert.equal(beyondLocalFrame({ x: 20, z: 0 }, { x: 0, z: 0 }, 50), false)

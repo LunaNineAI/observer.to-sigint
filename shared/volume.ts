@@ -148,6 +148,17 @@ interface HeightSample {
   relativeM: number | null
 }
 
+export function beyondLocalFrame(
+  point: { x: number; z: number },
+  phone: { x: number; z: number } | null,
+  localM: number,
+): boolean {
+  if (!Number.isFinite(localM) || localM <= 0) return false
+  const originX = phone?.x ?? 0
+  const originZ = phone?.z ?? 0
+  return Math.hypot(point.x - originX, point.z - originZ) > localM
+}
+
 const DEFAULT_COLOR = '#3d8bfd'
 export const NEAR_AP_M = 8
 const SEAT_M = 1.5

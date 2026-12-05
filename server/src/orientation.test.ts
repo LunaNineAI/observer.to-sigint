@@ -11,10 +11,13 @@ import {
   matchBusinessNames,
   mergeBusinesses,
   signalOrientation,
+  uniquePlacePin,
+  venueLine,
   type BusinessSnippet,
 } from '../../shared/nearbyBusiness.js'
+import { haversineMeters } from '../../shared/geo.js'
 import { asStoredSite, type SiteRecord } from '../../shared/sites.js'
-import { nearbyPlaceQuery, placesFromOverpass } from './geocode.js'
+import { nearbyPlaceQuery, PLACE_RADIUS_M, placesFromOverpass } from './geocode.js'
 import { BusinessSearchClient } from './businessLookup.js'
 import { refreshSiteBusinesses } from './businessRefresh.js'
 
@@ -190,9 +193,11 @@ assert.equal(hiddenByDossier.assumed, null)
 assert.equal(hiddenByDossier.business, orientation.business)
 
 const overpassQuery = nearbyPlaceQuery(47.62, -122.35, 5000)
-assert.match(overpassQuery, /around:200,47\.620000,-122\.350000/)
+assert.match(overpassQuery, /around:800,47\.620000,-122\.350000/)
+assert.match(overpassQuery, /way\(around:/)
+assert.match(overpassQuery, /out center/)
 assert.doesNotMatch(overpassQuery, /around:5000/)
-assert.equal(/main street|4B|apartment/i.test(overpassQuery), false)
+assert.equal(/main street|4B|apartment|barcelona guest|ssid/i.test(overpassQuery), false)
 const places = placesFromOverpass({
   elements: [
     { tags: { name: 'Corner Store', shop: 'convenience' } },
@@ -201,7 +206,84 @@ const places = placesFromOverpass({
     { tags: { name: '  ', amenity: 'cafe' } },
   ],
 })
-assert.deepEqual(places, [{ name: 'Corner Store', category: 'convenience' }])
+assert.deepEqual(places, [{ name: 'Corner Store', category: 'convenience', lat: null, lon: null, street: null, phone: null }])
+const locatedPlaces = placesFromOverpass({
+  elements: [
+    {
+      lat: 47.7,
+      lon: -122.35,
+      tags: {
+        name: 'Far Cafe',
+        amenity: 'cafe',
+        phone: 'javascript:alert(1)',
+        'addr:housenumber': '10',
+        'addr:street': 'Main Street',
+      },
+    },
+    {
+      center: { lat: 47.621, lon: -122.351 },
+      tags: {
+        name: 'Near Bar',
+        amenity: 'bar',
+        phone: '+1 206-555-0100',
+        'addr:housenumber': '20',
+        'addr:street': 'Pine Street',
+        'addr:unit': '#100',
+      },
+    },
+  ],
+}, { lat: 47.62, lon: -122.35 })
+assert.equal(locatedPlaces[0]?.name, 'Near Bar')
+assert.equal(locatedPlaces[0]?.phone, '+1 206-555-0100')
+assert.match(locatedPlaces[0]?.street ?? '', /20 Pine Street #100/)
+assert.equal(locatedPlaces[1]?.name, 'Far Cafe')
+assert.equal(locatedPlaces[1]?.phone, null)
+assert.equal(PLACE_RADIUS_M, 800)
+
+const siteOrigin = { lat: 39.623, lon: -104.901 }
+const barcelona = {
+  name: 'Barcelona Wine Bar',
+  category: 'bar',
+  relation: 'nearby' as const,
+  source: 'map' as const,
+  lat: 39.626,
+  lon: -104.895,
+  street: '8107 E Belleview Ave',
+  phone: '+1 720-993-4700',
+}
+const sliceShop = {
+  name: 'DTC Slice',
+  category: 'restaurant',
+  relation: 'nearby' as const,
+  source: 'map' as const,
+  lat: 39.62,
+  lon: -104.9,
+  street: null,
+  phone: null,
+}
+const guestPin = uniquePlacePin(['Barcelona Guest'], [barcelona, sliceShop, { name: 'Hampton Inn', category: 'hotel', relation: 'nearby', source: 'map', lat: 39.63, lon: -104.89, street: null, phone: null }])
+assert.equal(guestPin?.name, 'Barcelona Wine Bar')
+assert.equal(guestPin?.street, '8107 E Belleview Ave')
+assert.equal(guestPin?.phone, '+1 720-993-4700')
+assert.ok(guestPin && haversineMeters(siteOrigin.lat, siteOrigin.lon, guestPin.lat, guestPin.lon) > 50)
+assert.equal(uniquePlacePin(['Guest'], [barcelona]), null)
+assert.equal(uniquePlacePin(['DTC Wifi'], [sliceShop, barcelona]), null)
+assert.equal(uniquePlacePin(['Airmega 400S'], [barcelona, sliceShop]), null)
+assert.equal(uniquePlacePin(['Barcelona Guest'], [barcelona, { ...barcelona, name: 'Barcelona Kitchen', lat: 39.63, lon: -104.89 }]), null)
+const confirmedBar = mergeBusinesses(
+  [],
+  [barcelona, { ...barcelona, source: 'confirmed', lat: 39.627, lon: -104.894, street: '8107 E Belleview Ave confirmed', phone: '+1 720-993-4701' }],
+)
+const confirmedPin = uniquePlacePin(['Barcelona Guest'], confirmedBar)
+assert.equal(confirmedPin?.lat, 39.627)
+assert.equal(confirmedPin?.phone, '+1 720-993-4701')
+assert.equal(venueLine(guestPin), 'Barcelona Wine Bar, 8107 E Belleview Ave, +1 720-993-4700')
+const barcelonaOrientation = signalOrientation({
+  wifi: [{ bssid: '24:5a:4c:aa:bb:cc', ssid: 'Barcelona Guest', vendorOuis: [] }],
+  businesses: [barcelona, sliceShop],
+})
+assert.equal(barcelonaOrientation.assumed, 'Assumed: Ubiquiti access point')
+assert.equal(barcelonaOrientation.business, 'Barcelona Wine Bar, 8107 E Belleview Ave, +1 720-993-4700')
 
 const requests: { url: string; body: string }[] = []
 const client = new BusinessSearchClient({
@@ -258,7 +340,10 @@ const saved = await refreshSiteBusinesses({
     assertAddressQueries(address, sent)
     return [{ name: 'Blue Bottle Coffee', category: null, relation: 'at address', source: 'search' }]
   },
-  places: async () => [{ name: 'Corner Store', category: 'convenience' }],
+  places: async (_lat, _lon, radius) => {
+    assert.equal(radius, PLACE_RADIUS_M)
+    return [{ name: 'Corner Store', category: 'convenience' }]
+  },
 })
 assert.equal(saved, true)
 assert.equal(calls.some((query) => query.includes('4B') || /apartment/i.test(query)), false)
@@ -322,7 +407,7 @@ const mapOnly = await refreshSiteBusinesses({
   now: () => new Date('2026-12-04T12:00:00.000Z'),
   web: null,
   places: async (_lat, _lon, radius) => {
-    assert.ok(radius <= 200)
+    assert.equal(radius, PLACE_RADIUS_M)
     return [{ name: 'Corner Store', category: 'convenience' }]
   },
 })

@@ -27,8 +27,9 @@ import { MAX_RADIUS_M } from '../../shared/dwell'
 import { eastNorthMeters } from '../../shared/height'
 import { SELECTED_COLOR, SIGNAL_COLORS, type SignalKind } from '../../shared/sources'
 import { earliestSeen, latestSeen, quietLabel } from '../../shared/seen'
-import { rangeDrawPoint } from '../../shared/stationary'
-import { layoutVolume, radioPoint, type VolumeLayout, type VolumeMarkInput, type VolumeRadio, type VolumeRoom, type VolumeRoomInput, type VolumeSphere } from '../../shared/volume'
+import { currentBusinesses, uniquePlacePin } from '../../shared/nearbyBusiness'
+import { accessPointReachM, rangeDrawPoint, separatePicture } from '../../shared/stationary'
+import { beyondLocalFrame, layoutVolume, radioPoint, type VolumeLayout, type VolumeMarkInput, type VolumeRadio, type VolumeRoom, type VolumeRoomInput, type VolumeSphere } from '../../shared/volume'
 import type { TravelKind, TravelSample } from '../../shared/travel'
 import type { DeviceRecord, Mobility, MotionKind, NetworkRecord, ScenePing, SecurityLabel } from '../../shared/types'
 import { api } from '../api'
@@ -137,6 +138,15 @@ function gatheredRadios(input: {
       })
     const latest = ap.networks.reduce((current, network) => network.lastSeen > current.lastSeen ? network : current)
     const lead = leadSignal(ap.networks.map((network) => ({ id: network.bssid, rssi: network.lastRssi })), latest.lastRssi)
+    const leadNetwork = ap.networks.find((network) => network.bssid.trim().toLowerCase() === lead.id) ?? latest
+    const reachM = accessPointReachM({
+      bssid: lead.id,
+      ssid: leadNetwork.ssid,
+      hidden: leadNetwork.hidden,
+      vendorOuis: leadNetwork.vendorOuis,
+      rssi: lead.rssi,
+      band: leadNetwork.band,
+    })
     const drawn = rangeDrawPoint({
       broadcasting,
       anchored,
@@ -154,7 +164,7 @@ function gatheredRadios(input: {
       lastSeen: latestSeen(ap.networks.map((network) => network.lastSeen)),
       seenCount: ap.networks.reduce((sum, network) => sum + (Number.isFinite(network.seenCount) ? network.seenCount : 0), 0),
       layer: 'wifi',
-      reachM: null,
+      reachM,
       radio: {
         id: ap.id,
         label: ap.label,
@@ -271,7 +281,24 @@ function gatheredRadios(input: {
       },
     })
   }
-  return radios
+  const roomIds = new Set(radios.flatMap((item) => (
+    item.reachM == null && item.layer !== 'cell' && item.radio.color !== SIGNAL_COLORS.gps && item.radio.lat != null && item.radio.lon != null
+      ? [item.radio.id]
+      : []
+  )))
+  const separated = separatePicture(
+    radios.flatMap((item) => (
+      item.radio.lat != null && item.radio.lon != null ? [{ id: item.radio.id, lat: item.radio.lat, lon: item.radio.lon }] : []
+    )),
+    origin,
+    roomIds,
+  )
+  const moved = new Map(separated.map((spot) => [spot.id, spot]))
+  return radios.map((item) => {
+    const spot = moved.get(item.radio.id)
+    if (!spot || !roomIds.has(item.radio.id)) return item
+    return { ...item, radio: { ...item.radio, lat: spot.lat, lon: spot.lon } }
+  })
 }
 
 function quietMarks(item: GatheredRadio, map: MapState | null, site: SiteRecord | null): QuietMark[] {
@@ -484,16 +511,21 @@ function markerMeters(layout: VolumeLayout): number {
   return Math.min(CORE_MAX_M, Math.max(CORE_MIN_M, span * 0.04))
 }
 
-function contentBox(layout: VolumeLayout, markerM: number): THREE.Box3 {
+function contentBox(layout: VolumeLayout, markerM: number, localM = Number.POSITIVE_INFINITY): THREE.Box3 {
   const box = new THREE.Box3()
   const include = (x: number, y: number, z: number, radius = 0) => {
     box.expandByPoint(new THREE.Vector3(x - radius, y - radius, z - radius))
     box.expandByPoint(new THREE.Vector3(x + radius, y + radius, z + radius))
   }
-  for (const sphere of layout.spheres) include(sphere.x, sphere.y, sphere.z, markerM)
+  const distant = new Set(layout.spheres.filter((sphere) => beyondLocalFrame(sphere, layout.phone, localM)).map((sphere) => sphere.id))
+  for (const sphere of layout.spheres) {
+    if (distant.has(sphere.id)) continue
+    include(sphere.x, sphere.y, sphere.z, markerM)
+  }
   for (const room of layout.rooms) include(room.x, room.y, room.z, Math.max(room.widthM, room.depthM) / 2)
   for (const plate of layout.plates) include(plate.x, plate.y, plate.z, Math.max(plate.widthM, plate.depthM, plate.heightM) / 2)
   for (const edge of layout.edges) {
+    if (distant.has(edge.id)) continue
     for (const point of edge.points) include(point.x, point.y, point.z)
   }
   for (const segment of layout.path) {
@@ -509,8 +541,9 @@ function frameCamera(
   layout: VolumeLayout,
   markerM: number,
   extra?: THREE.Object3D | null,
+  localM = Number.POSITIVE_INFINITY,
 ) {
-  const box = contentBox(layout, markerM)
+  const box = contentBox(layout, markerM, localM)
   if (extra) {
     extra.updateMatrixWorld(true)
     const shellBox = new THREE.Box3().setFromObject(extra)
@@ -529,8 +562,8 @@ function frameCamera(
   controls.update()
 }
 
-function framedCenter(layout: VolumeLayout, markerM: number): THREE.Vector3 | null {
-  const box = contentBox(layout, markerM)
+function framedCenter(layout: VolumeLayout, markerM: number, localM = Number.POSITIVE_INFINITY): THREE.Vector3 | null {
+  const box = contentBox(layout, markerM, localM)
   if (box.isEmpty()) return null
   return box.getCenter(new THREE.Vector3())
 }
@@ -540,8 +573,9 @@ function captureRangeCamera(
   controls: OrbitControls,
   layout: VolumeLayout,
   markerM: number,
+  localM = Number.POSITIVE_INFINITY,
 ): RangeCameraPref | null {
-  const center = framedCenter(layout, markerM)
+  const center = framedCenter(layout, markerM, localM)
   if (!center) return null
   const offset = camera.position.clone().sub(controls.target)
   if (offset.lengthSq() < 1e-8) return null
@@ -567,8 +601,8 @@ function applyRangeCamera(camera: THREE.PerspectiveCamera, controls: OrbitContro
   controls.update()
 }
 
-function rememberRangeCamera(camera: THREE.PerspectiveCamera, controls: OrbitControls, layout: VolumeLayout) {
-  const pose = captureRangeCamera(camera, controls, layout, markerMeters(layout))
+function rememberRangeCamera(camera: THREE.PerspectiveCamera, controls: OrbitControls, layout: VolumeLayout, localM = Number.POSITIVE_INFINITY) {
+  const pose = captureRangeCamera(camera, controls, layout, markerMeters(layout), localM)
   if (pose) writeRangeCamera(pose)
 }
 
@@ -864,6 +898,7 @@ function fillVolume(
   layout: VolumeLayout,
   shellGroup: THREE.Object3D | null = null,
   rings: { gps: OverlayRing[]; sites: OverlayRing[] } = { gps: [], sites: [] },
+  localM = Number.POSITIVE_INFINITY,
 ): FieldContent {
   const bins: FieldContent['bins'] = []
   const objects: THREE.Object3D[] = []
@@ -929,7 +964,7 @@ function fillVolume(
   for (const ring of rings.sites) addRing(siteRings, ring, bins)
   add(gpsRing)
   add(siteRings)
-  const box = contentBox(layout, marker)
+  const box = contentBox(layout, marker, localM)
   if (shellGroup) {
     shellGroup.updateMatrixWorld(true)
     const shellBox = new THREE.Box3().setFromObject(shellGroup)
@@ -1072,6 +1107,8 @@ export function FieldView({
   const keysRef = useRef<MoveKeys>({ forward: false, back: false, left: false, right: false })
   const viewState = useRef<ViewToggles>({ hidden: new Set(), showReach: false, showGps: true, showSites: true, hovered: null, selected: null })
   const ringsRef = useRef<{ gps: OverlayRing[]; sites: OverlayRing[] }>({ gps: [], sites: [] })
+  const frameLocalRef = useRef(30)
+  frameLocalRef.current = Math.max(map?.radiusM ?? 0, 30)
   const [selected, setSelected] = useState<string | null>(null)
   const [hovered, setHovered] = useState<string | null>(null)
   const [hidden, setHidden] = useState<Set<SecurityLabel>>(() => new Set(readRangePref().hidden))
@@ -1163,7 +1200,7 @@ export function FieldView({
   const liveLayout = useMemo(() => {
     const reachById = new Map<string, number>()
     for (const item of visible) {
-      if (item.reachM != null) reachById.set(item.radio.id, item.reachM)
+      if (item.layer === 'cell' && item.reachM != null) reachById.set(item.radio.id, item.reachM)
     }
     if (reachById.size === 0) return layoutBase
     return {
@@ -1229,6 +1266,10 @@ export function FieldView({
   const pickedAp = map?.accessPoints.find((ap) => ap.id === picked?.id) ?? null
   const title = pickedAp ? nameForGroup(labelIds(pickedAp), pickedAp.label) : picked?.label ?? ''
   const pickedEntry = visible.find((item) => item.radio.id === picked?.id) ?? null
+  const pickedVenue = uniquePlacePin(
+    pickedAp?.networks.flatMap((network) => (network.hidden || !network.ssid ? [] : [network.ssid])) ?? [],
+    currentBusinesses(site ?? {}),
+  )
   const pickedMarks = pickedEntry ? quietMarks(pickedEntry, map, site) : []
   const pickedMobility = pickedEntry?.mobility
 
@@ -1286,7 +1327,7 @@ export function FieldView({
     controls.target.set(0, 0, 0)
     let poseDirtyAt = 0
     let poseReady = false
-    const rememberPose = () => rememberRangeCamera(camera, controls, shownRef.current)
+    const rememberPose = () => rememberRangeCamera(camera, controls, shownRef.current, frameLocalRef.current)
     const markPose = () => {
       if (poseReady) poseDirtyAt = performance.now()
     }
@@ -1308,12 +1349,12 @@ export function FieldView({
       shells.marks = fillMarks(shownRef.current.rooms)
       scene.add(shells.marks.group)
     }
-    let content = fillVolume(scene, shownRef.current, null, ringsRef.current)
+    let content = fillVolume(scene, shownRef.current, null, ringsRef.current, frameLocalRef.current)
     let graph: Core | null = null
     const repaint = () => {
       clearVolume(scene, content)
       placeMarks()
-      content = fillVolume(scene, shownRef.current, null, ringsRef.current)
+      content = fillVolume(scene, shownRef.current, null, ringsRef.current, frameLocalRef.current)
       graph?.destroy()
       graphHost.current?.replaceChildren()
       graph = mountGraph(graphHost.current, shownRef.current)
@@ -1422,12 +1463,12 @@ export function FieldView({
       orbit: controls,
       center: () => {
         const model = shownRef.current
-        frameCamera(camera, controls, model, markerMeters(model), null)
+        frameCamera(camera, controls, model, markerMeters(model), null, frameLocalRef.current)
       },
       repaint,
     }
     repaint()
-    frameCamera(camera, controls, shownRef.current, content.marker, null)
+    frameCamera(camera, controls, shownRef.current, content.marker, null, frameLocalRef.current)
     const savedPose = readRangePref().camera
     if (savedPose) applyRangeCamera(camera, controls, savedPose)
     poseReady = true
@@ -1531,7 +1572,7 @@ export function FieldView({
     const stage = stageRef.current
     if (!stage) return
     stage.center()
-    rememberRangeCamera(stage.camera, stage.orbit, shownRef.current)
+    rememberRangeCamera(stage.camera, stage.orbit, shownRef.current, frameLocalRef.current)
   }
 
   function toggleKind(kind: SignalKind) {
@@ -1649,8 +1690,8 @@ export function FieldView({
             {picked && (
               <aside className="field-card" data-search-id={picked.id}>
                 <h3>{title}</h3>
-                <p>{picked.kind === 'bluetooth' ? 'Bluetooth' : picked.kind === 'cell' ? 'Cell' : picked.security} · {picked.rssi} dBm{picked.floor != null ? ` · Floor ${picked.floor}` : ''} · {pickedMobility === 'moving' ? 'Moving' : pickedMobility === 'static' ? 'Static' : 'Unclassified'}</p>
-                <p>{picked.radiusM.toFixed(1)} m reach</p>
+                <p>{picked.kind === 'bluetooth' ? 'Bluetooth' : picked.kind === 'cell' ? 'Cell' : picked.security} · {picked.rssi} dBm{picked.floor != null && !pickedVenue ? ` · Floor ${picked.floor}` : ''} · {pickedMobility === 'moving' ? 'Moving' : pickedMobility === 'static' ? 'Static' : 'Unclassified'}</p>
+                <p>{(pickedEntry?.reachM ?? picked.radiusM).toFixed(1)} m reach</p>
                 {pickedEntry && !pickedEntry.broadcasting && pickedEntry.firstSeen && <p>First seen {new Date(pickedEntry.firstSeen).toLocaleString()}</p>}
                 {pickedEntry?.lastSeen && <p>Last seen {new Date(pickedEntry.lastSeen).toLocaleString()}</p>}
                 {pickedEntry && !pickedEntry.broadcasting && pickedEntry.seenCount > 0 && <p>Heard {pickedEntry.seenCount} time{pickedEntry.seenCount === 1 ? '' : 's'}</p>}

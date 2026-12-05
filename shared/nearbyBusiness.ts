@@ -1,13 +1,25 @@
 import { assumedLine, assumeBluetooth, assumeWifi, bestAssumed, type BluetoothIdentity, type WifiIdentity } from './assumedProduct.js'
 
 export type BusinessRelation = 'at address' | 'nearby'
-export type BusinessSource = 'search' | 'map'
+export type BusinessSource = 'search' | 'map' | 'confirmed'
 
 export interface NearbyBusiness {
   name: string
   category: string | null
   relation: BusinessRelation
   source: BusinessSource
+  lat?: number | null
+  lon?: number | null
+  street?: string | null
+  phone?: string | null
+}
+
+export interface PlacePin {
+  name: string
+  lat: number
+  lon: number
+  street: string | null
+  phone: string | null
 }
 
 export interface NearbyBusinessList {
@@ -32,7 +44,9 @@ export interface BusinessSnippet {
 }
 
 export const BUSINESS_REFRESH_MS = 30 * 24 * 60 * 60 * 1000
-export const MAX_BUSINESSES = 24
+export const MAX_BUSINESSES = 80
+const STREET = /^[\p{L}\p{N}][\p{L}\p{N} .,'&/+#-]{0,119}$/u
+const PHONE = /^\+?[0-9][0-9 ().-]{6,23}$/
 
 const STOP = new Set([
   '2ghz',
@@ -121,6 +135,21 @@ export function publicPlaceName(value: string): string | null {
   return text
 }
 
+export function publicStreet(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const text = value.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim()
+  if (!text || text.length > 120 || INSTRUCTION.test(text) || !STREET.test(text)) return null
+  return text
+}
+
+export function publicPhone(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const text = value.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim()
+  const digits = text.replace(/\D/g, '')
+  if (digits.length < 7 || digits.length > 15 || !PHONE.test(text)) return null
+  return text
+}
+
 export function publicPlaceCategory(value: unknown): string | null {
   if (typeof value !== 'string') return null
   const text = value.trim().toLowerCase().replace(/\s+/g, '_')
@@ -148,18 +177,30 @@ export function currentBusinesses(site: {
   return site.nearbyBusinesses.businesses
 }
 
+function placePoint(lat: unknown, lon: unknown): { lat: number; lon: number } | null {
+  if (typeof lat !== 'number' || typeof lon !== 'number') return null
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null
+  if (Math.abs(lat) > 90 || Math.abs(lon) > 180) return null
+  return { lat, lon }
+}
+
 function asBusiness(value: unknown): NearbyBusiness | null {
   if (!value || typeof value !== 'object') return null
   const record = value as Partial<NearbyBusiness>
   const name = typeof record.name === 'string' ? publicPlaceName(record.name) : null
   if (!name) return null
   if (record.relation !== 'at address' && record.relation !== 'nearby') return null
-  if (record.source !== 'search' && record.source !== 'map') return null
+  if (record.source !== 'search' && record.source !== 'map' && record.source !== 'confirmed') return null
+  const point = placePoint(record.lat, record.lon)
   return {
     name,
     category: publicPlaceCategory(record.category),
     relation: record.relation,
     source: record.source,
+    lat: point?.lat ?? null,
+    lon: point?.lon ?? null,
+    street: publicStreet(record.street),
+    phone: publicPhone(record.phone),
   }
 }
 
@@ -226,11 +267,19 @@ export function mergeBusinesses(searched: readonly NearbyBusiness[], mapped: rea
       byName.set(key, { ...item, name })
       continue
     }
+    const confirmed = existing.source === 'confirmed' || item.source === 'confirmed'
+    const primary = existing.source === 'confirmed' ? existing : item.source === 'confirmed' ? item : existing
+    const secondary = primary === existing ? item : existing
+    const point = placePoint(primary.lat, primary.lon) ?? placePoint(secondary.lat, secondary.lon)
     byName.set(key, {
       name: existing.name,
       category: existing.category ?? item.category,
       relation: existing.relation === 'at address' || item.relation === 'at address' ? 'at address' : 'nearby',
-      source: existing.source,
+      source: confirmed ? 'confirmed' : existing.source,
+      lat: point?.lat ?? null,
+      lon: point?.lon ?? null,
+      street: primary.street ?? secondary.street ?? null,
+      phone: primary.phone ?? secondary.phone ?? null,
     })
   }
   return [...byName.values()].slice(0, MAX_BUSINESSES)
@@ -262,6 +311,48 @@ export function matchBusinessNames(names: readonly string[], businesses: readonl
   return best?.business ?? null
 }
 
+export function uniquePlacePin(names: readonly string[], businesses: readonly NearbyBusiness[]): PlacePin | null {
+  let best: { business: NearbyBusiness; score: number } | null = null
+  let tied = false
+  for (const name of names) {
+    const nameTokens = distinctiveTokens(name)
+    if (nameTokens.length === 0) continue
+    for (const business of businesses) {
+      const point = placePoint(business.lat, business.lon)
+      if (!point) continue
+      const businessTokens = distinctiveTokens(business.name)
+      const shared = businessTokens.filter((token) => nameTokens.includes(token))
+      if (!shared.some((token) => token.length >= 5)) continue
+      const score = shared.reduce((sum, token) => sum + token.length, 0)
+      if (!best || score > best.score) {
+        best = { business, score }
+        tied = false
+        continue
+      }
+      if (score === best.score && business.name.toLowerCase() !== best.business.name.toLowerCase()) tied = true
+    }
+  }
+  if (!best || tied) return null
+  const point = placePoint(best.business.lat, best.business.lon)
+  if (!point) return null
+  return {
+    name: best.business.name,
+    lat: point.lat,
+    lon: point.lon,
+    street: best.business.street ?? null,
+    phone: best.business.phone ?? null,
+  }
+}
+
+export function venueLine(place: PlacePin | null): string | null {
+  if (!place) return null
+  return [place.name, place.street, place.phone].filter((part): part is string => Boolean(part)).join(', ')
+}
+
+export function radioBusinessLine(names: readonly string[], businesses: readonly NearbyBusiness[]): string | null {
+  return venueLine(uniquePlacePin(names, businesses)) ?? businessLine(matchBusinessNames(names, businesses))
+}
+
 export function businessLine(business: NearbyBusiness | null): string | null {
   if (!business) return null
   const where = business.relation === 'at address' ? 'at this address' : 'nearby'
@@ -284,6 +375,6 @@ export function signalOrientation(input: {
   ]
   return {
     assumed: assumedLine(bestAssumed(products), input.enrichments ?? []),
-    business: businessLine(matchBusinessNames(names, input.businesses ?? [])),
+    business: radioBusinessLine(names, input.businesses ?? []),
   }
 }

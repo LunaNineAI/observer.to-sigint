@@ -1,8 +1,9 @@
 import type { RadioFix } from './anchor.js'
 import { sameRouter } from './accessPoints.js'
+import { assumeWifi } from './assumedProduct.js'
 import { haversineMeters } from './geo.js'
-import { latLonFromEastNorth } from './height.js'
-import { distanceFromRssi } from './pathloss.js'
+import { eastNorthMeters, latLonFromEastNorth } from './height.js'
+import { accessPointRangeM, distanceFromRssi, MAX_RANGE_M } from './pathloss.js'
 import { STILL_MPS } from './travel.js'
 import type { ScenePing } from './types.js'
 
@@ -16,6 +17,7 @@ export interface DrawnRadio {
 }
 
 const SPAN_M = 12
+export const PICTURE_GAP_M = 8
 
 function still(speed: number | null): boolean {
   return speed == null || speed <= STILL_MPS
@@ -78,17 +80,38 @@ export function bearingDeg(bssid: string): number {
 
 // Place a radio around a corrected observer. The angle comes from the hardware
 // address. The distance comes from the latest signal. The stored fix is not touched.
+export function accessPointReachM(radio: {
+  bssid: string
+  ssid?: string
+  hidden?: boolean
+  vendorOuis?: string[]
+  rssi: number
+  band?: string | null
+}): number | null {
+  const assumed = assumeWifi({
+    bssid: radio.bssid,
+    ssid: radio.ssid ?? '',
+    hidden: radio.hidden,
+    vendorOuis: radio.vendorOuis,
+  })
+  if (assumed?.category !== 'Access Point') return null
+  return accessPointRangeM(radio.rssi, radio.band)
+}
+
 export function signalPlace(
   origin: { lat: number; lon: number },
   id: string,
   rssi: number,
+  radiusM?: number | null,
 ): { lat: number; lon: number; radiusM: number } | null {
   const address = id.trim().toLowerCase()
   if (!address || !Number.isFinite(rssi)) return null
-  const radiusM = distanceFromRssi(rssi, null)
+  const radius = radiusM != null && Number.isFinite(radiusM) && radiusM > 0
+    ? Math.min(800, Math.max(0.3, radiusM))
+    : distanceFromRssi(rssi, null)
   const radians = (bearingDeg(address) * Math.PI) / 180
-  const place = latLonFromEastNorth(origin.lat, origin.lon, Math.sin(radians) * radiusM, Math.cos(radians) * radiusM)
-  return { lat: place.lat, lon: place.lon, radiusM }
+  const place = latLonFromEastNorth(origin.lat, origin.lon, Math.sin(radians) * radius, Math.cos(radians) * radius)
+  return { lat: place.lat, lon: place.lon, radiusM: radius }
 }
 
 // Draw a radio around the corrected device. A stored coordinate stays put when
@@ -98,9 +121,10 @@ export function placeAround<T extends DrawnRadio>(
   origin: { lat: number; lon: number } | null,
   id: string,
   rssi: number | null,
+  radiusM?: number | null,
 ): T | DrawnRadio | null {
   if (plot?.anchored || !origin || rssi == null) return plot
-  const place = signalPlace(origin, id, rssi)
+  const place = signalPlace(origin, id, rssi, radiusM)
   if (!place) return plot
   const drawn = {
     lat: place.lat,
@@ -146,6 +170,81 @@ export function rangeDrawPoint(input: {
   const drawn = placeAround(plot, input.origin, input.id, input.rssi)
   if (!drawn) return null
   return { lat: drawn.lat, lon: drawn.lon }
+}
+
+/** A named place wins over the range ring. An anchored radio stays on its pin. */
+export function drawPicture<T extends DrawnRadio>(input: {
+  plot: T | null
+  origin: { lat: number; lon: number } | null
+  id: string
+  rssi: number | null
+  reachM: number | null
+  pin: { lat: number; lon: number } | null
+}): T | DrawnRadio | null {
+  const drawn = placeAround(input.plot, input.origin, input.id, input.rssi, input.reachM)
+  if (!drawn || drawn.anchored || !input.pin) return drawn
+  return { ...drawn, lat: input.pin.lat, lon: input.pin.lon, distanceM: input.reachM ?? drawn.distanceM }
+}
+
+function clampDisk(east: number, north: number, maxM: number): { east: number; north: number } {
+  const distance = Math.hypot(east, north)
+  if (distance <= maxM || distance < 1e-6) return { east, north }
+  const scale = maxM / distance
+  return { east: east * scale, north: north * scale }
+}
+
+/** Push room-scale picture dots apart without leaving the 30 m disk. */
+export function separatePicture<T extends { id: string; lat: number; lon: number }>(
+  spots: readonly T[],
+  origin: { lat: number; lon: number } | null,
+  active: ReadonlySet<string>,
+): T[] {
+  if (!origin || active.size < 2) return [...spots]
+  const local = spots.map((spot) => {
+    const offset = eastNorthMeters(origin.lat, origin.lon, spot.lat, spot.lon)
+    return { spot, east: offset.east, north: offset.north }
+  })
+  const indexById = new Map(local.map((item, index) => [item.spot.id, index]))
+  const ids = [...active].filter((id) => indexById.has(id)).sort()
+  for (let pass = 0; pass < 12; pass += 1) {
+    let moved = false
+    for (let leftIndex = 0; leftIndex < ids.length; leftIndex += 1) {
+      for (let rightIndex = leftIndex + 1; rightIndex < ids.length; rightIndex += 1) {
+        const left = local[indexById.get(ids[leftIndex]) ?? -1]
+        const right = local[indexById.get(ids[rightIndex]) ?? -1]
+        if (!left || !right) continue
+        let dx = right.east - left.east
+        let dy = right.north - left.north
+        let distance = Math.hypot(dx, dy)
+        if (distance >= PICTURE_GAP_M) continue
+        if (distance < 1e-3) {
+          const radians = (bearingDeg(right.spot.id) * Math.PI) / 180
+          dx = Math.sin(radians)
+          dy = Math.cos(radians)
+          distance = 1
+        }
+        const push = (PICTURE_GAP_M - Math.min(distance, PICTURE_GAP_M)) / 2
+        const scale = push / distance
+        left.east -= dx * scale
+        left.north -= dy * scale
+        right.east += dx * scale
+        right.north += dy * scale
+        const leftDisk = clampDisk(left.east, left.north, MAX_RANGE_M)
+        const rightDisk = clampDisk(right.east, right.north, MAX_RANGE_M)
+        left.east = leftDisk.east
+        left.north = leftDisk.north
+        right.east = rightDisk.east
+        right.north = rightDisk.north
+        moved = true
+      }
+    }
+    if (!moved) break
+  }
+  return local.map((item) => {
+    if (!active.has(item.spot.id)) return item.spot
+    const place = latLonFromEastNorth(origin.lat, origin.lon, item.east, item.north)
+    return { ...item.spot, lat: place.lat, lon: place.lon }
+  })
 }
 
 interface Hearing {

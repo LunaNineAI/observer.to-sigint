@@ -6,7 +6,9 @@ import { lastPlace, staticPlace } from '../shared/mobility'
 import { channelLoadText } from '../shared/qbss'
 import { placeCovers, postalCellKey, postalLabel, samePostalCell, unionPostalCodes } from '../shared/postal'
 import { roomSignals, stackFor, stackSignals, type SignalRow } from '../shared/sources'
-import { currentBusinesses, signalOrientation } from '../shared/nearbyBusiness'
+import { assumeWifi } from '../shared/assumedProduct'
+import { accessPointRangeM } from '../shared/pathloss'
+import { currentBusinesses, signalOrientation, uniquePlacePin } from '../shared/nearbyBusiness'
 import { bssidMayTakePlace, type SiteRecord } from '../shared/sites'
 import { api } from './api'
 import { isDemoMode } from './demo'
@@ -269,6 +271,24 @@ export function RadioDetail({
   function targetFor(key: string): PinTarget | null {
     if (!map) return null
     const target = pinForCard(map, key, mobility)
+    const ap = map.accessPoints.find((item) => item.id === key)
+    if (target && ap) {
+      const names = ap.networks.flatMap((network) => (network.hidden || !network.ssid ? [] : [network.ssid]))
+      const venue = uniquePlacePin(names, currentBusinesses(sites.find((site) => site.id === siteId) ?? {}))
+      const lead = ap.networks.reduce((best, network) => network.lastRssi > best.lastRssi ? network : best)
+      const assumed = assumeWifi({ bssid: lead.bssid, ssid: lead.ssid, hidden: lead.hidden, vendorOuis: lead.vendorOuis })
+      const reach = assumed?.category === 'Access Point' ? accessPointRangeM(lead.lastRssi, lead.band) : null
+      const anchored = Boolean(map.anchor && ap.networks.some((network) => network.bssid.toLowerCase() === map.anchor?.bssid.toLowerCase()))
+      if (!anchored && (venue || reach != null)) {
+        return {
+          ...target,
+          lat: venue?.lat ?? target.lat,
+          lon: venue?.lon ?? target.lon,
+          level: venue ? null : target.level,
+          estimate: reach != null ? `About ${formatMeters(reach)} m from this device.` : target.estimate,
+        }
+      }
+    }
     if (key !== 'phone' || !deviceFix) return target
     const base = target ?? {
       pinKey: 'phone',
