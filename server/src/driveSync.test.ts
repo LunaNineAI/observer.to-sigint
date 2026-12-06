@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CatalogStore, type StoredScan } from '../../electron/catalog.js'
@@ -94,7 +94,7 @@ try {
   store.enqueue([queuedScan('next')])
   store.saveCatalog(JSON.stringify({ foldedScanIds: ['live', 'next'], networks: [] }))
   store.markUploaded(['live'])
-  store.persist()
+  await store.persist()
   const afterUploadIds = JSON.parse(store.readCatalog()) as { foldedScanIds: string[] }
   assert.deepEqual(afterUploadIds.foldedScanIds, ['next'])
   const afterUploadJournal = JSON.parse(store.readJournal()) as { scanId: string }[]
@@ -121,6 +121,41 @@ try {
   assert.equal(reset.reset, true)
   assert.equal(typeof reset.catalog, 'string')
   assert.equal(reset.epoch, epoch + 1)
+
+  const pendingJournal = join(catalogDir, 'pending-journal.json')
+  const pendingCatalog = join(catalogDir, 'pending-catalog.json')
+  const pending = new CatalogStore(pendingCatalog, pendingJournal)
+  pending.enqueue([queuedScan('pending')])
+  const early = new CatalogStore(pendingCatalog, pendingJournal)
+  assert.deepEqual(JSON.parse(early.readJournal()), [])
+  await pending.persist()
+  const late = new CatalogStore(pendingCatalog, pendingJournal)
+  assert.deepEqual(JSON.parse(late.readJournal()).map((scan: { scanId: string }) => scan.scanId), ['pending'])
+  const pendingDisk = readFileSync(pendingJournal, 'utf8')
+  assert.equal(pendingDisk.trimStart().startsWith('['), false)
+  assert.equal(pendingDisk.endsWith('\n'), true)
+  assert.equal(statSync(pendingJournal).mode & 0o777, 0o600)
+
+  const legacyJournal = join(catalogDir, 'legacy-journal.json')
+  const legacyCatalog = join(catalogDir, 'legacy-catalog.json')
+  writeFileSync(legacyJournal, JSON.stringify([queuedScan('legacy')]))
+  const legacy = new CatalogStore(legacyCatalog, legacyJournal)
+  assert.deepEqual(legacy.journalSince(legacy.head().epoch, 0).scans.map((scan) => scan.scanId), ['legacy'])
+  legacy.enqueue([queuedScan('fresh')])
+  await legacy.persist()
+  const legacyDisk = readFileSync(legacyJournal, 'utf8')
+  assert.equal(legacyDisk.trimStart().startsWith('['), false)
+  assert.equal(legacyDisk.endsWith('\n'), true)
+  const legacyReloaded = new CatalogStore(legacyCatalog, legacyJournal)
+  assert.deepEqual(JSON.parse(legacyReloaded.readJournal()).map((scan: { scanId: string }) => scan.scanId), ['legacy', 'fresh'])
+
+  const tornJournal = join(catalogDir, 'torn-journal.json')
+  const tornCatalog = join(catalogDir, 'torn-catalog.json')
+  writeFileSync(tornJournal, `${JSON.stringify(queuedScan('whole'))}\n{"scanId":"torn"`)
+  const torn = new CatalogStore(tornCatalog, tornJournal)
+  assert.deepEqual(torn.journalSince(torn.head().epoch, 0).scans.map((scan) => scan.scanId), ['whole'])
+
+  await quiet.persist()
 } finally {
   rmSync(catalogDir, { recursive: true, force: true })
 }

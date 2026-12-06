@@ -143,6 +143,8 @@ export function App() {
   const [anchorRequired, setAnchorRequired] = useState(false)
   const [keepSensing, setKeepSensing] = useState(false)
   const [headless, setHeadless] = useState(() => readHeadless())
+  const headlessRef = useRef(headless)
+  headlessRef.current = headless
   const [archiveBusy, setArchiveBusy] = useState(false)
   const [probeListening, setProbeListening] = useState<string[]>([])
   const [probeCatalog, setProbeCatalog] = useState<SubnetCatalog | null>(null)
@@ -577,6 +579,7 @@ export function App() {
         void Wardrive.getStatus().then((status) => {
           if (status.message) setNote(status.message)
         })
+        if (headlessRef.current) return
         void refresh('local').catch((reason: unknown) => {
           setError(reason instanceof Error ? reason.message : 'The catalog is unavailable')
         })
@@ -587,7 +590,7 @@ export function App() {
     })
     void Wardrive.addListener('scansSynced', (event) => {
       setSyncedCount(event.count)
-      if (!stop) void refresh('pull').catch((reason: unknown) => {
+      if (!stop && !headlessRef.current) void refresh('pull').catch((reason: unknown) => {
         setError(reason instanceof Error ? reason.message : 'The catalog is unavailable')
       })
     }).then((handle) => {
@@ -599,6 +602,17 @@ export function App() {
       handles.forEach((handle) => void handle.remove())
     }
   }, [refresh])
+
+  const headlessShown = useRef(headless)
+  useEffect(() => {
+    const previous = headlessShown.current
+    headlessShown.current = headless
+    if (previous && !headless) {
+      void refresh('local').catch((reason: unknown) => {
+        setError(reason instanceof Error ? reason.message : 'The catalog is unavailable')
+      })
+    }
+  }, [headless, refresh])
 
   useEffect(() => {
     const bridge = window.wifiMapping?.wardrive

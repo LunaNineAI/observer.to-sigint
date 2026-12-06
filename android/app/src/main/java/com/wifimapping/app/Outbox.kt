@@ -1,6 +1,9 @@
 package com.wifimapping.app
 
 import android.content.Context
+import android.os.Handler
+import android.os.HandlerThread
+import android.util.Log
 import androidx.security.crypto.EncryptedFile
 import androidx.security.crypto.MasterKeys
 import org.json.JSONArray
@@ -14,123 +17,187 @@ class Outbox(context: Context) {
 
     fun clear() {
         synchronized(lock) {
+            ensureLoadedLocked()
             generation += 1
-            writeText(catalogFile, "")
-            writeText(journalFile, "[]")
+            journal = JSONArray()
+            catalog = JSONObject()
+            journalEpoch += 1
+            catalogEpoch += 1
+            scheduleWriteLocked()
         }
+        whenDurable()
     }
 
-    fun replace(catalog: String, journal: String) {
+    fun replace(catalogText: String, journalText: String) {
         synchronized(lock) {
+            ensureLoadedLocked()
             generation += 1
-            writeText(catalogFile, catalog)
-            writeText(journalFile, if (journal.isBlank()) "[]" else journal)
+            catalog = if (catalogText.isBlank()) JSONObject() else JSONObject(catalogText)
+            journal = if (journalText.isBlank()) JSONArray() else JSONArray(journalText)
+            journalEpoch += 1
+            catalogEpoch += 1
+            scheduleWriteLocked()
         }
+        whenDurable()
     }
 
     fun append(body: JSONObject) {
         synchronized(lock) {
-            val queued = readJournal()
-            queued.put(body)
-            writeJournal(queued)
+            ensureLoadedLocked()
+            journal.put(body)
+            journalEpoch += 1
+            scheduleWriteLocked()
         }
     }
 
     fun readJournalText(): String {
         synchronized(lock) {
-            val text = readText(journalFile)
-            return if (text.isBlank()) "[]" else text
+            ensureLoadedLocked()
+            return journal.toString()
         }
     }
 
     fun readCatalogText(): String {
         synchronized(lock) {
-            return readText(catalogFile)
+            ensureLoadedLocked()
+            return if (catalog.length() == 0) "" else catalog.toString()
         }
     }
 
     fun writeCatalog(text: String) {
         synchronized(lock) {
+            ensureLoadedLocked()
             val incoming = if (text.isBlank()) JSONObject() else JSONObject(text)
-            val existing = readCatalogObject()
-            incoming.put("syncedBssids", union(existing.optJSONArray("syncedBssids"), incoming.optJSONArray("syncedBssids")))
-            incoming.put("foldedScanIds", union(existing.optJSONArray("foldedScanIds"), incoming.optJSONArray("foldedScanIds")))
-            writeText(catalogFile, incoming.toString())
-            compact()
+            incoming.put("syncedBssids", union(catalog.optJSONArray("syncedBssids"), incoming.optJSONArray("syncedBssids")))
+            incoming.put("foldedScanIds", union(catalog.optJSONArray("foldedScanIds"), incoming.optJSONArray("foldedScanIds")))
+            catalog = incoming
+            catalogEpoch += 1
+            compactLocked()
+            scheduleWriteLocked()
         }
+        whenDurable()
     }
 
     fun markUploaded(scanIds: Set<String>) {
-        synchronized(lock) {
-            if (scanIds.isEmpty()) return
-            val queued = readJournal()
-            for (index in 0 until queued.length()) {
-                val item = queued.getJSONObject(index)
-                if (scanIds.contains(item.optString("scanId"))) item.put("uploaded", true)
-            }
-            writeJournal(queued)
-            compact()
+        stageUploaded(scanIds)
+        whenDurable()
+    }
+
+    fun stageUploaded(scanIds: Set<String>) {
+        synchronized(lock) { stageUploadedLocked(scanIds) }
+    }
+
+    private fun stageUploadedLocked(scanIds: Set<String>) {
+        if (scanIds.isEmpty()) return
+        ensureLoadedLocked()
+        for (index in 0 until journal.length()) {
+            val item = journal.getJSONObject(index)
+            if (scanIds.contains(item.optString("scanId"))) item.put("uploaded", true)
         }
+        journalEpoch += 1
+        compactLocked()
+        scheduleWriteLocked()
     }
 
     fun addSyncedBssids(bssids: Collection<String>) {
-        synchronized(lock) {
-            val json = readCatalogObject()
-            val merged = linkedSetOf<String>()
-            collect(json.optJSONArray("syncedBssids"), merged)
-            for (bssid in bssids) {
-                val normalized = bssid.trim().lowercase()
-                if (normalized.isNotEmpty()) merged += normalized
-            }
-            json.put("syncedBssids", JSONArray(merged.toList()))
-            writeText(catalogFile, json.toString())
+        stageSynced(bssids)
+        whenDurable()
+    }
+
+    fun stageSynced(bssids: Collection<String>) {
+        synchronized(lock) { stageSyncedLocked(bssids) }
+    }
+
+    private fun stageSyncedLocked(bssids: Collection<String>) {
+        ensureLoadedLocked()
+        val merged = linkedSetOf<String>()
+        collect(catalog.optJSONArray("syncedBssids"), merged)
+        for (bssid in bssids) {
+            val normalized = bssid.trim().lowercase()
+            if (normalized.isNotEmpty()) merged += normalized
         }
+        catalog.put("syncedBssids", JSONArray(merged.toList()))
+        catalogEpoch += 1
+        scheduleWriteLocked()
     }
 
     fun syncedBssids(): Set<String> {
         synchronized(lock) {
+            ensureLoadedLocked()
             val saved = linkedSetOf<String>()
-            collect(readCatalogObject().optJSONArray("syncedBssids"), saved)
+            collect(catalog.optJSONArray("syncedBssids"), saved)
             return saved.map { it.lowercase() }.toSet()
         }
     }
 
     fun countUnuploaded(): Int {
         synchronized(lock) {
-            val queued = readJournal()
-            var count = 0
-            for (index in 0 until queued.length()) {
-                if (!queued.getJSONObject(index).optBoolean("uploaded", false)) count += 1
-            }
-            return count
+            ensureLoadedLocked()
+            return countUnuploadedLocked()
         }
     }
 
     fun unuploaded(): List<JSONObject> {
         synchronized(lock) {
-            val queued = readJournal()
-            val pending = mutableListOf<JSONObject>()
-            for (index in 0 until queued.length()) {
-                val item = queued.getJSONObject(index)
-                if (!item.optBoolean("uploaded", false)) pending += JSONObject(item.toString())
-            }
-            return pending
+            ensureLoadedLocked()
+            return copyUnuploadedLocked()
         }
     }
 
-    private fun compact() {
+    fun durableUnuploaded(): List<JSONObject> {
+        while (true) {
+            synchronized(lock) {
+                ensureLoadedLocked()
+                if (durable) return copyUnuploadedLocked()
+            }
+            whenDurable()
+        }
+    }
+
+    fun whenDurable() {
+        synchronized(lock) {
+            while (!durable) {
+                try {
+                    lock.wait()
+                } catch (_: InterruptedException) {
+                    // Upload waits until the queued journal write finishes.
+                }
+            }
+        }
+    }
+
+    private fun countUnuploadedLocked(): Int {
+        var count = 0
+        for (index in 0 until journal.length()) {
+            if (!journal.getJSONObject(index).optBoolean("uploaded", false)) count += 1
+        }
+        return count
+    }
+
+    private fun copyUnuploadedLocked(): List<JSONObject> {
+        val pending = mutableListOf<JSONObject>()
+        for (index in 0 until journal.length()) {
+            val item = journal.getJSONObject(index)
+            if (!item.optBoolean("uploaded", false)) pending += JSONObject(item.toString())
+        }
+        return pending
+    }
+
+    private fun compactLocked() {
         val folded = linkedSetOf<String>()
-        collect(readCatalogObject().optJSONArray("foldedScanIds"), folded)
-        val queued = readJournal()
+        collect(catalog.optJSONArray("foldedScanIds"), folded)
         val kept = JSONArray()
-        for (index in 0 until queued.length()) {
-            val item = queued.getJSONObject(index)
+        for (index in 0 until journal.length()) {
+            val item = journal.getJSONObject(index)
             val uploaded = item.optBoolean("uploaded", false)
             val scanId = item.optString("scanId")
             if (uploaded && folded.contains(scanId)) continue
             kept.put(item)
         }
-        if (kept.length() != queued.length()) writeJournal(kept)
+        if (kept.length() != journal.length()) {
+            journal = kept
+            journalEpoch += 1
+        }
         val live = linkedSetOf<String>()
         for (index in 0 until kept.length()) {
             val scanId = kept.getJSONObject(index).optString("scanId").trim()
@@ -139,25 +206,67 @@ class Outbox(context: Context) {
         val retained = JSONArray()
         for (id in folded) if (live.contains(id)) retained.put(id)
         if (retained.length() == folded.size) return
-        val catalog = readCatalogObject()
         catalog.put("foldedScanIds", retained)
-        writeText(catalogFile, catalog.toString())
+        catalogEpoch += 1
     }
 
-    private fun readJournal(): JSONArray {
-        val text = readText(journalFile)
-        if (text.isBlank()) return JSONArray()
-        return JSONArray(text)
+    private fun ensureLoadedLocked() {
+        if (loaded) return
+        val journalText = readText(journalFile)
+        val catalogText = readText(catalogFile)
+        journal = if (journalText.isBlank()) JSONArray() else JSONArray(journalText)
+        catalog = if (catalogText.isBlank()) JSONObject() else JSONObject(catalogText)
+        loaded = true
+        durable = true
     }
 
-    private fun writeJournal(items: JSONArray) {
-        writeText(journalFile, items.toString())
+    private fun scheduleWriteLocked() {
+        durable = false
+        if (writePosted) return
+        writePosted = true
+        openWriter().post {
+            val journalText: String
+            val catalogText: String
+            val epochJ: Int
+            val epochC: Int
+            synchronized(lock) {
+                epochJ = journalEpoch
+                epochC = catalogEpoch
+                journalText = journal.toString()
+                catalogText = if (catalog.length() == 0) "" else catalog.toString()
+            }
+            try {
+                writeText(journalFile, journalText)
+                writeText(catalogFile, catalogText)
+            } catch (_: Exception) {
+                Log.e("Outbox", "journal write failed")
+                openWriter().postDelayed({
+                    synchronized(lock) {
+                        writePosted = false
+                        scheduleWriteLocked()
+                    }
+                }, 400)
+                return@post
+            }
+            synchronized(lock) {
+                writePosted = false
+                if (journalEpoch != epochJ || catalogEpoch != epochC) scheduleWriteLocked()
+                else {
+                    durable = true
+                    lock.notifyAll()
+                }
+            }
+        }
     }
 
-    private fun readCatalogObject(): JSONObject {
-        val text = readText(catalogFile)
-        if (text.isBlank()) return JSONObject()
-        return JSONObject(text)
+    private fun openWriter(): Handler {
+        val existing = writer
+        if (existing != null) return existing
+        val thread = HandlerThread("observer-outbox")
+        thread.start()
+        val created = Handler(thread.looper)
+        writer = created
+        return created
     }
 
     private fun readText(file: File): String {
@@ -188,6 +297,15 @@ class Outbox(context: Context) {
         @Volatile
         var generation: Int = 0
             private set
+
+        private var loaded = false
+        private var journal = JSONArray()
+        private var catalog = JSONObject()
+        private var journalEpoch = 0
+        private var catalogEpoch = 0
+        private var durable = true
+        private var writePosted = false
+        private var writer: Handler? = null
 
         private fun collect(array: JSONArray?, into: MutableSet<String>) {
             if (array == null) return

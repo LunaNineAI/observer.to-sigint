@@ -443,7 +443,7 @@ class WardriveService : Service() {
             while (again && !authParked) {
                 synchronized(this) { flushAgain = false }
                 val generation = Outbox.generation
-                val pending = outbox.unuploaded()
+                val pending = outbox.durableUnuploaded()
                 val uploadedIds = mutableListOf<String>()
                 val synced = mutableListOf<String>()
                 failed = false
@@ -481,12 +481,15 @@ class WardriveService : Service() {
                     val wrote = synchronized(Outbox.lock) {
                         if (!uploadsOpen || Outbox.generation != generation) false
                         else {
-                            outbox.markUploaded(uploadedIds.toSet())
-                            outbox.addSyncedBssids(synced)
+                            outbox.stageUploaded(uploadedIds.toSet())
+                            outbox.stageSynced(synced)
                             true
                         }
                     }
-                    if (wrote) accepted += uploadedIds.size
+                    if (wrote) {
+                        outbox.whenDurable()
+                        accepted += uploadedIds.size
+                    }
                 }
                 if (failed) break
                 again = synchronized(this) { flushAgain }

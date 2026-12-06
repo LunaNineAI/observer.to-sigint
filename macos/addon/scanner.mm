@@ -3,10 +3,36 @@
 #include <CoreBluetooth/CoreBluetooth.h>
 #include <CoreLocation/CoreLocation.h>
 #include <AppKit/AppKit.h>
+#include <condition_variable>
+#include <mutex>
 #include <string>
 
 static Napi::ThreadSafeFunction tsfn;
 static bool tsfnActive = false;
+static const int kSampleBacklog = 8;
+static std::mutex emitMutex;
+static std::condition_variable emitCv;
+static int jsBacklog = 0;
+static int inflight = 0;
+static bool emitOpen = true;
+
+static void FinishEmit() {
+  std::lock_guard<std::mutex> lock(emitMutex);
+  if (inflight > 0) inflight -= 1;
+  emitCv.notify_all();
+}
+
+static void OpenEmit() {
+  std::lock_guard<std::mutex> lock(emitMutex);
+  emitOpen = true;
+  emitCv.notify_all();
+}
+
+static void CloseEmit() {
+  std::lock_guard<std::mutex> lock(emitMutex);
+  emitOpen = false;
+  emitCv.notify_all();
+}
 
 static NSString *JsonString(id object) {
   if (!object || object == [NSNull null]) return @"null";
@@ -21,11 +47,36 @@ static NSArray *ByteList(const uint8_t *bytes, NSUInteger length);
 
 static void Emit(NSDictionary *payload) {
   if (!tsfnActive) return;
+  {
+    std::unique_lock<std::mutex> lock(emitMutex);
+    emitCv.wait(lock, [] { return !emitOpen || (jsBacklog < kSampleBacklog && inflight < kSampleBacklog); });
+    if (!tsfnActive) return;
+    inflight += 1;
+  }
+  if (!tsfnActive) {
+    FinishEmit();
+    return;
+  }
   std::string *copy = new std::string(JsonString(payload).UTF8String);
-  tsfn.BlockingCall(copy, [](Napi::Env env, Napi::Function callback, std::string *value) {
-    callback.Call({Napi::String::New(env, *value)});
+  auto callback = [](Napi::Env env, Napi::Function js, std::string *value) {
+    try {
+      js.Call({Napi::String::New(env, *value)});
+    } catch (...) {
+      delete value;
+      FinishEmit();
+      return;
+    }
     delete value;
-  });
+    FinishEmit();
+  };
+  if (tsfn.NonBlockingCall(copy, callback) != napi_ok) {
+    if (!tsfnActive) {
+      delete copy;
+      FinishEmit();
+      return;
+    }
+    tsfn.BlockingCall(copy, callback);
+  }
 }
 
 static int FrequencyFor(NSInteger channel, CWChannelBand band) {
@@ -141,6 +192,7 @@ static BOOL AsksFor(NSString *status, NSString *permission) {
 }
 
 - (void)startScanning {
+  OpenEmit();
   self.active = YES;
   self.referenceAltitude = nil;
   self.askedBluetooth = NO;
@@ -173,6 +225,7 @@ static BOOL AsksFor(NSString *status, NSString *permission) {
 }
 
 - (void)stop {
+  CloseEmit();
   self.active = NO;
   self.referenceAltitude = nil;
   dispatch_source_t timer = self.timer;
@@ -765,6 +818,13 @@ static void SetPeriod(const Napi::CallbackInfo &info) {
   [SharedScanner() setPeriod:ms];
 }
 
+static void SetBacklog(const Napi::CallbackInfo &info) {
+  int count = info.Length() ? info[0].As<Napi::Number>().Int32Value() : 0;
+  std::lock_guard<std::mutex> lock(emitMutex);
+  jsBacklog = count < 0 ? 0 : count;
+  emitCv.notify_all();
+}
+
 static void PromptLocation(const Napi::CallbackInfo &) {
   [SharedScanner() promptLocation];
 }
@@ -795,6 +855,7 @@ Napi::Object Init(Napi::Env env, Napi::Object exports) {
   exports.Set("start", Napi::Function::New(env, Start));
   exports.Set("stop", Napi::Function::New(env, Stop));
   exports.Set("setPeriod", Napi::Function::New(env, SetPeriod));
+  exports.Set("setBacklog", Napi::Function::New(env, SetBacklog));
   exports.Set("promptLocation", Napi::Function::New(env, PromptLocation));
   exports.Set("forgetLocation", Napi::Function::New(env, ForgetLocation));
   exports.Set("locationStatus", Napi::Function::New(env, LocationStatus));

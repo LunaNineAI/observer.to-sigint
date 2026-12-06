@@ -42,6 +42,7 @@ interface ScannerModule {
   start(callback: (json: string) => void): void
   stop(): void
   setPeriod(ms: number): void
+  setBacklog?(count: number): void
   promptLocation(): void
   forgetLocation?: () => void
   locationStatus(): string
@@ -108,7 +109,9 @@ let endingSession = false
 let allowQuit = false
 let forceQuit = false
 let acceptingFinal = false
-let trailingAppend: Promise<void> = Promise.resolve()
+const sampleQueue: string[] = []
+let sampleChain: Promise<void> = Promise.resolve()
+let sampleDraining = false
 let resolveScanIdle: (() => void) | null = null
 let promptedLocationStatus: string | null = null
 let driveId: string | null = null
@@ -253,6 +256,7 @@ async function acceptRendererToken(next: string): Promise<void> {
     if (!store.accountId()) store.setAccountId(sub)
     if (running && (!store.recorderAccount() || store.recorderAccount() === sub)) store.setRecorder(sub)
   })
+  await store.persist()
   if (!token || accountIdFromToken(token) === sub) token = rendererToken
   const prefs = readSensor()
   if (prefs.keep && (!prefs.token || accountIdFromToken(prefs.token) === sub)) {
@@ -346,22 +350,53 @@ function waitForScanIdle(timeoutMs: number): Promise<void> {
   })
 }
 
+function noteSampleBacklog(): void {
+  scanner?.setBacklog?.(sampleQueue.length)
+}
+
 function onScannerJson(json: string): void {
-  let payload: { stopped?: boolean } | null = null
+  sampleQueue.push(json)
+  noteSampleBacklog()
+  scheduleSampleDrain()
+}
+
+function scheduleSampleDrain(): void {
+  if (sampleDraining) return
+  sampleDraining = true
+  const run = sampleChain.then(drainSamples, drainSamples)
+  sampleChain = run.then(() => undefined, () => undefined)
+}
+
+async function drainSamples(): Promise<void> {
   try {
-    payload = JSON.parse(json) as { stopped?: boolean }
+    while (sampleQueue.length > 0) {
+      const json = sampleQueue.shift() ?? ''
+      noteSampleBacklog()
+      await handleQueuedSample(json)
+      if (sampleQueue.length > 0) await new Promise((resolve) => setImmediate(resolve))
+    }
+  } finally {
+    sampleDraining = false
+    noteSampleBacklog()
+    if (sampleQueue.length > 0) scheduleSampleDrain()
+  }
+}
+
+async function handleQueuedSample(json: string): Promise<void> {
+  let payload: NativeScan & { stopped?: boolean }
+  try {
+    payload = JSON.parse(json) as NativeScan & { stopped?: boolean }
   } catch {
     return
   }
-  if (payload?.stopped === true) {
+  if (payload.stopped === true) {
     signalScanIdle()
     return
   }
-  if (occupancyOn) publishSweep(json)
+  if (occupancyOn) publishSweep(payload)
   if (!running && !acceptingFinal) return
-  const task = onNativeScan(json)
-  trailingAppend = trailingAppend.then(() => task, () => task)
   if (acceptingFinal && occupancyOn) signalScanIdle()
+  await onNativeScan(payload)
 }
 
 async function captureFinalReading(keep: boolean): Promise<void> {
@@ -376,7 +411,7 @@ async function captureFinalReading(keep: boolean): Promise<void> {
     } else {
       await idle
     }
-    if (keep) await trailingAppend
+    if (keep) await sampleChain
   } finally {
     acceptingFinal = false
   }
@@ -395,13 +430,7 @@ function detachScanner(): void {
   scannerAttached = false
 }
 
-function publishSweep(json: string): void {
-  let payload: unknown
-  try {
-    payload = JSON.parse(json) as unknown
-  } catch {
-    return
-  }
+function publishSweep(payload: unknown): void {
   window?.webContents.send('occupancy:sweep', {
     sweep: sweepFromNative(payload),
     radios: heardRadios(payload),
@@ -863,6 +892,7 @@ async function deliverBatches(batches: StoredScan[][], revision: number, orgId: 
 }
 
 async function flush(): Promise<void> {
+  await store.persist()
   if (authParked) {
     const waiting = await exclusive(() => store.unuploaded().length)
     if (waiting > 0 && !permissionNotice(message)) {
@@ -910,7 +940,7 @@ async function flush(): Promise<void> {
     }
   } finally {
     try {
-      await exclusive(() => store.persist())
+      await store.persist()
     } finally {
       flushing = false
     }
@@ -940,6 +970,7 @@ async function drainUntilEmpty(): Promise<void> {
 
 async function endDrive(): Promise<void> {
   const driving = running
+  if (driving) acceptingFinal = true
   running = false
   if (driving) {
     driveId = null
@@ -948,11 +979,14 @@ async function endDrive(): Promise<void> {
   holdAwake(true)
   try {
     if (driving) await captureFinalReading(true)
+    await sampleChain
+    await store.persist()
     await flush()
     const pending = await exclusive(() => store.unuploaded().length)
     if (driving && pending === 0 && !message.startsWith('Synced')) message = 'Drive is stopped.'
     window?.webContents.send('wardrive:queued', {})
   } finally {
+    acceptingFinal = false
     if (!quitting) holdAwake(false)
   }
 }
@@ -976,14 +1010,8 @@ async function shutdown(): Promise<void> {
   await finishQuit(tokens)
 }
 
-async function onNativeScan(json: string): Promise<void> {
+async function onNativeScan(payload: NativeScan): Promise<void> {
   if (!running && !acceptingFinal) return
-  let payload: NativeScan
-  try {
-    payload = JSON.parse(json) as NativeScan
-  } catch {
-    return
-  }
   if (payload.message) message = payload.message
   lastSpeed = numberOrNull(payload.speedMps)
   applyPeriod()
@@ -1013,7 +1041,7 @@ async function onNativeScan(json: string): Promise<void> {
   })
   maybePromptLocation(message)
   window?.webContents.send('wardrive:queued', {})
-  if (pending > 0) await flush()
+  if (pending > 0) scheduleDrain()
 }
 
 function registerObserverProtocol(): void {
@@ -1143,6 +1171,7 @@ function registerIpc(): void {
   })
   ipcMain.handle('wardrive:start', async (_event, options: { apiUrl?: string; token?: string }) => {
     beginDrive(options?.apiUrl ?? '', options?.token ?? '')
+    await store.persist()
   })
   ipcMain.handle('wardrive:keep-status', async () => ({ keep: readSensor().keep }))
   ipcMain.handle('wardrive:keep-set', async (_event, options: { keep?: boolean; apiUrl?: string; token?: string }) => {
@@ -1228,14 +1257,17 @@ function registerIpc(): void {
   })
   ipcMain.handle('wardrive:save', async (_event, options: { catalog?: string }) => {
     await exclusive(() => store.saveCatalog(options?.catalog ?? ''))
+    await store.persist()
   })
   ipcMain.handle('wardrive:uploaded', async (_event, options: { scanIds?: string }) => {
     const ids = JSON.parse(options?.scanIds || '[]') as string[]
     await exclusive(() => store.markUploaded(Array.isArray(ids) ? ids : []))
+    await store.persist()
   })
   ipcMain.handle('wardrive:enqueue', async (_event, options: { scans?: string }) => {
     const scans = JSON.parse(options?.scans || '[]') as StoredScan[]
     await exclusive(() => store.enqueue(Array.isArray(scans) ? scans : []))
+    await store.persist()
     window?.webContents.send('wardrive:queued', {})
     scheduleDrain()
   })
@@ -1243,6 +1275,7 @@ function registerIpc(): void {
     discarding = true
     try {
       await exclusive(() => store.replace(options?.catalog ?? '', options?.journal ?? '[]'))
+      await store.persist()
     } finally {
       discarding = false
     }
@@ -1311,7 +1344,9 @@ function registerIpc(): void {
         flushAgain = false
         await new Promise((resolve) => setTimeout(resolve, 25))
       }
+      await sampleChain
       await exclusive(() => store.clear())
+      await store.persist()
       discardRetiredMacFiles()
     } finally {
       discarding = false

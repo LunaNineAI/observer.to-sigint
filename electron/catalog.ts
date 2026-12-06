@@ -1,4 +1,6 @@
-import { readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
+import { appendFile, chmod, mkdir, rename, rm, writeFile } from 'node:fs/promises'
+import { dirname } from 'node:path'
 
 export interface StoredScan {
   scanId: string
@@ -38,14 +40,24 @@ export interface JournalDelta {
   journal?: string
 }
 
+type JournalMode = 'empty' | 'array' | 'lines'
+
 export class CatalogStore {
   revision = 0
   private journalItems: StoredScan[] | null = null
   private journalDirty = false
+  private journalRewrite = false
+  private journalMode: JournalMode = 'empty'
+  private journalEpoch = 0
   private catalogObject: Record<string, unknown> | null = null
   private catalogDirty = false
+  private catalogEpoch = 0
   private nextCursor = 0
+  private writtenCursor = 0
   private cursorOf = new Map<string, number>()
+  private chain: Promise<void> = Promise.resolve()
+  private kicked = false
+  private diskFailed = false
 
   constructor(
     private readonly catalogFile: string,
@@ -56,25 +68,29 @@ export class CatalogStore {
     this.revision += 1
     this.cursorOf.clear()
     this.nextCursor = 0
+    this.writtenCursor = 0
     this.journalItems = []
     this.catalogObject = {}
-    this.journalDirty = false
-    this.catalogDirty = false
-    writeText(this.catalogFile, '')
-    writeText(this.journalFile, '[]')
+    this.journalMode = 'empty'
+    this.journalRewrite = true
+    this.touchJournal()
+    this.markCatalog()
+    this.kick()
   }
 
   replace(catalog: string, journal: string): void {
     this.revision += 1
     this.cursorOf.clear()
     this.nextCursor = 0
+    this.writtenCursor = 0
     this.catalogObject = parseObject(catalog)
     this.journalItems = parseJournal(journal)
-    this.journalDirty = false
-    this.catalogDirty = false
+    this.journalMode = 'array'
+    this.journalRewrite = true
     this.indexJournal()
-    writeText(this.catalogFile, catalog.trim() ? JSON.stringify(this.catalogObject) : '')
-    writeText(this.journalFile, JSON.stringify(this.journalItems))
+    this.touchJournal()
+    this.markCatalog()
+    this.kick()
   }
 
   head(): { epoch: number; cursor: number } {
@@ -112,9 +128,7 @@ export class CatalogStore {
   }
 
   readJournal(): string {
-    if (this.journalItems) return JSON.stringify(this.journalItems)
-    const text = readText(this.journalFile)
-    return text.trim() ? text : '[]'
+    return JSON.stringify(this.journal())
   }
 
   saveCatalog(text: string): void {
@@ -125,9 +139,9 @@ export class CatalogStore {
     if (!textOf(incoming.accountId)) incoming.accountId = existing.accountId
     if (!textOf(incoming.recorderAccountId)) incoming.recorderAccountId = existing.recorderAccountId
     this.catalogObject = incoming
-    this.catalogDirty = true
+    this.markCatalog()
     this.compact()
-    this.persist()
+    this.kick()
   }
 
   accountId(): string {
@@ -141,8 +155,8 @@ export class CatalogStore {
   setAccountId(accountId: string): void {
     if (!accountId || this.accountId()) return
     this.catalog().accountId = accountId
-    this.catalogDirty = true
-    this.persist()
+    this.markCatalog()
+    this.kick()
   }
 
   setRecorder(accountId: string): void {
@@ -150,8 +164,8 @@ export class CatalogStore {
     const json = this.catalog()
     json.recorderAccountId = accountId
     if (!textOf(json.accountId)) json.accountId = accountId
-    this.catalogDirty = true
-    this.persist()
+    this.markCatalog()
+    this.kick()
   }
 
   markUploaded(scanIds: string[]): void {
@@ -166,29 +180,28 @@ export class CatalogStore {
       }
     }
     if (!changed) return
-    this.journalDirty = true
+    this.journalRewrite = true
+    this.touchJournal()
     this.compact()
+    this.kick()
   }
 
   addSynced(bssids: string[]): void {
     const json = this.catalog()
     json.syncedBssids = union(json.syncedBssids, bssids)
-    this.catalogDirty = true
+    this.markCatalog()
+    this.kick()
   }
 
   append(scan: StoredScan): void {
-    this.journal().push(scan)
-    this.note(scan)
-    this.journalDirty = true
-    this.persist()
+    this.remember(scan)
+    this.kick()
   }
 
   enqueue(scans: StoredScan[]): void {
     if (!scans.length) return
-    this.journal().push(...scans)
-    for (const scan of scans) this.note(scan)
-    this.journalDirty = true
-    this.persist()
+    for (const scan of scans) this.remember(scan)
+    this.kick()
   }
 
   syncedBssids(): string[] {
@@ -199,15 +212,127 @@ export class CatalogStore {
     return this.journal().filter((item) => !item.uploaded).map((item) => ({ ...item }))
   }
 
-  persist(): void {
-    if (this.catalogDirty && this.catalogObject) {
-      writeText(this.catalogFile, JSON.stringify(this.catalogObject))
-      this.catalogDirty = false
+  async persist(): Promise<void> {
+    if (!this.needsWrite() && !this.kicked) {
+      await this.chain
+    } else {
+      this.diskFailed = false
+      this.kick()
+      await this.chain
+      if (this.needsWrite()) {
+        this.diskFailed = false
+        this.kick()
+        await this.chain
+      }
     }
-    if (this.journalDirty && this.journalItems) {
-      writeText(this.journalFile, JSON.stringify(this.journalItems))
-      this.journalDirty = false
+    if (this.needsWrite()) throw new Error('journal write failed')
+  }
+
+  private remember(scan: StoredScan): void {
+    this.journal().push(scan)
+    this.note(scan)
+    if (!scan.scanId || this.journalMode === 'array') this.journalRewrite = true
+    this.touchJournal()
+  }
+
+  private touchJournal(): void {
+    this.journalEpoch += 1
+    this.journalDirty = true
+  }
+
+  private markCatalog(): void {
+    this.catalogEpoch += 1
+    this.catalogDirty = true
+  }
+
+  private needsWrite(): boolean {
+    if (this.catalogDirty || this.journalRewrite || this.journalDirty) return true
+    if (this.journalMode === 'array' && (this.journalItems?.length ?? 0) > 0) return true
+    for (const scan of this.journalItems ?? []) {
+      const cursor = scan.scanId ? this.cursorOf.get(scan.scanId) ?? 0 : 0
+      if (cursor > this.writtenCursor) return true
     }
+    return false
+  }
+
+  private kick(): void {
+    if (this.kicked) return
+    this.kicked = true
+    this.chain = this.chain.then(async () => {
+      this.kicked = false
+      try {
+        await this.flushDisk()
+        this.diskFailed = false
+      } catch (error: unknown) {
+        this.diskFailed = true
+        console.error(error instanceof Error ? error.message : 'journal write failed')
+      }
+      if (this.needsWrite() && !this.diskFailed) this.kick()
+    })
+  }
+
+  private async flushDisk(): Promise<void> {
+    await this.flushCatalog()
+    if (!this.journalItems) this.journal()
+    if (this.journalRewrite || this.journalMode === 'array') {
+      await this.writeJournalSnapshot()
+      return
+    }
+    const items = [...(this.journalItems ?? [])]
+    for (const scan of items) {
+      if (this.journalRewrite || this.revisionChangedDuring(items)) {
+        await this.writeJournalSnapshot()
+        return
+      }
+      if (!scan.scanId) {
+        this.journalRewrite = true
+        await this.writeJournalSnapshot()
+        return
+      }
+      const cursor = this.cursorOf.get(scan.scanId) ?? 0
+      if (cursor <= this.writtenCursor) continue
+      if (cursor !== this.writtenCursor + 1) {
+        this.journalRewrite = true
+        await this.writeJournalSnapshot()
+        return
+      }
+      const revision = this.revision
+      await appendSecure(this.journalFile, `${JSON.stringify(scan)}\n`)
+      if (this.revision !== revision) return
+      this.writtenCursor = cursor
+      this.journalMode = 'lines'
+    }
+    if (!this.journalRewrite && this.writtenCursor >= this.nextCursor) this.journalDirty = false
+  }
+
+  private revisionChangedDuring(items: StoredScan[]): boolean {
+    if ((this.journalItems?.length ?? 0) < items.length) return true
+    return false
+  }
+
+  private async writeJournalSnapshot(): Promise<void> {
+    const revision = this.revision
+    const epoch = this.journalEpoch
+    const cursor = this.nextCursor
+    const text = journalLines(this.journalItems ?? [])
+    await writeAtomic(this.journalFile, text)
+    if (this.revision !== revision) return
+    if (this.journalEpoch !== epoch) {
+      this.journalRewrite = true
+      return
+    }
+    this.writtenCursor = cursor
+    this.journalMode = text.length === 0 ? 'empty' : 'lines'
+    this.journalRewrite = false
+    this.journalDirty = false
+  }
+
+  private async flushCatalog(): Promise<void> {
+    if (!this.catalogDirty || !this.catalogObject) return
+    const epoch = this.catalogEpoch
+    const text = Object.keys(this.catalogObject).length === 0 ? '' : JSON.stringify(this.catalogObject)
+    await writeAtomic(this.catalogFile, text)
+    if (this.catalogEpoch === epoch) this.catalogDirty = false
   }
 
   private compact(): void {
@@ -216,7 +341,8 @@ export class CatalogStore {
     const kept = queued.filter((item) => !(item.uploaded && item.scanId && folded.has(item.scanId)))
     if (kept.length !== queued.length) {
       this.journalItems = kept
-      this.journalDirty = true
+      this.journalRewrite = true
+      this.touchJournal()
     }
     // A sweep id is only a guard against folding the same queued sweep twice.
     this.retainLiveFoldedIds()
@@ -228,11 +354,19 @@ export class CatalogStore {
     const kept = folded.filter((id) => live.has(id))
     if (kept.length === folded.length) return
     this.catalog().foldedScanIds = kept
-    this.catalogDirty = true
+    this.markCatalog()
   }
 
   private journal(): StoredScan[] {
-    if (!this.journalItems) this.journalItems = parseJournal(readText(this.journalFile))
+    if (!this.journalItems) {
+      const text = readText(this.journalFile)
+      this.journalMode = journalModeOf(text)
+      this.journalItems = parseJournal(text)
+      this.writtenCursor = 0
+      this.nextCursor = 0
+      this.indexJournal()
+      this.writtenCursor = this.nextCursor
+    }
     return this.journalItems
   }
 
@@ -262,14 +396,46 @@ function parseObject(text: string): Record<string, unknown> {
   }
 }
 
+function journalModeOf(text: string): JournalMode {
+  const trimmed = text.trim()
+  if (!trimmed) return 'empty'
+  return trimmed.startsWith('[') ? 'array' : 'lines'
+}
+
 function parseJournal(text: string): StoredScan[] {
-  if (!text.trim()) return []
-  try {
-    const value = JSON.parse(text) as StoredScan[]
-    return Array.isArray(value) ? value : []
-  } catch {
-    return []
+  const trimmed = text.trim()
+  if (!trimmed) return []
+  if (trimmed.startsWith('[')) {
+    try {
+      const value = JSON.parse(trimmed) as unknown
+      if (!Array.isArray(value)) return []
+      return value.flatMap((item) => isScan(item) ? [item] : [])
+    } catch {
+      return []
+    }
   }
+  const lines = text.endsWith('\n') ? text.split('\n') : text.split('\n').slice(0, -1)
+  const scans: StoredScan[] = []
+  for (const line of lines) {
+    const item = line.trim()
+    if (!item) continue
+    try {
+      const value = JSON.parse(item) as unknown
+      if (isScan(value)) scans.push(value)
+    } catch {
+      // A torn line is ignored. The writer replaces the file on the next compaction.
+    }
+  }
+  return scans
+}
+
+function isScan(value: unknown): value is StoredScan {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+function journalLines(items: StoredScan[]): string {
+  if (!items.length) return ''
+  return `${items.map((scan) => JSON.stringify(scan)).join('\n')}\n`
 }
 
 function textOf(value: unknown): string {
@@ -293,8 +459,22 @@ function readText(file: string): string {
   }
 }
 
-function writeText(file: string, text: string): void {
-  const temp = `${file}.tmp`
-  writeFileSync(temp, text)
-  renameSync(temp, file)
+async function appendSecure(file: string, line: string): Promise<void> {
+  await mkdir(dirname(file), { recursive: true })
+  await appendFile(file, line, { encoding: 'utf8', mode: 0o600 })
+  await chmod(file, 0o600)
+}
+
+async function writeAtomic(file: string, text: string): Promise<void> {
+  await mkdir(dirname(file), { recursive: true })
+  const temp = `${file}.${process.pid}.tmp`
+  try {
+    await writeFile(temp, text, { encoding: 'utf8', mode: 0o600 })
+    await chmod(temp, 0o600)
+    await rename(temp, file)
+    await chmod(file, 0o600)
+  } catch (error) {
+    await rm(temp, { force: true }).catch(() => undefined)
+    throw error
+  }
 }
