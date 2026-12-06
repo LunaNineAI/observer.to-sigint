@@ -36,11 +36,6 @@ export default function Page() {
         <p>
           The claimed Harbor Annex radio is on channel 36. The walk hears the same name on a different BSSID, on channel 6. Nothing in the demo is saved, and drives and deletion are off.
         </p>
-        <iframe
-          className="demo-frame"
-          title="Harbor Annex demo map. Harbor Annex appears on channel 6 from a BSSID that is not the claimed radio."
-          src="/app?demo=1&embed=1"
-        />
         <figure>
           <a href="/app?demo=1">
             <img
@@ -50,7 +45,7 @@ export default function Page() {
               alt="Observer.to demo on the Map tab, showing the Harbor Annex walk on a street map with Harbor Guest, the lobby beacon, Annex IoT, Harbor Annex, the serving tower, and this device."
             />
           </a>
-          <figcaption>The same walk as a still image, if the map above does not load.</figcaption>
+          <figcaption>Harbor Annex on the Map tab. The claimed name is also heard from another radio.</figcaption>
         </figure>
         <p><a href="/app?demo=1">Open the demo</a></p>
       </section>
@@ -69,8 +64,6 @@ export default function Page() {
           <a href="/pci-dss-11-2-1">PCI DSS 11.2.1 wireless scanning</a>
           {" · "}
           <a href="/rogue-access-points">Detect rogue access points legally</a>
-          {" · "}
-          <a href="/place-record">Place record sample</a>
         </p>
       </section>
 
@@ -92,7 +85,7 @@ export default function Page() {
         </article>
         <article id="subscribe">
           <h2>Pro, $35 per month</h2>
-          <p>The PCI evidence PDF, the Markdown site report, the place record, weekly and critical email, questions about your own records, Slack, Teams, PagerDuty, a signed webhook, and a read API. Shared sites, owner, operator, and viewer roles, and client workspaces. Three viewers are included. Each extra viewer is $10 per month. Each operator is $25 per month. The owner can operate without an operator seat.</p>
+          <p>The PCI evidence PDF, the Markdown site report, weekly and critical email, questions about your own records, Slack, Teams, PagerDuty, a signed webhook, and a read API. Shared sites, owner, operator, and viewer roles, and client workspaces. Three viewers are included. Each extra viewer is $10 per month. Each operator is $25 per month. The owner can operate without an operator seat.</p>
           <a className="button" href="/app">Subscribe</a>
         </article>
       </section>

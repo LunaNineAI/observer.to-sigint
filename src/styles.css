@@ -924,14 +924,14 @@ button.field-label.is-hot {
   overflow-x: auto;
 }
 
-.card, .open-list li {
+.card, .open-list li, .open-card {
   background: var(--surface);
   border-radius: 16px;
   padding: 14px;
 }
 
 .open-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
-.open-list li div { display: flex; justify-content: space-between; gap: 8px; }
+.open-list li div, .open-card div { display: flex; justify-content: space-between; gap: 8px; }
 .open-list p, .card p { margin: 6px 0; color: var(--text-secondary); }
 
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
@@ -1010,7 +1010,7 @@ th, td { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--bord
   gap: 10px;
   align-items: start;
 }
-.datasource-grid li { background: var(--background); border-radius: 12px; padding: 10px; }
+.datasource-grid li, .datasource-card { background: var(--background); border-radius: 12px; padding: 10px; }
 .view-more { justify-self: start; }
 .rotation-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .rotation-list li {
@@ -1158,6 +1158,11 @@ th, td { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--bord
 .summary-counts { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; padding: 0; margin: 8px 0; }
 .summary-counts li { background: var(--background); border-radius: 999px; padding: 4px 10px; font-size: 13px; color: var(--text-secondary); }
 .activity-list { list-style: none; padding: 0; margin: 8px 0 12px; display: grid; gap: 6px; }
+.windowed-scroll { max-height: 70vh; overflow: auto; }
+.windowed-space { position: relative; width: 100%; }
+.windowed-row { position: absolute; top: 0; left: 0; width: 100%; padding-bottom: 6px; box-sizing: border-box; }
+.windowed-scroll .activity-list, .windowed-scroll .claim-group, .windowed-scroll .datasource-grid, .windowed-scroll .open-list { margin: 0; }
+.group-count { color: var(--text-muted); font-size: 12px; white-space: nowrap; }
 .clip-stage { position: relative; width: min(100%, 420px); }
 .clip-player { width: 100%; max-height: 240px; border-radius: 10px; background: #111; }
 .clip-hud {

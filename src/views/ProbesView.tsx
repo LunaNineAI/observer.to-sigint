@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { commonDecoyOffers, decoyName, decoySeed, profilesFromLog, responsibleAddress, utcDay, type DecoyConnection } from '../../shared/intrusion'
-import { mergeLiveLanDevices, OWNED_NETWORK_DISCLAIMER, type LanDeviceRow, type OwnedConsent, type SubnetCatalog } from '../../shared/ownedNetwork'
+import { ENROLLMENT_CLASSES } from '../../shared/placeRecord'
+import { joinedNetworkIsOwned, mergeLiveLanDevices, OWNED_NETWORK_DISCLAIMER, type LanDeviceRow, type OwnedConsent, type SubnetCatalog, type SubnetHost } from '../../shared/ownedNetwork'
 import type { SiteRecord } from '../../shared/sites'
 import type { DeviceRecord, NetworkRecord } from '../../shared/types'
 import { errorText, logError } from '../../shared/outputLog'
@@ -244,8 +245,127 @@ export function ProbesView({
         </ul>
       )}
       {connections.length === 0 && site && <p className="empty">{demo ? 'The sample walk has no decoy connections.' : 'No decoy connections yet.'}</p>}
+      {macApp && <NetworkInventory account={account} sites={sites} lockedSiteId={lockedSiteId} intrusion={account?.owned?.intrusion === true} />}
       {note && <p className="note">{note}</p>}
     </section>
+  )
+}
+
+function NetworkInventory({
+  account,
+  sites,
+  lockedSiteId = null,
+  intrusion = false,
+}: {
+  account: Account | null
+  sites: SiteRecord[]
+  lockedSiteId?: string | null
+  intrusion?: boolean
+}) {
+  const [catalog, setCatalog] = useState<SubnetCatalog | null>(null)
+  const [joined, setJoined] = useState<{ ssid?: string; bssid?: string } | null>(null)
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [owned, setOwned] = useState(account?.owned?.addresses === true)
+  const present = catalog?.hosts.filter((host) => host.present && host.role === 'host') ?? []
+
+  async function inventory() {
+    setBusy(true)
+    setNote('')
+    try {
+      const joinedNetwork = await window.wifiMapping?.wardrive.joinedNetwork()
+      const claims = sites.flatMap((site) => site.claims)
+      if (!joinedNetwork || !joinedNetworkIsOwned(joinedNetwork, claims)) {
+        setNote('Join a network you have claimed, with the claimed radio when you set one, then inventory it.')
+        return
+      }
+      if (!owned) {
+        await api.saveOwned({ addresses: true, details: false, intrusion })
+        setOwned(true)
+      }
+      const next = await window.wifiMapping?.ownedLan?.catalog()
+      if (!next) {
+        setNote('This inventory runs in the Observer Mac app.')
+        return
+      }
+      setJoined(joinedNetwork)
+      setCatalog(next)
+    } catch (reason: unknown) {
+      setNote(reason instanceof Error ? reason.message : 'The inventory could not be read')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function save() {
+    if (!catalog) return
+    const site = lockedSiteId
+      ? sites.find((row) => row.id === lockedSiteId) ?? null
+      : (joined ? sites.find((row) => joinedNetworkIsOwned(joined, row.claims)) : null)
+    if (lockedSiteId && site && joined && !joinedNetworkIsOwned(joined, site.claims)) {
+      setNote('Join a network claimed on the site you confirmed for this launch.')
+      return
+    }
+    if (!site) {
+      setNote(lockedSiteId ? 'Choose the site for this launch before saving the inventory.' : 'Name a place before saving the inventory.')
+      return
+    }
+    setBusy(true)
+    try {
+      await api.saveLan(catalog, site.id)
+      setNote('Inventory saved to this account.')
+    } catch (reason: unknown) {
+      setNote(reason instanceof Error ? reason.message : 'The inventory could not be saved')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function setClass(ip: string, closureClass: SubnetHost['closureClass'] | '') {
+    setCatalog((current) => {
+      if (!current) return current
+      return {
+        ...current,
+        hosts: current.hosts.map((host) => {
+          if (host.ip !== ip) return host
+          if (!closureClass) {
+            const next = { ...host }
+            delete next.closureClass
+            return next
+          }
+          return { ...host, closureClass }
+        }),
+      }
+    })
+  }
+
+  return (
+    <div>
+      <h3>Inventory this network</h3>
+      <p className="owned-help">{OWNED_NETWORK_DISCLAIMER}</p>
+      <button type="button" onClick={() => void inventory()} disabled={busy}>{busy ? 'Reading…' : 'Inventory this network'}</button>
+      {present.length > 0 && (
+        <ul className="diff-list">
+          {present.map((host) => (
+            <li key={host.ip}>
+              {host.name || host.ip}
+              <select
+                aria-label={`Closure for ${host.name || host.ip}`}
+                value={host.closureClass ?? ''}
+                onChange={(event) => setClass(host.ip, event.target.value as SubnetHost['closureClass'] | '')}
+              >
+                <option value="">Inferred</option>
+                {ENROLLMENT_CLASSES.map((value) => (
+                  <option key={value} value={value}>{value === 'vendor_update' ? 'Vendor update' : value === 'isolate' ? 'Isolate or replace' : "This Mac's settings"}</option>
+                ))}
+              </select>
+            </li>
+          ))}
+        </ul>
+      )}
+      {catalog && <button type="button" onClick={() => void save()} disabled={busy}>Save inventory</button>}
+      {note && <p className="note">{note}</p>}
+    </div>
   )
 }
 

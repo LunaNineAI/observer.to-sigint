@@ -1,7 +1,7 @@
 {
   "name": "wifi-mapping",
   "private": true,
-  "version": "0.1.70",
+  "version": "0.1.72",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -19,6 +19,7 @@
   "dependencies": {
     "@capacitor/android": "^7.4.2",
     "@capacitor/core": "^7.4.2",
+    "@tanstack/react-virtual": "^3.14.32",
     "cytoscape": "^3.35.0",
     "leaflet": "^1.9.4",
     "react": "^19.1.0",

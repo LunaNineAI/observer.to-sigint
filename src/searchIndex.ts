@@ -3,20 +3,9 @@ import { enrichmentSearchText } from '../shared/enrichment'
 import { SECURITY_CHECKS, type SecurityReading } from '../shared/macSecurity'
 import { postalLabel } from '../shared/postal'
 import { findRotatingAddresses } from '../shared/rotation'
-import type { ChangeLog } from '../shared/changes'
-import type { WeeklyReview } from '../shared/review'
 import { boundaryLabel, type SiteRecord } from '../shared/sites'
 import type { UnitSystem } from '../shared/units'
 import {
-  changeEventSearchId,
-  changeFindingSearchId,
-  changeOccupantSearchId,
-  changeOpenSearchId,
-  changeOwnedSearchId,
-  changeRadioSearchId,
-  changeReadingSearchId,
-  changeRiskSearchId,
-  changeWalkSearchId,
   claimSearchId,
   eventSearchId,
   findingSearchId,
@@ -30,7 +19,7 @@ import { stackSignals } from '../shared/sources'
 import type { HostScanReport } from '../shared/hostScan'
 import type { DeviceEnrichment } from '../shared/types'
 import { api } from './api'
-import { demoReview, demoSite } from './demoData'
+import { demoSite } from './demoData'
 import { isDemoMode } from './demo'
 import { onMacApp } from './native/drive'
 import { lastHostScan, lastSecurityReadings } from './searchMemory'
@@ -75,23 +64,12 @@ export function catalogSearchHits(input: CatalogSearchInput): SearchHit[] {
   ]
 }
 
-export async function loadAccountHits(siteId: string | null = null, system: UnitSystem = 'metric'): Promise<SearchHit[]> {
+export async function loadAccountHits(_siteId: string | null = null, system: UnitSystem = 'metric'): Promise<SearchHit[]> {
   try {
-    if (isDemoMode()) {
-      return [
-        ...siteHits([demoSite()], system),
-        ...reviewHits(demoReview().digest),
-      ]
-    }
+    if (isDemoMode()) return siteHits([demoSite()], system)
     if (!sessionToken()) return []
-    const [sites, log] = await Promise.all([
-      api.sites().catch(() => [] as SiteRecord[]),
-      siteId ? api.changes(siteId).catch(() => null) : Promise.resolve(null),
-    ])
-    return [
-      ...siteHits(sites, system),
-      ...(log ? changeLogHits(log) : []),
-    ]
+    const sites = await api.sites().catch(() => [] as SiteRecord[])
+    return siteHits(sites, system)
   } catch {
     return []
   }
@@ -253,118 +231,6 @@ function siteHits(sites: SiteRecord[], system: UnitSystem = 'metric'): SearchHit
       })),
     ]
   })
-}
-
-function changeLogHits(log: ChangeLog): SearchHit[] {
-  return [
-    ...log.openNetworks.map((row) => makeHit({
-      tab: 'changes',
-      id: changeOpenSearchId(row.name, row.security),
-      title: row.name,
-      detail: [row.security, row.place].filter(Boolean).join(' · '),
-      text: textOf([row.name, row.security, row.place, 'open']),
-    })),
-    ...log.highRisk.map((row) => makeHit({
-      tab: 'changes',
-      id: changeRiskSearchId(row.kind, row.id, row.name),
-      title: row.name,
-      detail: row.reason,
-      text: textOf([row.name, row.reason, row.kind, row.id, row.status, 'high risk']),
-    })),
-    ...log.overdueWalks.map((row) => makeHit({
-      tab: 'changes',
-      id: changeWalkSearchId(row.site, row.dueAt),
-      title: row.site,
-      detail: `Walk due ${row.dueAt}`,
-      text: textOf([row.site, 'walk', 'due', row.dueAt, row.walkedAt]),
-    })),
-    ...log.findings.map((row) => makeHit({
-      tab: 'changes',
-      id: changeEventSearchId(row.site, row.detail, row.at),
-      title: row.detail,
-      detail: row.site,
-      text: textOf([row.site, row.detail, row.kind, row.bssid, row.ssid, row.severity, 'finding']),
-    })),
-    ...log.readings.map((row, index) => makeHit({
-      tab: 'changes',
-      id: changeReadingSearchId(row.observedAt, index),
-      title: 'Reading',
-      detail: `${row.wifi} Wi-Fi · ${row.bluetooth} Bluetooth · ${row.cells} towers`,
-      text: textOf(['reading', row.observedAt, row.wifi, row.bluetooth, row.cells]),
-      lat: row.lat,
-      lon: row.lon,
-    })),
-    ...log.occupantAlerts.map((row) => makeHit({
-      tab: 'changes',
-      id: changeOccupantSearchId(row.site, row.detail, row.at),
-      title: row.detail,
-      detail: row.room ? `${row.site} · ${row.room}` : row.site,
-      text: textOf([row.site, row.room, row.detail, 'occupant']),
-    })),
-    ...log.ownedChanges.map((row, index) => makeHit({
-      tab: 'changes',
-      id: changeOwnedSearchId(row.text, index),
-      title: row.text,
-      detail: 'Owned network',
-      text: textOf([row.text, 'owned', 'change']),
-    })),
-  ]
-}
-
-function reviewHits(digest: WeeklyReview): SearchHit[] {
-  return [
-    ...digest.openNetworks.map((row) => makeHit({
-      tab: 'changes',
-      id: changeOpenSearchId(row.name, row.security),
-      title: row.name,
-      detail: [row.security, row.place].filter(Boolean).join(' · '),
-      text: textOf([row.name, row.security, row.place, 'open']),
-    })),
-    ...digest.highRisk.map((row) => makeHit({
-      tab: 'changes',
-      id: changeRiskSearchId(row.kind, row.id, row.name),
-      title: row.name,
-      detail: row.reason,
-      text: textOf([row.name, row.reason, row.kind, row.id, row.status, 'high risk']),
-    })),
-    ...(digest.newRadios ?? []).map((radio) => makeHit({
-      tab: 'changes',
-      id: changeRadioSearchId(radio.kind, radio.id),
-      title: radio.label,
-      detail: radio.kind,
-      text: textOf([radio.label, radio.kind, radio.id, 'new']),
-      lat: radio.lat,
-      lon: radio.lon,
-    })),
-    ...(digest.overdueWalks ?? []).map((row) => makeHit({
-      tab: 'changes',
-      id: changeWalkSearchId(row.site, row.dueAt),
-      title: row.site,
-      detail: `Walk due ${row.dueAt}`,
-      text: textOf([row.site, 'walk', 'due', row.dueAt, row.walkedAt]),
-    })),
-    ...(digest.siteFindings ?? []).map((row) => makeHit({
-      tab: 'changes',
-      id: changeFindingSearchId(row.site, row.label),
-      title: row.label,
-      detail: row.site,
-      text: textOf([row.site, row.label, row.detail, row.kind, 'finding']),
-    })),
-    ...(digest.siteEvents ?? []).map((row) => makeHit({
-      tab: 'changes',
-      id: changeEventSearchId(row.site, row.label, row.at),
-      title: row.label,
-      detail: row.site,
-      text: textOf([row.site, row.label, row.kind, row.bssid, row.severity, 'event']),
-    })),
-    ...(digest.occupantAlerts ?? []).map((row) => makeHit({
-      tab: 'changes',
-      id: changeOccupantSearchId(row.site, row.detail, row.at),
-      title: row.detail,
-      detail: row.room ? `${row.site} · ${row.room}` : row.site,
-      text: textOf([row.site, row.room, row.detail, 'occupant']),
-    })),
-  ]
 }
 
 function securityHits(readings: SecurityReading[] | null): SearchHit[] {

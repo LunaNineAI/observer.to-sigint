@@ -3,8 +3,6 @@ import { SESSION_ELSEWHERE } from '../shared/plans'
 import { clearSession, sessionToken } from './session'
 import { track } from './analytics'
 import type { Disposition, DispositionKind, DispositionStatus } from '../shared/disposition'
-import type { ChangeLog } from '../shared/changes'
-import type { PlaceRecordRun } from '../shared/placeRecord'
 import type { LanDeviceRow, OwnedConsent, SubnetCatalog } from '../shared/ownedNetwork'
 import type { WeeklyReview } from '../shared/review'
 import type { OccupantAlert, OccupantRoom, OccupantSettings } from '../shared/occupancy'
@@ -392,18 +390,6 @@ export const api = {
   },
   buildReview: async (): Promise<{ id: string; builtAt: string; digest: WeeklyReview }> =>
     request('/api/review', { method: 'POST' }).then((response) => response.json()),
-  changes: (siteId: string): Promise<ChangeLog> => request(`/api/changes?siteId=${encodeURIComponent(siteId)}`).then((response) => response.json()),
-  placeRecords: async (siteId: string): Promise<PlaceRecordRun[]> => {
-    const body = await request(`/api/place-records?siteId=${encodeURIComponent(siteId)}`).then((response) => response.json() as Promise<{ records: PlaceRecordRun[] }>)
-    return body.records
-  },
-  writePlaceRecord: async (macChecks: { id: string; secure: false }[] | null): Promise<PlaceRecordRun[]> => {
-    const body = await request('/api/place-records', {
-      method: 'POST',
-      body: JSON.stringify({ macChecks }),
-    }).then((response) => response.json() as Promise<{ records: PlaceRecordRun[] }>)
-    return body.records
-  },
   saveOwned: (consent: OwnedConsent): Promise<OwnedConsent> =>
     request('/api/owned', { method: 'POST', body: JSON.stringify(consent) }).then((response) => response.json()),
   intrusion: async (siteId: string): Promise<{ extraDecoys: string[]; connections: import('../shared/intrusion').DecoyConnection[] }> =>

@@ -58,10 +58,10 @@ assert.equal(groupLabel('open', 1, 1), 'Open · 1')
 assert.deepEqual(capped[0]?.hits.map((item) => item.id), many.slice(0, 8).map((item) => item.id))
 
 const ordered = groupSearchHits([
-  hit({ tab: 'changes', id: 'later', title: 'Harbor review' }),
+  hit({ tab: 'sites', id: 'later', title: 'Harbor review' }),
   hit({ tab: 'range', id: 'first', title: 'Harbor Annex' }),
-], 'harbor', ['changes', 'range'])
-assert.deepEqual(ordered.map((group) => group.tab), ['changes', 'range'])
+], 'harbor', ['sites', 'range'])
+assert.deepEqual(ordered.map((group) => group.tab), ['sites', 'range'])
 
 const siteId = siteSearchId('demo-harbor-annex', 'bssid:02:4a:10:20:30:01')
 assert.deepEqual(parseSiteSearchId(siteId), {

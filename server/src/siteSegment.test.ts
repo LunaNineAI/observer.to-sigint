@@ -3,7 +3,6 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
 import pg from 'pg'
-import { changesFor } from './changes.js'
 import { Store, type ScanInput } from './store.js'
 import type { PlaceRecordRun } from '../../shared/placeRecord.js'
 
@@ -130,13 +129,6 @@ try {
     [user.id, outsideId],
   )
   assert.equal(storedOutside.rows[0]?.site_id, null)
-
-  const westChanges = await changesFor(store, user.id, west.id)
-  const eastChanges = await changesFor(store, user.id, east.id)
-  assert.equal(westChanges.openNetworks.some((row) => row.name === 'East Only'), false)
-  assert.equal(eastChanges.openNetworks.some((row) => row.name === 'West Only'), false)
-  assert.equal(westChanges.readings.length, 1)
-  assert.equal(eastChanges.readings.length, 1)
 
   const record = (siteId: string, markdown: string): PlaceRecordRun => ({
     id: crypto.randomUUID(),

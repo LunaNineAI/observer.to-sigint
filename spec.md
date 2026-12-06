@@ -43,7 +43,7 @@ The product records public wireless beacons and the observer's own position arou
 | M28 | Search | Analysis | Hits across the catalog, still inside the account |
 | M29 | Reputation | Analysis | Points for resurveying, not a new observation |
 | M30 | Fixture feed | Analysis | A stand-in catalog when no radio is present |
-| M31 | Place record | Analysis | A one-page record and the log of how it was written |
+| M31 | Place record | Retired | No longer written. Stored pages stay on the account |
 | M35 | Signal orientation | Analysis | An assumed product, and businesses near the site |
 | M36 | Owned-network intrusion watch | Network | Decoy connections on a network the account owns, and a likely source |
 
@@ -177,7 +177,7 @@ WPA3 and LE Secure Connections are elliptic-curve. A Wi-Fi or Bluetooth link thi
 
 **Category.** Pipeline. Every later module reads the catalog this module writes.
 
-**Populates.** The site catalog that In range, Map, Open, Log, Changes, Record, and replay read, plus an account enrichment cache.
+**Populates.** The site catalog that In range, Map, Open, Log, and replay read, plus an account enrichment cache.
 
 **Inputs.** Sweeps from M3, M4, M5, and M6, each stamped by M1, M2, and the confirmed site. The catalog already stored for that site.
 
@@ -279,7 +279,7 @@ WPA3 and LE Secure Connections are elliptic-curve. A Wi-Fi or Bluetooth link thi
 
 **Inputs.** A name, a boundary, an optional place type and postal address, claimed network names and optional radio addresses with a baseline security label, optional capability text and vendor prefixes for those radios, optional advertiser claims, and fixes from sweeps that fall inside the boundary.
 
-**How it works.** A boundary is either a circle or a corridor walked by the observer. The default circle is a city block. The operator may tighten it, including to a building outline from M11. On the Mac and Android apps, the operator confirms the workspace and one site before sensing starts. A new site needs a name, a floor, a fresh GPS fix, and an address. The operator says whether the place is a house, a business, or an apartment, then types the street, city, state, and ZIP. An apartment also needs its number. The site is saved only when that ZIP and state match the place at the site center. The typed street is not sent to the geocoder. M35 may send that street, the city, the state, and the ZIP, without the apartment number, when it lists public businesses. The circle starts on that fix, and the operator can move the site center on the map. After the site is confirmed, the operator identifies the joined network and places the approximate access point. That pin stays on the site and does not move the circle. An existing site shows its name, floor, address, and boundary. A missing floor or a missing address is filled in before continue. The posted recording notice is collected on that same screen. That screen scrolls inside the window. On its pin map, the wheel scrolls the form, and Ctrl or Cmd with the wheel zooms. A beacon drive can start once the site is saved. Silent video stays off until the notice is confirmed. Each sweep keeps the site and workspace it was captured under. A stamped sweep updates that site only when the new fix is adopted and inside its boundary. It does not update another site that also contains the fix. A sweep with no site updates a site only when the workspace has exactly one site and the fix is inside it. A fix older than five seconds, or with horizontal accuracy worse than 50 m, is not attached. Switching or creating a site replaces In range, Map, Open, Log, Changes, Record, and replay with that site's own picture. Deleting a site asks for confirmation, an active drive must be stopped first, and deleting the site this launch is using clears that launch. A new site starts empty, centered on its pin, until a fresh fix inside it is adopted. The joined-network pin belongs to that site and is unset until the operator places it there. Claims and anchor calibration still follow a walk. A Wi-Fi claim is the allowlist: a name, the radios that are allowed to advertise it, the security those radios should meet, and, when the operator saves them, the capability text and vendor prefixes heard at that moment. An advertiser claim is a name the account owns, an optional address, whether that address rotates, and service identifiers. A walk is the path of fixes inside the boundary, retained at a limited point count. The operator sets how often a walk is due. Radios heard inside the boundary are remembered, including arrival, departure, and a small area for an unclaimed radio once several separated samples exist. The activity list filter, critical, review, or all, stays on this browser.
+**How it works.** A boundary is either a circle or a corridor walked by the observer. The default circle is a city block. The operator may tighten it, including to a building outline from M11. On the Mac and Android apps, the operator confirms the workspace and one site before sensing starts. A new site needs a name, a floor, a fresh GPS fix, and an address. The operator says whether the place is a house, a business, or an apartment, then types the street, city, state, and ZIP. An apartment also needs its number. The site is saved only when that ZIP and state match the place at the site center. The typed street is not sent to the geocoder. M35 may send that street, the city, the state, and the ZIP, without the apartment number, when it lists public businesses. The circle starts on that fix, and the operator can move the site center on the map. After the site is confirmed, the operator identifies the joined network and places the approximate access point. That pin stays on the site and does not move the circle. An existing site shows its name, floor, address, and boundary. A missing floor or a missing address is filled in before continue. The posted recording notice is collected on that same screen. That screen scrolls inside the window. On its pin map, the wheel scrolls the form, and Ctrl or Cmd with the wheel zooms. A beacon drive can start once the site is saved. Silent video stays off until the notice is confirmed. Each sweep keeps the site and workspace it was captured under. A stamped sweep updates that site only when the new fix is adopted and inside its boundary. It does not update another site that also contains the fix. A sweep with no site updates a site only when the workspace has exactly one site and the fix is inside it. A fix older than five seconds, or with horizontal accuracy worse than 50 m, is not attached. Switching or creating a site replaces In range, Map, Open, Log, and replay with that site's own picture. Deleting a site asks for confirmation, an active drive must be stopped first, and deleting the site this launch is using clears that launch. A new site starts empty, centered on its pin, until a fresh fix inside it is adopted. The joined-network pin belongs to that site and is unset until the operator places it there. Claims and anchor calibration still follow a walk. A Wi-Fi claim is the allowlist: a name, the radios that are allowed to advertise it, the security those radios should meet, and, when the operator saves them, the capability text and vendor prefixes heard at that moment. An advertiser claim is a name the account owns, an optional address, whether that address rotates, and service identifiers. A walk is the path of fixes inside the boundary, retained at a limited point count. The operator sets how often a walk is due. Radios heard inside the boundary are remembered, including arrival, departure, and a small area for an unclaimed radio once several separated samples exist. The activity list filter, critical, review, or all, stays on this browser.
 
 **Output.** The site, its claims, its walks, its heard radios, and a due time for the next walk.
 
@@ -469,9 +469,9 @@ A site can store one local window of normal hours, with the time zone of the Mac
 
 **Inputs.** The catalog, site events from M16, enrichment risk from M24, owned-network changes from M17, overdue walks from M15, occupant alerts from M23, and dispositions from M27.
 
-**How it works.** Append each new site event to a finding log that outlives the 200-event cap on the site record. The Changes tab reads that log, the retained sweeps, and the current open items (open networks, high-risk radios, overdue walks, occupant alerts, and owned-network changes) without a separate build step. Fold the same inputs into one digest for mail: open networks, high-risk radios, counts of new radios, the new radios themselves, site findings and events, owned-network changes, overdue walks, and occupant alerts. An arrival for a radio that was already stored is left out of that digest. Store that digest for every account on the weekly schedule. When the account is entitled, deliver it on that schedule, and deliver a critical site finding as soon as it opens. Entitled delivery may be mail or a signed outbound webhook the account configured. Render the digest as a table, as prose, as a forensic write-up, as a fenced machine-readable block, and as a control-assessment document for rogue-access-point review. The archive is a zip of the finding log, every retained sweep hearing, the current findings, and the stored digests.
+**How it works.** Append each new site event to a finding log that outlives the 200-event cap on the site record. Site activity on the site shows those events. Fold the same inputs into one digest for mail: open networks, high-risk radios, counts of new radios, the new radios themselves, site findings and events, owned-network changes, overdue walks, and occupant alerts. An arrival for a radio that was already stored is left out of that digest. Store that digest for every account on the weekly schedule. When the account is entitled, deliver it on that schedule, and deliver a critical site finding as soon as it opens. Entitled delivery may be mail or a signed outbound webhook the account configured. Render the digest as a table, as prose, as a forensic write-up, as a fenced machine-readable block, and as a control-assessment document for rogue-access-point review. The archive is a zip of the finding log, every retained sweep hearing, the current findings, and the stored digests.
 
-**Output.** A live log, a stored digest, optional deliveries, and the exported documents.
+**Output.** A stored digest, optional deliveries, and the exported documents.
 
 **Boundaries.** The account holder chooses who receives an export. The product does not send the file to an agency on its own. The digest adds no observation. It only folds observations other modules already made. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#weekly-review-alerts-and-exports).
 
@@ -533,17 +533,17 @@ A site can store one local window of normal hours, with the time zone of the Mac
 
 ## M31. Place record
 
-**Category.** Analysis.
+**Category.** Retired.
 
-**Populates.** One markdown page per site, the proposals on that page, and an append-only log of the run.
+**Populates.** Nothing new. Pages written before this module was removed stay stored on the account.
 
-**Inputs.** The account's sites, findings, dispositions, enrichment summaries, owned-network changes, enrolled hosts, and, only after an explicit opt-in, the ids of open checks on this Mac.
+**Inputs.** None.
 
-**How it works.** Code builds a fact sheet and computes hours open and hours to close from the finding time and the disposition time. A paid account can ask for the page. When the language service is configured, one schema-constrained call writes sentences and closure proposals from that fact sheet. A validator drops a proposal that cites an unknown fact, uses a closure class other than the enrollment on that fact, or contains a procedure, a payload, or an access step. The stored sentences for a kept proposal are written by code from the closure class. The page headings are fixed: still open, closed since the last record, what the catalog can say about cryptography, and what needs a yes. The hourly job writes the page on the weekly cadence and again when a critical finding is still open. The language service does not change a device. A proposal about this Mac opens the existing checklist, which still asks for an administrator password.
+**How it works.** The product no longer builds a fact sheet, calls a language service for a page, or writes a page from the hourly job. The Sites list still shows the walk, the claims, and the activity. A stored page is not shown.
 
-**Output.** The markdown page, the proposals, and the log. Both files can be downloaded.
+**Output.** None.
 
-**Boundaries.** The fact sheet sent out uses names, security labels, the computed hours, and public support status. Full hardware addresses, coordinates, and host-scan paths are not in it. The cryptographic section is the Wi-Fi security label, the public support status, and FileVault when this Mac was included. It is not a reading of key establishment inside an archive. Writing the page requires an active paid account. Reading a stored page does not. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#place-record).
+**Boundaries.** Open checklist ids from this Mac are not uploaded for a page. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#place-record).
 
 ## M32. Silent camera
 
@@ -599,7 +599,7 @@ A site can store one local window of normal hours, with the time zone of the Mac
 
 **Output.** An assumption with a maker, a product when one is specific enough, a category, and low or medium confidence. A possible business, marked at this address or nearby. A medium or high confidence enrichment dossier is shown in place of the assumption.
 
-**Boundaries.** This is not an identity, not a finding, and not a person. An advertised name is still not a device identity. A random address is not a product. The apartment number, the heard names, and the hardware addresses are not in the outbound query. The list is not sent to alert mail, webhooks, the assistant, or the place-record fact sheet. Without the research service, the local prefix table and the map database still run. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#signal-orientation).
+**Boundaries.** This is not an identity, not a finding, and not a person. An advertised name is still not a device identity. A random address is not a product. The apartment number, the heard names, and the hardware addresses are not in the outbound query. The list is not sent to alert mail, webhooks, or the assistant. Without the research service, the local prefix table and the map database still run. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#signal-orientation).
 
 ## Account boundary
 
@@ -611,8 +611,8 @@ These rules apply to every module above. They are not a separate sensing feature
 - A session exists only while the observer is open. Catalog modules refuse a caller that has not accepted the current terms and an age requirement.
 - M17 consent is separate. Owning an account does not consent to an owned-network inventory.
 - M36 consent is separate from M17. The watch also requires the M17 address consent. It does not record what a connection sent.
-- M18 never uploads the host report. An explicit opt-in may send the ids of open checklist items, and nothing else.
-- M24, M25, and M31, when they call an external language service, send the narrow excerpt defined in those modules and nothing else.
+- M18 never uploads the host report. Open checklist ids stay on the machine.
+- M24 and M25, when they call an external language service, send the narrow excerpt defined in those modules and nothing else.
 - M35 may send the site street, city, state, and ZIP, without the apartment number, to the research service, and may ask the map database for named places near the site center. It does not send the apartment number, a heard name, or a hardware address.
 - M32, M33, and M34 stay on the account that captured them. They are not sold, not combined across sites, and not sent to webhooks, the assistant, the read API, or the findings archive.
 - M32 records no audio and stores no face-geometry template. A camera stays off until the current terms are accepted and the site's recording notice is confirmed.
@@ -621,7 +621,7 @@ These rules apply to every module above. They are not a separate sensing feature
 ## What is out of scope
 
 - Screens, navigation, copy, and visual design.
-- Billing, seating, and entitlement, except where M25, M26, and the writing of M31 refuse to deliver without an active paid account. Pro is that paid account. It includes shared workspaces. Three viewers are included. Extra viewers and operators are separate quantities. The owner and each operator have one session, and that session stays on the network address where it started, except a Mac or Android scan, ping, or camera upload from that same session, which may update the address.
+- Billing, seating, and entitlement, except where M25 and M26 refuse to deliver without an active paid account. Pro is that paid account. It includes shared workspaces. Three viewers are included. Extra viewers and operators are separate quantities. The owner and each operator have one session, and that session stays on the network address where it started, except a Mac or Android scan, ping, or camera upload from that same session, which may update the address.
 - Transmitting in a licensed band, capturing cellular subscriber identity, demodulating cellular traffic, capturing Wi-Fi data frames, and testing credentials.
 - Identifying a person from a radio address. Subject modules emit a radio, a room, or a coarse body class only.
 - Recording audio, storing a face-geometry template, opening a camera by URL, and looking up a plate's registered owner.

@@ -3,7 +3,6 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { buildDueReviews, deliverCriticalAlerts, deliverDueAlerts } from './alerts.js'
 import { refreshDueBusinesses } from './businessRefresh.js'
-import { writePlaceRecords } from './placeRecordJob.js'
 import { Store } from './store.js'
 
 function loadEnv(path: string): void {
@@ -32,9 +31,8 @@ try {
   const reviews = await buildDueReviews(store)
   const sent = await deliverDueAlerts(store)
   const critical = await deliverCriticalAlerts(store)
-  const records = await writePlaceRecords(store)
   const businesses = await refreshDueBusinesses(store)
-  console.log(`reviews ${reviews} emails ${sent} critical ${critical} records ${records.length} businesses ${businesses}`)
+  console.log(`reviews ${reviews} emails ${sent} critical ${critical} businesses ${businesses}`)
 } finally {
   await store.close()
 }

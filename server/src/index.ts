@@ -12,7 +12,6 @@ import { catalogForensicsMarkdown } from '../../shared/forensics.js'
 import { AlertWorker, deliverCriticalAlerts, digestFor } from './alerts.js'
 import { appOrigin, completeTotp, confirmTotp, normalizeEmail, readSession, replaceBackupCodes, requestLogin, setupTotp, verifyLogin } from './auth.js'
 import { askAccount } from './ask.js'
-import { acceptedMacChecks, writePlaceRecords } from './placeRecordJob.js'
 import { acceptWebhook, startCheckout, startPortal, updateAddons } from './billing.js'
 import { asOwnedDevice, asOwnedLan, asPlaceFilter } from './intake.js'
 import { DeepSeekEnrichmentClient } from './enrichment/deepseek.js'
@@ -34,7 +33,6 @@ import { mergeStationaryFixes } from '../../shared/stationary.js'
 import { requireOperatingAccount } from './access.js'
 import { handleAccountCamera, handleStaffCamera, stampSiteRegion } from './cameraRoutes.js'
 import { createApiToken, handleReadApi } from './readApi.js'
-import { changesFor } from './changes.js'
 import { findingsArchiveFor } from './findingsArchiveData.js'
 import { siteReportFor, siteReportPdfFor } from './siteReportData.js'
 import { SessionSweeper } from './sessionSweep.js'
@@ -295,7 +293,6 @@ function viewerBlocked(pathname: string): boolean {
     '/api/review',
     '/api/labels',
     '/api/lan',
-    '/api/place-records',
     '/api/drives/delete',
     '/api/radios/delete',
     '/api/advertisers/delete',
@@ -982,11 +979,6 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     send(res, 200, { ok: true })
     return
   }
-  if (req.method === 'GET' && url.pathname === '/api/changes') {
-    const siteId = await ownedSiteId(store, dataUser, url.searchParams.get('siteId'))
-    send(res, 200, await changesFor(store, dataUser, siteId))
-    return
-  }
   if (req.method === 'GET' && url.pathname === '/api/review') {
     const id = url.searchParams.get('id')
     if (id && !UUID.test(id)) throw new ApiError(400, 'review id is invalid')
@@ -1125,19 +1117,6 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     const siteId = url.searchParams.get('id') ?? ''
     if (!UUID.test(siteId)) throw new ApiError(400, 'site id is invalid')
     send(res, 200, { walks: await store.walks(dataUser, siteId) })
-    return
-  }
-  if (req.method === 'GET' && url.pathname === '/api/place-records') {
-    const siteId = await ownedSiteId(store, dataUser, url.searchParams.get('siteId'))
-    send(res, 200, { records: await store.placeRecords(dataUser, siteId) })
-    return
-  }
-  if (req.method === 'POST' && url.pathname === '/api/place-records') {
-    if (!paid) throw new ApiError(402, 'subscription required')
-    const body = JSON.parse(await readBody(req)) as { macChecks?: unknown }
-    const macChecks = acceptedMacChecks(body.macChecks)
-    if (body.macChecks != null && !macChecks) throw new ApiError(400, 'mac checks are invalid')
-    send(res, 200, { records: await writePlaceRecords(store, { userId: dataUser, macChecks, manual: true }) })
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/ask') {

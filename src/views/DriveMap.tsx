@@ -548,6 +548,17 @@ export const DriveMap = memo(function DriveMap({
   const pins = useRef<MapPin[]>([])
   const stablePins = useRef(new Map<string, MapPin>())
   const spreadCache = useRef<{ key: string; spots: { id: string; lat: number; lon: number }[] } | null>(null)
+  const pinCache = useRef<{
+    key: string
+    map: object
+    roomsByAp: object
+    businesses: object
+    sites: object
+    nameFor: typeof nameFor
+    nameForGroup: typeof nameForGroup
+    mobilityById: object
+    pins: WantedPin[]
+  } | null>(null)
   const deviceLayer = useRef<L.LayerGroup | null>(null)
   const contextLayer = useRef<L.LayerGroup | null>(null)
   const deviceMark = useRef<L.CircleMarker | null>(null)
@@ -586,6 +597,9 @@ export const DriveMap = memo(function DriveMap({
           : null,
     }
   }, [map, history])
+  const originKey = deviceFix ? `${Math.round(deviceFix.lat * 1e5)}:${Math.round(deviceFix.lon * 1e5)}` : ''
+  const originRef = useRef(deviceFix)
+  originRef.current = deviceFix
   const roomsByAp = useMemo(() => {
     const byAp = new Map<string, MapState['rooms']>()
     if (!map) return byAp
@@ -597,16 +611,18 @@ export const DriveMap = memo(function DriveMap({
     return byAp
   }, [map])
   const labels = useMemo(() => sceneLabels(history), [history])
-  const liveWifi = useMemo(() => {
+  const liveWifiKey = useMemo(() => {
     const latest = history.at(-1)
     if (!latest) return null
-    return new Set(latest.networks.map((network) => network.bssid.toLowerCase()))
+    return latest.networks.map((network) => network.bssid.toLowerCase()).sort().join('\0')
   }, [history])
-  const liveBle = useMemo(() => {
+  const liveBleKey = useMemo(() => {
     const latest = history.at(-1)
     if (!latest) return null
-    return new Set(latest.devices.map((device) => device.address.toLowerCase()))
+    return latest.devices.map((device) => device.address.toLowerCase()).sort().join('\0')
   }, [history])
+  const liveWifi = useMemo(() => (liveWifiKey == null ? null : new Set(liveWifiKey ? liveWifiKey.split('\0') : [])), [liveWifiKey])
+  const liveBle = useMemo(() => (liveBleKey == null ? null : new Set(liveBleKey ? liveBleKey.split('\0') : [])), [liveBleKey])
   const mobilityById = useMemo(() => {
     const wifi = new Map<string, Mobility>()
     const ble = new Map<string, Mobility>()
@@ -858,8 +874,33 @@ export const DriveMap = memo(function DriveMap({
     const gps = frame.gps
     const blendOrigin = anchor && rssi != null ? blendedDevice({ lat: anchor.lat, lon: anchor.lon }, gps, rssi) : null
     const shown = blendOrigin ?? activeDevice(frame.phone, anchor, frame.history)
+    const pinKey = [
+      originKey,
+      liveWifiKey ?? '',
+      liveBleKey ?? '',
+      [...kinds].sort().join(','),
+      [...hidden].sort().join(','),
+      [...motion].sort().join(','),
+      showQuiet ? '1' : '0',
+      showReach ? '1' : '0',
+      siteId ?? '',
+    ].join('|')
+    const cachedPins = pinCache.current
+    const pinHit = cachedPins != null
+      && cachedPins.key === pinKey
+      && cachedPins.map === map
+      && cachedPins.roomsByAp === roomsByAp
+      && cachedPins.businesses === businesses
+      && cachedPins.sites === sites
+      && cachedPins.nameFor === nameFor
+      && cachedPins.nameForGroup === nameForGroup
+      && cachedPins.mobilityById === mobilityById
+    let wanted: WantedPin[]
+    if (pinHit) {
+      wanted = cachedPins.pins
+    } else {
     const roomKeys = new Set<string>()
-    const wanted: WantedPin[] = []
+    wanted = []
     if (map.anchor?.deviceLat != null && map.anchor.deviceLon != null && (!shown || haversineMeters(shown.lat, shown.lon, map.anchor.deviceLat, map.anchor.deviceLon) > 3)) {
       const lat = map.anchor.deviceLat
       const lon = map.anchor.deviceLon
@@ -1112,6 +1153,18 @@ export const DriveMap = memo(function DriveMap({
       if (!spot) continue
       pin.lat = spot.lat
       pin.lon = spot.lon
+    }
+    pinCache.current = {
+      key: pinKey,
+      map,
+      roomsByAp,
+      businesses,
+      sites,
+      nameFor,
+      nameForGroup,
+      mobilityById,
+      pins: wanted,
+    }
     }
     const drift = pinDrift(stablePins.current, wanted)
     if (!drift.same) syncRadioPins(mapView, group, stablePins.current, wanted, pickedRef.current, drift.dirty)

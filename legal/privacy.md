@@ -1,7 +1,7 @@
 # Privacy Policy
 
 Last updated: 5 December 2026
-Version: 2026-12-05.4
+Version: 2026-12-05.5
 
 This policy explains what Observer.to stores, who can see it, and how to delete it. It covers the Mac app, the Android app, the website, and the account API. Read it with the Terms of Service. You must accept the current version of both before an app opens your data or the website shows stored data.
 
@@ -47,7 +47,7 @@ A named site stores the name you give it, the radius or walk boundary, the SSIDs
 
 A disposition stores a status and an optional note on an access point, a Bluetooth advertiser, a tower, a site event, or an owned-network host. It can also store a model, a firmware version, an assignee name, and a due date that you type.
 
-Each built review is stored on your account so the Changes tab can reopen it. The email of the latest review is sent only for an active plan. An active plan also sends an immediate email for a critical site finding: a claimed network heard as open or WEP, your claimed name on a BSSID you did not claim, or a claimed BSSID on a different channel. The Android app and the Mac app show a notification on the device that uploaded the scan when that scan opens an evil twin, and when a new Bluetooth advertiser is heard at the site. A new advertiser is a named advertiser, or an unnamed advertiser with a public address, that was not heard on an earlier walk and is heard again on a later sweep of the current walk. The notification uses the advertised name when there is one, and it does not include the address. The device creates that notification from the upload response. Observer.to does not use a push service for it.
+Each built review is stored on your account for the weekly mail. The email of the latest review is sent only for an active plan. An active plan also sends an immediate email for a critical site finding: a claimed network heard as open or WEP, your claimed name on a BSSID you did not claim, or a claimed BSSID on a different channel. The Android app and the Mac app show a notification on the device that uploaded the scan when that scan opens an evil twin, and when a new Bluetooth advertiser is heard at the site. A new advertiser is a named advertiser, or an unnamed advertiser with a public address, that was not heard on an earlier walk and is heard again on a later sweep of the current walk. The notification uses the advertised name when there is one, and it does not include the address. The device creates that notification from the upload response. Observer.to does not use a push service for it.
 
 A paid question is stored with the answer and the excerpt lines that were sent to the assistant.
 
@@ -96,7 +96,7 @@ These processors receive only what they need:
 - Resend, or the server log when email is not configured, receives your email address and the message text for sign-in, weekly reviews, workspace invites, and immediate critical site alerts.
 - A destination you configure, such as Slack, Microsoft Teams, PagerDuty, or a signed webhook, receives the finding text: the site, the finding kind, the SSID, the BSSID, and the time. Observer.to stores that destination so it can deliver the finding. A generic webhook secret is shown once.
 - Stripe receives the billing details required to charge the monthly plan and to open the customer portal.
-- DeepSeek receives a question you submit and a bounded excerpt of your own rows for that question, when the assistant is enabled. The same key writes the place record from a fact sheet of your own findings: names, security labels, hours already computed, and public support status. The same key may receive the street, city, state, and ZIP of a site, without the apartment number, to list public businesses. It does not receive the apartment number, heard device names, or hardware addresses for that lookup. It does not receive host-scan paths, launch-agent lists, full hardware addresses, coordinates, another account's rows, your password (there is none), or a database login. Observer.to does not send the assistant your email address.
+- DeepSeek receives a question you submit and a bounded excerpt of your own rows for that question, when the assistant is enabled. The same key may receive the street, city, state, and ZIP of a site, without the apartment number, to list public businesses. It does not receive the apartment number, heard device names, or hardware addresses for that lookup. It does not receive host-scan paths, launch-agent lists, full hardware addresses, coordinates, another account's rows, your password (there is none), or a database login. Observer.to does not send the assistant your email address.
 - Nominatim and Open-Meteo receive coordinates from a place your account is already recording, so the server can attach an address, elevation, country, region, locality, or postal code.
 - Overpass, the OpenStreetMap map database, receives those coordinates to list a building outline, nearby roads, and named nearby places.
 
@@ -106,9 +106,9 @@ Observer.to does not let customers query across accounts. Place search, exports,
 
 The assistant is part of the paid plan. A question is about your own Wi-Fi places, Bluetooth places, towers, enrichment, and owned-network inventory. The server loads a limited excerpt of those rows and asks DeepSeek to answer from that excerpt. If the excerpt does not contain the answer, the reply should say so. The assistant is not a source of records about other people, and it is not a substitute for your own judgment.
 
-If the DeepSeek key is not configured, questions are unavailable and the place record is still written from the fact sheet, with the prose marked unavailable. That does not open the rest of the account to anyone else.
+If the DeepSeek key is not configured, questions are unavailable. That does not open the rest of the account to anyone else.
 
-The place record is the one-page markdown for a site, plus the log of how that page was written. Writing it is part of the paid plan. Reading a record that was already stored does not require the plan to still be active. Open checklist counts from this Mac are included only after you opt in. Paths, plists, and process lists stay on the Mac.
+The product no longer writes a place-record page. Pages already stored stay for the retention window below and are not shown. Open checklist counts from this Mac are not uploaded. Paths, plists, and process lists stay on the Mac.
 
 ## 8. How long information is kept
 
@@ -120,7 +120,7 @@ Server logs may keep operational errors for as long as the host keeps process lo
 
 ## 9. Deletion and access
 
-The app has no control that deletes the whole catalog at once. You can delete one drive, one Wi-Fi radio, or one Bluetooth advertiser, and you can revoke a session. Records under a preservation hold stay until the hold ends. A hold does not name an agency. You can export a CSV of your beacon catalog while you are signed in. On Pro you can also download a markdown report of the catalog, the PCI DSS 11.2.1 PDF and markdown report of one site, a markdown or CSV file of one stored review, the place record and its log, and a zip archive of the finding log, every retained sweep hearing, and the current findings. A read API token is stored as a hash, shown once, and can be revoked. The review file and the findings archive include the time they were built and your email. Each file is a download, not a link someone else can open. Observer.to does not send the archive to an agency.
+The app has no control that deletes the whole catalog at once. You can delete one drive, one Wi-Fi radio, or one Bluetooth advertiser, and you can revoke a session. Records under a preservation hold stay until the hold ends. A hold does not name an agency. You can export a CSV of your beacon catalog while you are signed in. On Pro you can also download a markdown report of the catalog, the PCI DSS 11.2.1 PDF and markdown report of one site, a markdown or CSV file of one stored review, and a zip archive of the finding log, every retained sweep hearing, and the current findings. A read API token is stored as a hash, shown once, and can be revoked. The review file and the findings archive include the time they were built and your email. Each file is a download, not a link someone else can open. Observer.to does not send the archive to an agency.
 
 You may ask for a copy of the email and acceptance record associated with your account by using the contact below.
 
@@ -136,7 +136,7 @@ No method of storage is perfect. You should protect the devices where the local 
 
 The website and apps store the session token in local storage on the device while you are signed in. That token is what proves the session. The server also stores a session row so you can revoke that device, and so the session can end when the app or the last tab is gone. Observer.to does not use a third-party advertising cookie. A dismissed upgrade note may be stored on the device so the banner stays closed. Custom names may remain in local storage until the account copy replaces them.
 
-The analytics tracker does not set a cookie. It records the browser, operating system, device, screen, language, country, region, city, referrer, session length, the page or tab, Core Web Vitals, and JavaScript errors. Query strings and URL fragments are removed before they are stored, so a magic-link token or an invite is not kept. A homepage demo embedded in the marketing page is not recorded as a second visit.
+The analytics tracker does not set a cookie. It records the browser, operating system, device, screen, language, country, region, city, referrer, session length, the page or tab, Core Web Vitals, and JavaScript errors. Query strings and URL fragments are removed before they are stored, so a magic-link token or an invite is not kept. An embed view is not recorded as a visit.
 
 After you accept the current Terms and Privacy Policy, a signed-in session carries an internal account id and category choices only: plan, client (web, Mac, or Android), workspace role, primary use, industry, company size, whose places, and how many places. Names, email, date of birth, title, company, website, LinkedIn, X, the written plan, radio identifiers, site names, coordinates, and question text are not sent there. The analytics dashboard is limited to the three operating accounts.
 

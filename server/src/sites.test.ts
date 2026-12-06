@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {
+  groupByNetworkName,
   joinedSiteDraft,
   joinedSiteRadiusM,
   MIN_SITE_RADIUS_M,
@@ -1176,5 +1177,23 @@ function loggedBssid(index: number): string {
   const hex = index.toString(16).padStart(4, '0')
   return `02:11:${hex.slice(0, 2)}:${hex.slice(2, 4)}:00:01`
 }
+
+const grouped: HeardBeacon[] = [
+  { bssid: 'aa:bb:cc:dd:ee:01', ssid: 'Home', security: 'wpa3' },
+  { bssid: 'aa:bb:cc:dd:ee:02', ssid: 'Home', security: 'wpa2' },
+  { bssid: 'aa:bb:cc:dd:ee:03', ssid: 'Cafe', security: 'open' },
+  { bssid: 'aa:bb:cc:dd:ee:06', ssid: 'Cafe', security: 'wpa2' },
+  { bssid: 'aa:bb:cc:dd:ee:04', ssid: '', security: 'wpa2' },
+  { bssid: 'aa:bb:cc:dd:ee:05', ssid: '', security: 'owe' },
+]
+const nameGroups = groupByNetworkName(grouped, (beacon) => beacon.security)
+assert.deepEqual(nameGroups.map((group) => group.ssid || group.items[0]?.bssid), [
+  'Cafe',
+  'aa:bb:cc:dd:ee:05',
+  'aa:bb:cc:dd:ee:04',
+  'Home',
+])
+assert.equal(nameGroups[0]?.items.length, 2)
+assert.equal(nameGroups.filter((group) => group.ssid === '').length, 2)
 
 console.log('site checks passed')

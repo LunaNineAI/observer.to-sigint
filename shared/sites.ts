@@ -275,6 +275,69 @@ export function strongestSecurity(labels: SecurityLabel[]): SecurityLabel {
   return labels.reduce((best, label) => (securityRank(label) > securityRank(best) ? label : best), labels[0] ?? 'open')
 }
 
+const WEAK_SECURITY = new Set<SecurityLabel>(['open', 'owe', 'wep'])
+
+export interface NetworkNameGroup<T> {
+  ssid: string
+  items: T[]
+}
+
+/** Group named radios by SSID. A radio with no name stays its own row. Weak security sorts first, then unnamed addresses, then WPA. */
+export function groupByNetworkName<T extends { ssid: string; bssid?: string | null }>(
+  items: readonly T[],
+  securityOf: (item: T) => SecurityLabel,
+): NetworkNameGroup<T>[] {
+  const groups = new Map<string, T[]>()
+  for (const item of items) {
+    const named = ssidKey(item.ssid)
+    const address = (item.bssid ?? '').trim().toLowerCase()
+    const key = named || `bssid:${address}`
+    const list = groups.get(key)
+    if (list) list.push(item)
+    else groups.set(key, [item])
+  }
+  const rows: NetworkNameGroup<T>[] = []
+  for (const list of groups.values()) {
+    const named = list.find((item) => ssidKey(item.ssid))
+    rows.push({ ssid: named?.ssid ?? '', items: list })
+  }
+  rows.sort((a, b) => compareNetworkGroups(a, b, securityOf))
+  return rows
+}
+
+function compareNetworkGroups<T extends { ssid: string; bssid?: string | null }>(
+  a: NetworkNameGroup<T>,
+  b: NetworkNameGroup<T>,
+  securityOf: (item: T) => SecurityLabel,
+): number {
+  const bucketDiff = networkBucket(a, securityOf) - networkBucket(b, securityOf)
+  if (bucketDiff !== 0) return bucketDiff
+  const rankDiff = weakestRank(a, securityOf) - weakestRank(b, securityOf)
+  if (rankDiff !== 0) return rankDiff
+  return networkLabel(a).localeCompare(networkLabel(b))
+}
+
+function networkBucket<T extends { ssid: string }>(
+  group: NetworkNameGroup<T>,
+  securityOf: (item: T) => SecurityLabel,
+): number {
+  if (group.items.some((item) => WEAK_SECURITY.has(securityOf(item)))) return 0
+  if (!ssidKey(group.ssid)) return 1
+  return 2
+}
+
+function weakestRank<T>(group: NetworkNameGroup<T>, securityOf: (item: T) => SecurityLabel): number {
+  let rank = securityRank('enterprise')
+  for (const item of group.items) rank = Math.min(rank, securityRank(securityOf(item)))
+  return rank
+}
+
+function networkLabel<T extends { ssid: string; bssid?: string | null }>(group: NetworkNameGroup<T>): string {
+  const named = ssidKey(group.ssid)
+  if (named) return named
+  return (group.items[0]?.bssid ?? '').trim().toLowerCase()
+}
+
 export function baselineFor(claims: SiteClaim[], ssid: string): SecurityLabel | null {
   const key = ssidKey(ssid)
   if (!key) return null

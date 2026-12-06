@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { errorText, logError } from '../../shared/outputLog'
 import { useLoggedError } from '../OutputLog'
 import { accessPointByBssid } from '../../shared/accessPoints'
@@ -10,12 +10,14 @@ import {
   asSiteDraft,
   baselineFor,
   boundaryLabel,
+  groupByNetworkName,
   parseSiteFloor,
   securityChangeText,
   siteAddressLabel,
   siteDiff,
   ssidKey,
   strongestSecurity,
+  type NetworkNameGroup,
   walkBoundary,
   walkDue,
   walkIntervalDays,
@@ -43,6 +45,8 @@ import { DispositionControl } from '../DispositionControl'
 import { sessionToken } from '../session'
 import { Wardrive } from '../native/drive'
 import { useScrollToSearch } from '../searchFocus'
+import type { SecurityLabel } from '../../shared/types'
+import { WindowedList } from '../WindowedList'
 import type { AccessPoint, Fix } from '../types'
 import { readSitesPref, writeSitesFilter } from '../viewPrefs'
 import { OccupancyView } from './OccupancyView'
@@ -306,7 +310,10 @@ function SiteDetail({
   driveRunning?: boolean
 }) {
   const system = useUnitSystem()
-  const diff = siteDiff(site)
+  const diff = useMemo(() => siteDiff(site), [site])
+  const [radioQuery, setRadioQuery] = useState('')
+  const [securities, setSecurities] = useState<Set<SecurityLabel>>(() => new Set(SECURITY_LABELS))
+  const [openRadios, setOpenRadios] = useState<Set<string>>(() => new Set())
   const [claims, setClaims] = useState<SiteClaim[]>(site.claims)
   const [advertiserClaims, setAdvertiserClaims] = useState<AdvertiserClaim[]>(site.advertiserClaims ?? [])
   const [walks, setWalks] = useState<SiteWalk[]>(() => (readOnly && site.lastWalk ? [site.lastWalk] : []))
@@ -324,6 +331,9 @@ function SiteDetail({
     setEveryDays(String(walkIntervalDays(site)))
     setFloorText(site.floor == null ? '' : String(site.floor))
     setShowExpected(false)
+    setRadioQuery('')
+    setSecurities(new Set(SECURITY_LABELS))
+    setOpenRadios(new Set())
   }, [site])
   useEffect(() => {
     setConfirming(false)
@@ -346,7 +356,56 @@ function SiteDetail({
   }, [readOnly, site.id, site.lastWalk])
   const heard = site.lastWalk?.heard ?? []
   const heardAdvertisers = (site.lastWalk?.heardDevices ?? []).filter((device) => device.name)
-  const groups = groupHeard(heard)
+  const filteredHeard = useMemo(
+    () => filterBeacons(heard, radioQuery, securities),
+    [heard, radioQuery, securities],
+  )
+  const claimGroups = useMemo(
+    () => groupByNetworkName(filteredHeard, (beacon) => beacon.security),
+    [filteredHeard],
+  )
+  const notListedGroups = useMemo(
+    () => groupByNetworkName(filterBeacons(diff.heardNotListed, radioQuery, securities), (beacon) => beacon.security),
+    [diff.heardNotListed, radioQuery, securities],
+  )
+  const missingGroups = useMemo(
+    () => groupByNetworkName(
+      diff.expectedMissing.filter((claim) => securities.has(claim.baseline) && radioNeedle(radioQuery, claim.ssid, claim.bssid)),
+      (claim) => claim.baseline,
+    ),
+    [diff.expectedMissing, radioQuery, securities],
+  )
+  const weaker = useMemo(
+    () => diff.securityChanges.filter((change) => securities.has(change.beacon.security) && radioNeedle(radioQuery, change.beacon.ssid, change.beacon.bssid)),
+    [diff.securityChanges, radioQuery, securities],
+  )
+  const heardCounts = useMemo(() => securityCounts(heard), [heard])
+  function toggleSecurity(label: SecurityLabel) {
+    setSecurities((current) => {
+      const next = new Set(current)
+      if (next.has(label)) next.delete(label)
+      else next.add(label)
+      return next
+    })
+  }
+  function toggleOpen(key: string) {
+    setOpenRadios((current) => {
+      const next = new Set(current)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }
+  useEffect(() => {
+    if (!focusId) return
+    const match = claimGroups.find((group) => group.items.some((beacon) => (
+      claimSearchId(site.id, beacon.bssid, beacon.ssid) === focusId
+      || (ssidKey(group.ssid) !== '' && claimSearchId(site.id, null, group.ssid) === focusId)
+    )))
+    if (!match) return
+    const key = `claim:${networkKey(match)}`
+    setOpenRadios((current) => current.has(key) ? current : new Set(current).add(key))
+  }, [focusId, claimGroups, site.id])
 
   function advertiserClaimed(device: HeardAdvertiser): boolean {
     const name = device.name?.trim().toLowerCase()
@@ -395,15 +454,18 @@ function SiteDetail({
     })
   }
 
-  function setBaseline(ssid: string, baseline: SiteClaim['baseline']) {
-    const key = ssidKey(ssid)
-    setClaims((current) => current.map((claim) => ssidKey(claim.ssid) === key ? { ...claim, baseline } : claim))
-  }
-
-  function setClosure(ssid: string, closureClass: SiteClaim['closureClass'] | '') {
+  function setBaseline(ssid: string, baseline: SiteClaim['baseline'], bssid?: string | null) {
     const key = ssidKey(ssid)
     setClaims((current) => current.map((claim) => {
-      if (ssidKey(claim.ssid) !== key) return claim
+      if (key) return ssidKey(claim.ssid) === key ? { ...claim, baseline } : claim
+      return claim.bssid === bssid ? { ...claim, baseline } : claim
+    }))
+  }
+
+  function setClosure(ssid: string, closureClass: SiteClaim['closureClass'] | '', bssid?: string | null) {
+    const key = ssidKey(ssid)
+    setClaims((current) => current.map((claim) => {
+      if (key ? ssidKey(claim.ssid) !== key : claim.bssid !== bssid) return claim
       if (!closureClass) {
         const next = { ...claim }
         delete next.closureClass
@@ -574,47 +636,92 @@ function SiteDetail({
       {!readOnly && <AlarmHours siteId={site.id} />}
       <section className="review-section">
         <h3>Now</h3>
+        <ul className="summary-counts">
+          <li>{heard.length} heard</li>
+          <li>{diff.heardNotListed.length} not on the list</li>
+          <li>{diff.securityChanges.length} weaker</li>
+        </ul>
+        <RadioFilter
+          query={radioQuery}
+          securities={securities}
+          counts={heardCounts}
+          onQuery={setRadioQuery}
+          onToggle={toggleSecurity}
+          onAll={() => setSecurities(new Set(SECURITY_LABELS))}
+        />
         {diff.heardNotListed.length === 0 && diff.expectedMissing.length === 0 && diff.securityChanges.length === 0 && (
           <p className="empty">{site.lastWalk ? 'No differences on the last walk.' : 'No walk yet.'}</p>
         )}
         {diff.heardNotListed.length > 0 && (
           <>
             <h3>Heard and not on the list</h3>
-            <ul className="activity-list">
-              {diff.heardNotListed.map((beacon) => (
-                <ActivityRow
-                  key={beacon.bssid}
-                  text={beacon.ssid || beacon.bssid}
-                  chip={beacon.security}
-                  details={<RowDisposition beacon={beacon} points={points} dispositions={dispositions} onDisposition={onDisposition} />}
-                />
-              ))}
-            </ul>
+            {notListedGroups.length === 0 ? <p className="empty">No radios match this filter.</p> : (
+              <WindowedList
+                items={notListedGroups}
+                estimateSize={44}
+                getKey={(group) => networkKey(group)}
+                focusId={focusId}
+                matchesFocus={(group, id) => group.items.some((beacon) => claimSearchId(site.id, beacon.bssid, beacon.ssid) === id)}
+                renderItem={(group) => (
+                  <BeaconGroup
+                    group={group}
+                    open={openRadios.has(`heard:${networkKey(group)}`)}
+                    onToggle={() => toggleOpen(`heard:${networkKey(group)}`)}
+                    body={group.items.map((beacon) => (
+                      <ActivityRow
+                        key={beacon.bssid}
+                        text={beacon.bssid}
+                        chip={beacon.security}
+                        details={<RowDisposition beacon={beacon} points={points} dispositions={dispositions} onDisposition={onDisposition} />}
+                      />
+                    ))}
+                  />
+                )}
+              />
+            )}
           </>
         )}
         {diff.expectedMissing.length > 0 && (
           <>
             <h3>Expected and missing</h3>
-            <ul className="activity-list">
-              {diff.expectedMissing.map((claim) => (
-                <ActivityRow key={claim.bssid ?? claim.ssid} text={claim.ssid || claim.bssid || 'Claimed radio'} />
-              ))}
-            </ul>
+            {missingGroups.length === 0 ? <p className="empty">No radios match this filter.</p> : (
+              <WindowedList
+                items={missingGroups}
+                estimateSize={44}
+                getKey={(group) => networkKey(group)}
+                renderItem={(group) => (
+                  <BeaconGroup
+                    group={group}
+                    chip={strongestSecurity(group.items.map((claim) => claim.baseline))}
+                    open={openRadios.has(`missing:${networkKey(group)}`)}
+                    onToggle={() => toggleOpen(`missing:${networkKey(group)}`)}
+                    body={group.items.map((claim) => (
+                      <ActivityRow key={claim.bssid ?? claim.ssid} text={claim.bssid || claim.ssid || 'Claimed radio'} chip={claim.baseline} />
+                    ))}
+                  />
+                )}
+              />
+            )}
           </>
         )}
         {diff.securityChanges.length > 0 && (
           <>
             <h3>Weaker security</h3>
-            <ul className="activity-list">
-              {diff.securityChanges.map((change) => (
-                <ActivityRow
-                  key={`security-${change.beacon.bssid}`}
-                  text={securityChangeText(change)}
-                  critical
-                  details={<RowDisposition beacon={change.beacon} points={points} dispositions={dispositions} onDisposition={onDisposition} />}
-                />
-              ))}
-            </ul>
+            {weaker.length === 0 ? <p className="empty">No radios match this filter.</p> : (
+              <WindowedList
+                items={weaker}
+                estimateSize={44}
+                getKey={(change) => change.beacon.bssid}
+                renderItem={(change) => (
+                  <ActivityRow
+                    text={securityChangeText(change)}
+                    chip={change.beacon.security}
+                    critical
+                    details={<RowDisposition beacon={change.beacon} points={points} dispositions={dispositions} onDisposition={onDisposition} />}
+                  />
+                )}
+              />
+            )}
           </>
         )}
         {diff.heardAndExpected.length > 0 && (
@@ -623,11 +730,14 @@ function SiteDetail({
               {diff.heardAndExpected.length} claimed radio{diff.heardAndExpected.length === 1 ? '' : 's'} heard
             </button>
             {showExpected && (
-              <ul className="activity-list">
-                {diff.heardAndExpected.map((beacon) => (
-                  <ActivityRow key={beacon.bssid} text={`${beacon.ssid || beacon.bssid} (${beacon.security})`} />
-                ))}
-              </ul>
+              <WindowedList
+                items={diff.heardAndExpected}
+                estimateSize={44}
+                getKey={(beacon) => beacon.bssid}
+                renderItem={(beacon) => (
+                  <ActivityRow text={`${beacon.ssid || beacon.bssid} (${beacon.security})`} chip={beacon.security} />
+                )}
+              />
             )}
           </>
         )}
@@ -663,51 +773,78 @@ function SiteDetail({
       <h3>Claims</h3>
       <p className="owned-help">Claiming a BSSID arms evil-twin, channel, and fingerprint checks for that radio. The fingerprint is the security label, capability text, and vendor OUIs heard when you claim it.</p>
       {heard.length === 0 && <p className="empty">Walk this site to hear beacons, then claim the ones you are responsible for.</p>}
-      {groups.map((group) => {
-        const baseline = baselineFor(claims, group.ssid) ?? strongestSecurity(group.beacons.map((beacon) => beacon.security))
-        const nameClaimed = claims.some((claim) => !claim.bssid && ssidKey(claim.ssid) === ssidKey(group.ssid))
-        return (
-          <div key={group.ssid || group.beacons[0].bssid} className="claim-group">
-            <div className="actions">
-              <strong>{group.ssid || 'Hidden network'}</strong>
-              <label>
-                Baseline
-                <select aria-label={`Baseline for ${group.ssid || 'hidden network'}`} value={baseline} disabled={readOnly} onChange={(event) => setBaseline(group.ssid, event.target.value as SiteClaim['baseline'])}>
-                  {SECURITY_LABELS.map((label) => <option key={label} value={label}>{label}</option>)}
-                </select>
-              </label>
-              {group.ssid && (
-                <label data-search-id={claimSearchId(site.id, null, group.ssid)}>
-                  <input type="checkbox" checked={nameClaimed} disabled={readOnly} onChange={() => toggleName(group.ssid, baseline)} />
-                  Expect this name
-                </label>
-              )}
-              {(nameClaimed || group.beacons.some((beacon) => claimedBssid(beacon.bssid))) && (
-                <label>
-                  Closure
-                  <select
-                    aria-label={`Closure for ${group.ssid || 'hidden network'}`}
-                    value={claims.find((claim) => ssidKey(claim.ssid) === ssidKey(group.ssid))?.closureClass ?? ''}
-                    disabled={readOnly}
-                    onChange={(event) => setClosure(group.ssid, event.target.value as SiteClaim['closureClass'] | '')}
-                  >
-                    <option value="">Inferred</option>
-                    <option value="vendor_update">Vendor update</option>
-                    <option value="isolate">Isolate or replace</option>
-                    <option value="mac_setting">This Mac&apos;s settings</option>
-                  </select>
-                </label>
-              )}
-            </div>
-            {group.beacons.map((beacon) => (
-              <label key={beacon.bssid} data-search-id={claimSearchId(site.id, beacon.bssid, beacon.ssid)}>
-                <input type="checkbox" checked={claimedBssid(beacon.bssid)} disabled={readOnly} onChange={() => toggleBssid(beacon, baseline)} />
-                {beacon.bssid} ({beacon.security})
-              </label>
-            ))}
-          </div>
-        )
-      })}
+      {heard.length > 0 && (
+        <RadioFilter
+          query={radioQuery}
+          securities={securities}
+          counts={heardCounts}
+          onQuery={setRadioQuery}
+          onToggle={toggleSecurity}
+          onAll={() => setSecurities(new Set(SECURITY_LABELS))}
+        />
+      )}
+      {heard.length > 0 && claimGroups.length === 0 && <p className="empty">No radios match this filter.</p>}
+      {claimGroups.length > 0 && (
+        <WindowedList
+          items={claimGroups}
+          estimateSize={72}
+          getKey={(group) => networkKey(group)}
+          focusId={focusId}
+          matchesFocus={(group, id) => group.items.some((beacon) => claimSearchId(site.id, beacon.bssid, beacon.ssid) === id) || (ssidKey(group.ssid) !== '' && claimSearchId(site.id, null, group.ssid) === id)}
+          renderItem={(group) => {
+            const address = group.items.length === 1 ? group.items[0]?.bssid : null
+            const baseline = baselineFor(claims, group.ssid) ?? strongestSecurity(group.items.map((beacon) => beacon.security))
+            const nameClaimed = ssidKey(group.ssid) !== '' && claims.some((claim) => !claim.bssid && ssidKey(claim.ssid) === ssidKey(group.ssid))
+            const key = networkKey(group)
+            const open = openRadios.has(`claim:${key}`)
+            return (
+              <div className="claim-group">
+                <div className="actions">
+                  <button type="button" className="activity-toggle" aria-expanded={open} onClick={() => toggleOpen(`claim:${key}`)}>
+                    <strong>{group.ssid || group.items[0]?.bssid || 'Hidden network'}</strong>
+                    <span className="group-count">{group.items.length}</span>
+                    <span className="activity-chip">{strongestSecurity(group.items.map((beacon) => beacon.security))}</span>
+                  </button>
+                  <label>
+                    Baseline
+                    <select aria-label={`Baseline for ${group.ssid || 'hidden network'}`} value={baseline} disabled={readOnly} onChange={(event) => setBaseline(group.ssid, event.target.value as SiteClaim['baseline'], address)}>
+                      {SECURITY_LABELS.map((label) => <option key={label} value={label}>{label}</option>)}
+                    </select>
+                  </label>
+                  {group.ssid && (
+                    <label data-search-id={claimSearchId(site.id, null, group.ssid)}>
+                      <input type="checkbox" checked={nameClaimed} disabled={readOnly} onChange={() => toggleName(group.ssid, baseline)} />
+                      Expect this name
+                    </label>
+                  )}
+                  {(nameClaimed || group.items.some((beacon) => claimedBssid(beacon.bssid))) && (
+                    <label>
+                      Closure
+                      <select
+                        aria-label={`Closure for ${group.ssid || 'hidden network'}`}
+                        value={claims.find((claim) => ssidKey(group.ssid) ? ssidKey(claim.ssid) === ssidKey(group.ssid) : claim.bssid === address)?.closureClass ?? ''}
+                        disabled={readOnly}
+                        onChange={(event) => setClosure(group.ssid, event.target.value as SiteClaim['closureClass'] | '', address)}
+                      >
+                        <option value="">Inferred</option>
+                        <option value="vendor_update">Vendor update</option>
+                        <option value="isolate">Isolate or replace</option>
+                        <option value="mac_setting">This Mac&apos;s settings</option>
+                      </select>
+                    </label>
+                  )}
+                </div>
+                {open && group.items.map((beacon) => (
+                  <label key={beacon.bssid} data-search-id={claimSearchId(site.id, beacon.bssid, beacon.ssid)}>
+                    <input type="checkbox" checked={claimedBssid(beacon.bssid)} disabled={readOnly} onChange={() => toggleBssid(beacon, baseline)} />
+                    {beacon.bssid} ({beacon.security})
+                  </label>
+                ))}
+              </div>
+            )
+          }}
+        />
+      )}
       {error && <p className="warn">{error}</p>}
       {(heardAdvertisers.length > 0 || advertiserClaims.length > 0) && (
         <>
@@ -785,13 +922,21 @@ function ActivityLog({
     setOpenRadio(match.bssid)
     setOpenEvent(eventKey(match))
   }, [focusId, site.id, events])
-  const shown = [...events].reverse().filter((event) => filter === 'all' || event.severity === filter)
-  const groups: { bssid: string; events: SiteEvent[] }[] = []
-  for (const event of shown) {
-    const group = groups.find((item) => item.bssid === event.bssid)
-    if (group) group.events.push(event)
-    else groups.push({ bssid: event.bssid, events: [event] })
-  }
+  const groups = useMemo(() => {
+    const order: string[] = []
+    const byBssid = new Map<string, SiteEvent[]>()
+    for (const event of [...events].reverse()) {
+      if (filter !== 'all' && event.severity !== filter) continue
+      const list = byBssid.get(event.bssid)
+      if (list) list.push(event)
+      else {
+        byBssid.set(event.bssid, [event])
+        order.push(event.bssid)
+      }
+    }
+    return order.map((bssid) => ({ bssid, events: byBssid.get(bssid) ?? [] }))
+  }, [events, filter])
+  const radioByBssid = useMemo(() => new Map((site.radios ?? []).map((radio) => [radio.bssid, radio])), [site.radios])
   return (
     <section className="review-section">
       <h3>Activity</h3>
@@ -813,16 +958,22 @@ function ActivityLog({
         <p className="empty">{filter === 'critical' ? 'No critical events.' : filter === 'review' ? 'No review events.' : 'No events.'}</p>
       )}
       {groups.length > 0 && (
-        <ul className="activity-list">
-          {groups.map((group) => {
+        <WindowedList
+          items={groups}
+          estimateSize={44}
+          getKey={(group) => group.bssid}
+          focusId={focusId}
+          matchesFocus={(group, id) => group.events.some((event) => eventSearchId(site.id, event.kind, event.bssid, event.episode) === id)}
+          renderItem={(group) => {
             const [latest, ...earlier] = group.events
-            const radio = (site.radios ?? []).find((item) => item.bssid === group.bssid)
+            if (!latest) return null
+            const radio = radioByBssid.get(group.bssid)
             const name = latest.ssid.trim() || radio?.ssid.trim() || group.bssid
             const sentence = activitySentence(name, latest.detail)
             const open = openRadio === group.bssid
             const headlineId = eventSearchId(site.id, latest.kind, latest.bssid, latest.episode)
             return (
-              <li key={group.bssid} className={latest.severity === 'critical' ? 'activity-row critical' : 'activity-row'} data-search-id={headlineId}>
+              <div className={latest.severity === 'critical' ? 'activity-row critical' : 'activity-row'} data-search-id={headlineId}>
                 <button
                   type="button"
                   className="activity-toggle"
@@ -858,10 +1009,10 @@ function ActivityLog({
                     })}
                   </div>
                 )}
-              </li>
+              </div>
             )
-          })}
-        </ul>
+          }}
+        />
       )}
     </section>
   )
@@ -928,13 +1079,91 @@ function OccupantNotes({ siteId, skip }: { siteId: string; skip: boolean }) {
   )
 }
 
-function groupHeard(heard: HeardBeacon[]): { ssid: string; beacons: HeardBeacon[] }[] {
-  const groups = new Map<string, HeardBeacon[]>()
-  for (const beacon of heard) {
-    const key = ssidKey(beacon.ssid)
-    const list = groups.get(key) ?? []
-    list.push(beacon)
-    groups.set(key, list)
-  }
-  return [...groups.entries()].map(([ssid, beacons]) => ({ ssid: beacons[0]?.ssid || ssid, beacons }))
+function networkKey(group: { ssid: string; items: { bssid?: string | null }[] }): string {
+  return ssidKey(group.ssid) || (group.items[0]?.bssid ?? 'hidden')
+}
+
+function radioNeedle(query: string, ssid: string, bssid: string | null | undefined): boolean {
+  const needle = query.trim().toLowerCase()
+  if (!needle) return true
+  return ssid.toLowerCase().includes(needle) || (bssid ?? '').toLowerCase().includes(needle)
+}
+
+function filterBeacons(beacons: HeardBeacon[], query: string, securities: Set<SecurityLabel>): HeardBeacon[] {
+  return beacons.filter((beacon) => securities.has(beacon.security) && radioNeedle(query, beacon.ssid, beacon.bssid))
+}
+
+function securityCounts(beacons: HeardBeacon[]): Map<SecurityLabel, number> {
+  const counts = new Map<SecurityLabel, number>()
+  for (const beacon of beacons) counts.set(beacon.security, (counts.get(beacon.security) ?? 0) + 1)
+  return counts
+}
+
+function RadioFilter({
+  query,
+  securities,
+  counts,
+  onQuery,
+  onToggle,
+  onAll,
+}: {
+  query: string
+  securities: Set<SecurityLabel>
+  counts: Map<SecurityLabel, number>
+  onQuery: (value: string) => void
+  onToggle: (label: SecurityLabel) => void
+  onAll: () => void
+}) {
+  const all = securities.size === SECURITY_LABELS.length
+  return (
+    <div className="datasource-bar">
+      <input
+        type="search"
+        value={query}
+        placeholder="Filter by name or address"
+        aria-label="Filter radios"
+        onChange={(event) => onQuery(event.target.value)}
+      />
+      <button type="button" className={all ? 'active' : ''} aria-pressed={all} onClick={onAll}>All</button>
+      {SECURITY_LABELS.map((label) => (
+        <button
+          key={label}
+          type="button"
+          className={securities.has(label) ? 'filter-chip active' : 'filter-chip'}
+          aria-pressed={securities.has(label)}
+          onClick={() => onToggle(label)}
+        >
+          {label}
+          <span>{counts.get(label) ?? 0}</span>
+        </button>
+      ))}
+    </div>
+  )
+}
+
+function BeaconGroup({
+  group,
+  chip,
+  open,
+  onToggle,
+  body,
+}: {
+  group: NetworkNameGroup<{ ssid: string; bssid?: string | null; security?: SecurityLabel }>
+  chip?: SecurityLabel
+  open: boolean
+  onToggle: () => void
+  body: ReactNode
+}) {
+  const label = group.ssid || group.items[0]?.bssid || 'Hidden network'
+  const shown = chip ?? ('security' in (group.items[0] ?? {}) ? strongestSecurity(group.items.flatMap((item) => item.security ? [item.security] : [])) : 'open')
+  return (
+    <div className="activity-row">
+      <button type="button" className="activity-toggle" aria-expanded={open} onClick={onToggle}>
+        <span className="activity-text">{label}</span>
+        <span className="group-count">{group.items.length}</span>
+        <span className="activity-chip">{shown}</span>
+      </button>
+      {open && <div className="activity-details">{body}</div>}
+    </div>
+  )
 }

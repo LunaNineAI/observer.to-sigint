@@ -1,4 +1,5 @@
 import { signalOrientation, type NearbyBusiness } from '../../shared/nearbyBusiness'
+import { WindowedList } from '../WindowedList'
 import { formatFixedLength } from '../../shared/units'
 import { useUnitSystem } from '../unitSystem'
 import { postalLabel } from '../../shared/postal'
@@ -31,8 +32,13 @@ export function OpenList({
   return (
     <div className="panel">
       <SignalLegend />
-      <ul className="open-list">
-        {rows.map((row) => {
+      <WindowedList
+        items={rows}
+        estimateSize={180}
+        getKey={(row) => openRowId(row)}
+        focusId={focusId}
+        matchesFocus={(row, id) => openRowId(row) === id}
+        renderItem={(row) => {
           const id = openRowId(row)
           const orientation = signalOrientation({
             wifi: row.bssids.map((bssid) => ({ bssid, ssid: row.ssid, hidden: row.hidden })),
@@ -41,7 +47,7 @@ export function OpenList({
           const signals: SignalRow[] = [{ kind: 'wifi', title: row.label, detail: `${row.bestRssi} dBm · ${row.bssidCount} radio${row.bssidCount === 1 ? '' : 's'}` }]
           if (row.lat != null && row.lon != null) signals.push({ kind: 'gps', title: 'Fix', detail: `${row.lat.toFixed(5)}, ${row.lon.toFixed(5)}` })
           return (
-            <li key={id} data-search-id={id}>
+            <div className="open-card" data-search-id={id}>
               <SignalStack
                 id={id}
                 fallback={row.label}
@@ -59,10 +65,10 @@ export function OpenList({
               {row.lat != null && row.lon != null && (
                 <button type="button" onClick={() => onShow({ ...row, label: nameFor(id, row.label) })}>Show on map</button>
               )}
-            </li>
+            </div>
           )
-        })}
-      </ul>
+        }}
+      />
     </div>
   )
 }

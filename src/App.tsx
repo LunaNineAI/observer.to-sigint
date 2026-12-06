@@ -31,8 +31,6 @@ import { FieldView } from './views/FieldView'
 import { LogView } from './views/LogView'
 import { OpenList } from './views/OpenList'
 import { SitesView } from './views/SitesView'
-import { ChangesView } from './views/ChangesView'
-import { RecordView } from './views/RecordView'
 import { ProbesView } from './views/ProbesView'
 import { ProbeWatch } from './ProbeWatch'
 import { SiteLaunch } from './views/SiteLaunch'
@@ -46,7 +44,7 @@ import { unsetAnchor, type StoredAnchor } from '../shared/anchor'
 import { writeMapCamera } from './viewPrefs'
 import type { SubnetCatalog } from '../shared/ownedNetwork'
 
-type Tab = SearchTab | 'record' | 'probes'
+type Tab = SearchTab | 'probes'
 
 const TABS: { id: SearchTab; label: string }[] = [
   { id: 'range', label: 'In range' },
@@ -54,7 +52,6 @@ const TABS: { id: SearchTab; label: string }[] = [
   { id: 'open', label: 'Open' },
   { id: 'log', label: 'Log' },
   { id: 'sites', label: 'Sites' },
-  { id: 'changes', label: 'Changes' },
 ]
 
 const WEB_SEARCH_TABS: SearchTab[] = TABS.map((item) => item.id)
@@ -150,7 +147,6 @@ export function App() {
   const macApp = onMacApp()
   const tabs: { id: Tab; label: string }[] = [
     ...TABS,
-    { id: 'record', label: 'Record' },
     { id: 'probes', label: 'Probes' },
     ...(macApp ? [{ id: 'mac' as const, label: 'This Mac' }] : []),
   ]
@@ -1156,26 +1152,6 @@ export function App() {
           <HostScan focusId={focusId} />
           <MacSecurity focusId={focusId} />
         </>
-      )}
-      {tab === 'changes' && (
-        <ChangesView
-          focusId={focusId}
-          revision={syncedCount}
-          dispositions={dispositions}
-          onDisposition={saveDisposition}
-          siteId={preferredSiteId}
-        />
-      )}
-      {tab === 'record' && (
-        <RecordView
-          account={account}
-          paid={paidAccount(account)}
-          sites={viewSites}
-          macApp={macApp}
-          onOpenMac={() => setTab('mac')}
-          lockedSiteId={sessionSite?.id ?? null}
-          intrusion={probeOn}
-        />
       )}
       {tab === 'probes' && (
         <ProbesView

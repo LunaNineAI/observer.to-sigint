@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useState } from 'react'
+import { WindowedList } from '../WindowedList'
 import { catalogBundleCsv } from '../../shared/csv'
 import { catalogForensicsMarkdown } from '../../shared/forensics'
 import { enrichmentSearchText } from '../../shared/enrichment'
@@ -108,6 +109,13 @@ export const LogView = memo(function LogView({
     }
     return map
   }, [rotations])
+  const networkByBssid = useMemo(() => new Map(networks.map((network) => [network.bssid, network])), [networks])
+  const deviceByAddress = useMemo(() => new Map(devices.map((device) => [device.address, device])), [devices])
+  const dispositionByKey = useMemo(() => {
+    const map = new Map<string, Disposition>()
+    for (const item of dispositions) map.set(`${item.kind}:${item.id}`, item)
+    return map
+  }, [dispositions])
   const sources = useMemo(
     () => stackSignals({ networks, devices, cells, movers, phone, accessPoints, advertisers, system }),
     [networks, devices, cells, movers, phone, accessPoints, advertisers, system],
@@ -334,8 +342,13 @@ export const LogView = memo(function LogView({
           <p className="empty">No medium or high confidence devices in this filter.</p>
         )}
         {listed.length > 0 && (
-          <ul className="datasource-grid">
-            {listed.map((source) => {
+          <WindowedList
+            items={listed}
+            estimateSize={160}
+            getKey={(source) => source.id}
+            focusId={focusId}
+            matchesFocus={(source, id) => source.id === id}
+            renderItem={(source) => {
               const kind = source.signals.some((signal) => signal.kind === 'wifi')
                 ? 'ap'
                 : source.signals.some((signal) => signal.kind === 'bluetooth')
@@ -345,16 +358,22 @@ export const LogView = memo(function LogView({
                     : null
               const subjectId = kind === 'cell' ? source.id : hardwareId(source.id)
               const disposition = kind && subjectId
-                ? dispositions.find((item) => item.kind === kind && item.id === subjectId) ?? null
+                ? dispositionByKey.get(`${kind}:${subjectId}`) ?? null
                 : null
               const orientation = signalOrientation({
-                wifi: networks.filter((network) => source.keys.includes(network.bssid)),
-                bluetooth: devices.filter((device) => source.keys.includes(device.address)),
+                wifi: source.keys.flatMap((key) => {
+                  const network = networkByBssid.get(key)
+                  return network ? [network] : []
+                }),
+                bluetooth: source.keys.flatMap((key) => {
+                  const device = deviceByAddress.get(key)
+                  return device ? [device] : []
+                }),
                 enrichments: source.enrichments,
                 businesses,
               })
               return (
-                <li key={source.id} data-search-id={source.id}>
+                <div className="datasource-card" data-search-id={source.id}>
                   <SignalStack
                     id={source.id}
                     fallback={source.title}
@@ -381,10 +400,10 @@ export const LogView = memo(function LogView({
                   {!readOnly && kind === 'adv' && subjectId && (
                     <button type="button" className="danger" onClick={() => void api.deleteAdvertiser(subjectId).then(() => onDeleted?.())}>Delete advertiser</button>
                   )}
-                </li>
+                </div>
               )
-            })}
-          </ul>
+            }}
+          />
         )}
         {shown.length > notable.length && (
           <button type="button" className="view-more" onClick={() => setShowAllDevices((current) => !current)}>
