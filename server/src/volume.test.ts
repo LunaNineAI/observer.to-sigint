@@ -4,7 +4,7 @@ import { distanceFromRssi } from '../../shared/pathloss.js'
 import { floorCenterM } from '../../shared/signalFloor.js'
 import { compactScan, thinTrack, trackFixFrom } from '../../shared/replay.js'
 import { bearingDeg } from '../../shared/stationary.js'
-import { beyondLocalFrame, layoutVolume, radioPoint, volumePoseHolds, type VolumeLayout } from '../../shared/volume.js'
+import { beyondLocalFrame, layoutVolume, locatingSensorCount, MIN_LOCATING_SENSORS, radioPoint, volumePoseHolds, withLocatingPicture, type VolumeLayout, type VolumeRoom } from '../../shared/volume.js'
 import type { TravelSample } from '../../shared/travel.js'
 import type { ScenePing } from '../../shared/types.js'
 
@@ -440,3 +440,68 @@ assert.equal(volumePoseHolds(pose(0), pose(0.4)), true)
 assert.equal(volumePoseHolds(pose(0), pose(2)), false)
 assert.equal(volumePoseHolds(pose(0, 10), pose(0, 12)), false)
 assert.equal(volumePoseHolds(pose(0), { ...pose(0), phone: { x: 3, y: 0, z: 0 } }), false)
+
+const bodyRoom: VolumeRoom = {
+  id: 'room',
+  label: 'Room',
+  x: 0,
+  y: 0,
+  z: 0,
+  widthM: 4,
+  depthM: 4,
+  heightM: 3,
+  bearingDeg: 0,
+  floor: null,
+  enclosure: 'room',
+  marks: [
+    { id: 'walker', label: 'Walker', x: 1, y: 0, z: 0, role: 'person' },
+    { id: 'lamp', label: 'Lamp', x: 2, y: 0, z: 0, role: 'object' },
+  ],
+  walls: [],
+}
+const picture: VolumeLayout = {
+  origin: null,
+  spheres: [],
+  rooms: [bodyRoom],
+  plates: [],
+  edges: [],
+  path: [
+    { kind: 'walk', points: [{ x: 0, y: 0, z: 0 }, { x: 1, y: 0, z: 0 }] },
+    { kind: 'still', points: [{ x: 1, y: 0, z: 0 }, { x: 1.2, y: 0, z: 0 }] },
+    { kind: 'drive', points: [{ x: 0, y: 0, z: 0 }, { x: 10, y: 0, z: 0 }] },
+    { kind: 'fly', points: [{ x: 0, y: 0, z: 0 }, { x: 0, y: 20, z: 0 }] },
+  ],
+  phone: null,
+  storyM: 3,
+}
+const oneSensor = withLocatingPicture(picture, 1)
+assert.deepEqual(oneSensor.path.map((segment) => segment.kind), ['drive', 'fly'])
+assert.equal(oneSensor.rooms[0]?.marks.length, 0)
+assert.equal(oneSensor.rooms[0]?.id, 'room')
+const located = withLocatingPicture(picture, MIN_LOCATING_SENSORS)
+assert.equal(located, picture)
+assert.equal(located.path.length, 4)
+assert.equal(located.rooms[0]?.marks.length, 2)
+const now = Date.parse('2026-12-06T00:00:00.000Z')
+assert.equal(locatingSensorCount({ localSampler: true, nodes: [], now }), 1)
+assert.equal(locatingSensorCount({
+  localSampler: true,
+  now,
+  nodes: [
+    { nodeId: 1, heardAt: now - 1_000 },
+    { nodeId: 1, heardAt: now - 1_000 },
+    { nodeId: 2, heardAt: now - 7_000 },
+    { nodeId: 3, heardAt: now - 8_000 },
+    { nodeId: 4, heardAt: now - 9_000 },
+    { nodeId: 1.5, heardAt: now },
+  ],
+}), 3)
+assert.equal(locatingSensorCount({
+  localSampler: false,
+  now,
+  nodes: [
+    { nodeId: 7, heardAt: now },
+    { nodeId: 8, heardAt: now },
+    { nodeId: 9, heardAt: now },
+  ],
+}), MIN_LOCATING_SENSORS)

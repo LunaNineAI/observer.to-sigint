@@ -1,6 +1,6 @@
 {
   "name": "site",
-  "version": "0.1.72",
+  "version": "0.1.74",
   "private": true,
   "scripts": {
     "predev": "node scripts/link-dmg.mjs",

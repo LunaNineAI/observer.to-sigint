@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core'
 import { memo, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { errorText, logError } from '../../shared/outputLog'
 import cytoscape, { type Core } from 'cytoscape'
@@ -32,7 +33,7 @@ import { earliestSeen, latestSeen, quietLabel } from '../../shared/seen'
 import { currentBusinesses, uniquePlacePin } from '../../shared/nearbyBusiness'
 import { useUnitSystem } from '../unitSystem'
 import { accessPointReachM, rangeDrawPoint, separatePicture } from '../../shared/stationary'
-import { beyondLocalFrame, layoutVolume, radioPoint, volumePoseHolds, type VolumeLayout, type VolumeMarkInput, type VolumeRadio, type VolumeRoom, type VolumeRoomInput, type VolumeSphere } from '../../shared/volume'
+import { beyondLocalFrame, layoutVolume, LOCATING_SENSOR_FRESH_MS, locatingSensorCount, MIN_LOCATING_SENSORS, radioPoint, volumePoseHolds, withLocatingPicture, type VolumeLayout, type VolumeMarkInput, type VolumeRadio, type VolumeRoom, type VolumeRoomInput, type VolumeSphere } from '../../shared/volume'
 import type { TravelKind, TravelSample } from '../../shared/travel'
 import type { DeviceRecord, Mobility, MotionKind, NetworkRecord, ScenePing, SecurityLabel } from '../../shared/types'
 import { api } from '../api'
@@ -82,6 +83,67 @@ interface MoveKeys {
   back: boolean
   left: boolean
   right: boolean
+}
+
+function localSamplerPresent(): boolean {
+  if (typeof window === 'undefined') return false
+  if (window.wifiMapping) return true
+  return Capacitor.isNativePlatform()
+}
+
+function nodeIdOf(payload: unknown): number | null {
+  if (!payload || typeof payload !== 'object') return null
+  const nodeId = (payload as { nodeId?: unknown }).nodeId
+  if (typeof nodeId !== 'number' || !Number.isInteger(nodeId) || nodeId < 0 || nodeId > 255) return null
+  return nodeId
+}
+
+function useLocatingSensors(): number {
+  const [heard, setHeard] = useState<Record<number, number>>({})
+  useEffect(() => {
+    const bridge = window.wifiMapping?.occupancy
+    if (!bridge) return
+    let remove = () => undefined as void
+    let stopped = false
+    const onNode = (payload: unknown) => {
+      const nodeId = nodeIdOf(payload)
+      if (nodeId == null) return
+      const now = Date.now()
+      setHeard((current) => {
+        const at = current[nodeId]
+        if (at != null && now - at < LOCATING_SENSOR_FRESH_MS / 2) return current
+        return { ...current, [nodeId]: now }
+      })
+    }
+    void bridge.addListener('node', onNode).then((handle) => {
+      if (stopped) {
+        void handle.remove()
+        return
+      }
+      remove = () => {
+        void handle.remove()
+      }
+    })
+    const timer = window.setInterval(() => {
+      const cutoff = Date.now() - LOCATING_SENSOR_FRESH_MS
+      setHeard((current) => {
+        let changed = false
+        const next: Record<number, number> = {}
+        for (const [id, at] of Object.entries(current)) {
+          if (at >= cutoff) next[Number(id)] = at
+          else changed = true
+        }
+        return changed ? next : current
+      })
+    }, 2_000)
+    return () => {
+      stopped = true
+      remove()
+      window.clearInterval(timer)
+    }
+  }, [])
+  const nodes = Object.entries(heard).map(([nodeId, heardAt]) => ({ nodeId: Number(nodeId), heardAt }))
+  return locatingSensorCount({ localSampler: localSamplerPresent(), nodes, now: Date.now() })
 }
 
 function leadSignal(records: { id: string; rssi: number }[], fallback: number): { id: string; rssi: number } {
@@ -1385,13 +1447,18 @@ export const FieldView = memo(function FieldView({
       }),
     }
   }, [layoutBase, visible])
+  const sensors = useLocatingSensors()
+  const pictured = useMemo(
+    () => withLocatingPicture(computedLayout, sensors),
+    [computedLayout, sensors],
+  )
   const layoutHold = useRef<VolumeLayout | null>(null)
   const shown = useMemo(() => {
     const previous = layoutHold.current
-    if (previous && volumePoseHolds(previous, computedLayout)) return previous
-    layoutHold.current = computedLayout
-    return computedLayout
-  }, [computedLayout])
+    if (previous && volumePoseHolds(previous, pictured)) return previous
+    layoutHold.current = pictured
+    return pictured
+  }, [pictured])
   const shownRef = useRef(shown)
   shownRef.current = shown
   useScrollToSearch(focusId)
@@ -1982,13 +2049,16 @@ export const FieldView = memo(function FieldView({
         </>
       )}
       <ul className="legend">
-        <li><i style={{ background: TRAVEL_COLOR.walk }} />Walk</li>
+        {sensors >= MIN_LOCATING_SENSORS && <li><i style={{ background: TRAVEL_COLOR.walk }} />Walk</li>}
         <li><i style={{ background: TRAVEL_COLOR.drive }} />Drive</li>
         <li><i style={{ background: TRAVEL_COLOR.fly }} />Fly</li>
-        <li><i style={{ background: TRAVEL_COLOR.still }} />Still</li>
-        <li><i style={{ background: '#f5d76e' }} />Person</li>
-        <li><i style={{ background: '#989ca3' }} />Object</li>
+        {sensors >= MIN_LOCATING_SENSORS && <li><i style={{ background: TRAVEL_COLOR.still }} />Still</li>}
+        {sensors >= MIN_LOCATING_SENSORS && <li><i style={{ background: '#f5d76e' }} />Person</li>}
+        {sensors >= MIN_LOCATING_SENSORS && <li><i style={{ background: '#989ca3' }} />Object</li>}
       </ul>
+      {sensors < MIN_LOCATING_SENSORS && (
+        <p className="note">Walk, still, people, and objects need 3 connected sensors. {sensors} connected.</p>
+      )}
     </div>
   )
 })

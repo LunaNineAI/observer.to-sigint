@@ -621,3 +621,37 @@ function plateSpread(spheres: VolumeSphere[], phone: VolumePoint | null, rooms: 
   const z = count > 0 && Number.isFinite(minZ) ? (minZ + maxZ) / 2 : 0
   return { x, z, widthM, depthM }
 }
+
+/** Walk, still, people, and objects need this many sensors before In range draws them. */
+export const MIN_LOCATING_SENSORS = 3
+
+/** A channel-state node silent this long is no longer connected. */
+export const LOCATING_SENSOR_FRESH_MS = 8_000
+
+export function locatingSensorCount(input: {
+  localSampler: boolean
+  nodes: readonly { nodeId: number; heardAt: number }[]
+  now: number
+  freshMs?: number
+}): number {
+  if (!Number.isFinite(input.now)) return input.localSampler ? 1 : 0
+  const freshMs = input.freshMs ?? LOCATING_SENSOR_FRESH_MS
+  const live = new Set<number>()
+  for (const node of input.nodes) {
+    if (!Number.isInteger(node.nodeId) || node.nodeId < 0 || node.nodeId > 255) continue
+    if (!Number.isFinite(node.heardAt) || input.now - node.heardAt >= freshMs) continue
+    live.add(node.nodeId)
+  }
+  return (input.localSampler ? 1 : 0) + live.size
+}
+
+/** Drop walk paths, still paths, people, and objects when fewer than three sensors are connected. */
+export function withLocatingPicture(layout: VolumeLayout, sensors: number): VolumeLayout {
+  if (Number.isFinite(sensors) && sensors >= MIN_LOCATING_SENSORS) return layout
+  const path = layout.path.filter((segment) => segment.kind === 'drive' || segment.kind === 'fly')
+  const rooms = layout.rooms.some((room) => room.marks.length > 0)
+    ? layout.rooms.map((room) => (room.marks.length === 0 ? room : { ...room, marks: [] }))
+    : layout.rooms
+  if (path.length === layout.path.length && rooms === layout.rooms) return layout
+  return { ...layout, path, rooms }
+}

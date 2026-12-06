@@ -22,7 +22,7 @@ export default function PciPage() {
         </div>
       </header>
       <p className="lede">
-        Requirement 11.2.1 asks for a method that detects unauthorized wireless access points at least once every three months, an inventory of the access points you authorize, and alerts when one is found. A site that does not offer Wi-Fi still has the duty: a radio that appears there is unauthorized.
+        Requirement 11.2.1 asks for a method that detects unauthorized wireless access points at least once every three months, an inventory of the access points you authorize, and alerts when one is found. A site that does not offer Wi-Fi still has the duty: a radio that appears there is unauthorized. The product page for this check is <a href="/compliance">quarterly rogue access point evidence</a>. The house product is on the <a href="/">homepage</a>.
       </p>
       <section>
         <h2>What the evidence pack contains</h2>
@@ -47,6 +47,10 @@ export default function PciPage() {
       </section>
       <p className="note">
         The PDF is evidence for your own assessment. It is not an attestation. <a href="/rogue-access-points">Detect rogue access points legally</a>.
+        {" · "}
+        <a href="/compliance">Quarterly evidence</a>
+        {" · "}
+        <a href="/">Home defense</a>
       </p>
     </main>
   );

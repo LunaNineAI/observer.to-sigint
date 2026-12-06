@@ -22,7 +22,7 @@ export default function RoguePage() {
         </div>
       </header>
       <p className="lede">
-        You can survey wireless presence at a place you are responsible for. You record public beacons, compare them with the access points you authorized, and keep the dates. You do not survey a network you do not have authority to survey, you do not join it, and you do not record anyone else's traffic.
+        You can survey wireless presence at a place you are responsible for. You record public beacons, compare them with the access points you authorized, and keep the dates. You do not survey a network you do not have authority to survey, you do not join it, and you do not record anyone else's traffic. The product page for this check is <a href="/compliance">quarterly rogue access point evidence</a>. The house product is on the <a href="/">homepage</a>.
       </p>
       <section>
         <h2>The check</h2>
@@ -40,6 +40,10 @@ export default function RoguePage() {
         </p>
       </section>
       <p className="note">
+        <a href="/compliance">Quarterly evidence</a>
+        {" · "}
+        <a href="/">Home defense</a>
+        {" · "}
         <a href="/app?demo=1">See the Harbor Annex walk</a>
         {" · "}
         <a href="/terms">Terms of Service</a>
