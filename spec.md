@@ -69,7 +69,7 @@ A drive is a sequence of sweeps from one scanner. The scanner keeps a local jour
 
 Stored account records use AES-256-GCM under a 32-byte `DATA_KEY`. Each value has a fresh 12-byte nonce, and the 16-byte tag is appended to the ciphertext. That key is an environment variable. It is not wrapped in RSA or elliptic-curve encryption. The payload has no version byte while this is the only algorithm. A version byte belongs to a later format change, not to this record.
 
-Address and email indexes are HMAC-SHA256 under `HMAC_KEY`. Sessions are HMAC JWTs (`HS256`). A browser session is short-lived and stays on the network address where it started. A Mac or Android session stays on that address too, except a scan upload, a session ping, or a camera upload from that same session may update it, and the session ends after 12 hours without a request. Those sessions stay symmetric. If a signature is ever required, it is ML-DSA, not RSA or elliptic curve.
+Address and email indexes are HMAC-SHA256 under `HMAC_KEY`. Sessions are HMAC JWTs (`HS256`). A browser session is short-lived and stays on the network address where it started. A Mac, Linux, or Android session stays on that address too, except a scan upload, a session ping, or a camera upload from that same session may update it, and the session ends after 12 hours without a request. The Linux sign-in link opens `observer://auth/verify`, the same scheme as the Mac app. Those sessions stay symmetric. If a signature is ever required, it is ML-DSA, not RSA or elliptic curve.
 
 AES-256 and HMAC-SHA256 are the symmetric algorithms the current NIST and NSA selections keep. FIPS 203 (ML-KEM), FIPS 204 (ML-DSA), and FIPS 205 (SLH-DSA) replace public-key key establishment and signatures. Production runs Node 22, whose OpenSSL does not negotiate the hybrid ML-KEM handshake. Moving the public HTTPS service to a hybrid group, while still allowing a classical group for older clients, is a platform bump to a Node build that ships OpenSSL 3.5. It is not a cipher implemented in this application. Postgres, Key Value, Resend, Stripe, and DeepSeek terminate their own TLS.
 
@@ -95,13 +95,13 @@ WPA3 and LE Secure Connections are elliptic-curve. A Wi-Fi or Bluetooth link thi
 
 **Populates.** The track, the pin attached to every radio heard in that sweep, and the travel class of each leg.
 
-**Inputs.** The observer's own positioning receiver: satellite fix, barometer if the device has one, and the receiver's speed.
+**Inputs.** The observer's own positioning receiver: satellite fix, barometer if the device has one, and the receiver's speed. On Linux the receiver is gpsd at `127.0.0.1` port 2947.
 
 **How it works.** Attach the fix to the sweep. Remember the lowest confident altitude as the local ground. Classify the leg since the previous fix as still, walk, drive, or fly. Drop the leg when the gap is longer than half an hour, the jump is farther than a few hundred meters, or the reported speed disagrees with the speed implied by the two fixes. Those dropped legs are not one outing. Keep a fix as the observer's position only when it can belong to this drive. The first finite fix is kept. A later fix is kept when the speed implied by the two fixes is at most 300 m/s. A move farther than 500 m is kept only when this sweep is not still hearing a static radio at about -70 dBm or louder whose stored pin is more than 50 km away. Otherwise the observer, the radio pins, and the camera stay on the last kept fix, and that fix remains the baseline for the next sample. A hop farther than 500 m is still not drawn as one leg. A real flight, and a later arrival that no longer hears the radios of the previous place, still move the observer. Arming a site drops the cached receiver fix so the next sweep cannot carry a previous place. A receiver that is already updating supplies the replacement on its next callback. An idle receiver is asked for one fix, and a second ask waits until that request finishes or continuous updates start. If the positioning service refuses, the fix stays empty and the app keeps running.
 
 **Output.** A fix on the sweep, a travel class and a distance for the accepted leg, and an updated ground height.
 
-**Boundaries.** This is the observer's own receiver. It is not a position taken from another device. Vertical accuracy worse than about one story is too uncertain for a floor. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#gps-altitude-speed-and-the-scan-clock).
+**Boundaries.** This is the observer's own receiver. It is not a position taken from another device. On Linux a fix older than five seconds, or with horizontal accuracy worse than 50 meters, is left off the sweep. There is no cell survey on Linux. Vertical accuracy worse than about one story is too uncertain for a floor. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#gps-altitude-speed-and-the-scan-clock).
 
 ## M3. Wi-Fi beacon survey
 
@@ -111,11 +111,11 @@ WPA3 and LE Secure Connections are elliptic-curve. A Wi-Fi or Bluetooth link thi
 
 **Inputs.** The device Wi-Fi radio's view of beacon frames. No association.
 
-**How it works.** For each visible beacon, record the network name, the radio address, received power, channel, band, channel width, security capability bits, Wi-Fi generation, vendor prefixes, multi-link fields when present, and congestion fields when present. Vendor prefixes come from the beacon's vendor information elements, capped at the first 16 unique values. When the Mac radio reports it, the sweep also keeps the tuned channel, its band, and the interface noise floor in dBm. Android does not report that noise floor. A hidden name is stored as hidden, not invented. Collapse duplicate radios inside one sweep to a single reading.
+**How it works.** For each visible beacon, record the network name, the radio address, received power, channel, band, channel width, security capability bits, Wi-Fi generation, vendor prefixes, multi-link fields when present, and congestion fields when present. Vendor prefixes come from the beacon's vendor information elements, capped at the first 16 unique values. When the Mac radio reports it, the sweep also keeps the tuned channel, its band, and the interface noise floor in dBm. Android does not report that noise floor. On Linux a passive `iw` scan is preferred, and that reading includes the same vendor element the Mac keeps for remote identification. If `iw` is not permitted, NetworkManager's cached list is used. That signal is the coarse NetworkManager scale, which saturates at -50 dBm, and the sweep says so. A hidden name is stored as hidden, not invented. Collapse duplicate radios inside one sweep to a single reading.
 
 **Output.** A list of Wi-Fi readings on the sweep.
 
-**Boundaries.** Do not capture data frames, do not record deauthentication frames, and do not attempt to join. A beacon is used because it is already a public broadcast. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#wi-fi-beacon-survey).
+**Boundaries.** Do not capture data frames, do not record deauthentication frames, do not send probe requests, and do not attempt to join. The Linux collector does not use monitor mode and does not run a scan as root. A beacon is used because it is already a public broadcast. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#wi-fi-beacon-survey).
 
 ## M4. Bluetooth advertisement survey
 
@@ -125,7 +125,7 @@ WPA3 and LE Secure Connections are elliptic-curve. A Wi-Fi or Bluetooth link thi
 
 **Inputs.** Public advertisements. No connection and no pairing.
 
-**How it works.** For each advertisement, record an identifier, whether that identifier is a public hardware address or a rotating one, the advertised name, received power, transmit power when the advertisement includes it, and service identifiers. If the platform does not reveal the hardware address, keep the stable identifier the platform gives this scanner, and do not pretend it is a hardware address. If the address is visible and locally administered, mark it random.
+**How it works.** For each advertisement, record an identifier, whether that identifier is a public hardware address or a rotating one, the advertised name, received power, transmit power when the advertisement includes it, and service identifiers. If the platform does not reveal the hardware address, keep the stable identifier the platform gives this scanner, and do not pretend it is a hardware address. If the address is visible and locally administered, mark it random. On Linux the address is the one BlueZ reports for the advertisement. Public or random follows BlueZ. The collector does not connect, pair, or resolve an identity key. Service data is kept only for the remote-identification UUID the Mac already stores.
 
 **Output.** A list of Bluetooth readings on the sweep.
 

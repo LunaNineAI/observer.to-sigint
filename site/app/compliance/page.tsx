@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { sourceHref } from "../../lib/source";
 
 const macDownloadHref = "/release/Observer.to.dmg";
+const linuxAmd64Href = "/release/Observer.to_amd64.deb";
+const linuxArm64Href = "/release/Observer.to_arm64.deb";
 
 export const metadata: Metadata = {
   title: "Quarterly rogue access point evidence",
@@ -10,7 +12,7 @@ export const metadata: Metadata = {
 };
 
 const steps = [
-  "Download the Mac app and sign in with a magic link and an authenticator code. The app records public Wi-Fi beacons, public Bluetooth advertisements, and its own GPS.",
+  "Download the Mac app or the Linux app and sign in with a magic link and an authenticator code. The app records public Wi-Fi beacons, public Bluetooth advertisements, and its own position.",
   "Name the place you are responsible for and list the access points you expect to find there.",
   "Walk the site. Observer.to diffs what it hears against that list.",
   "Review the map, then download the quarterly evidence pack or send a finding to the channel your team already watches.",
@@ -31,6 +33,8 @@ export default function CompliancePage() {
           <a className="button" href="/app">Sign in</a>
           <a className="button" href="/app?demo=1">Try demo</a>
           <a className="button" href={macDownloadHref}>Download for Mac</a>
+          <a className="button" href={linuxAmd64Href}>Download for Linux (amd64)</a>
+          <a className="button" href={linuxArm64Href}>Download for Linux (arm64)</a>
           <a className="button" href={sourceHref}>Source on GitHub</a>
         </div>
       </header>
@@ -90,8 +94,10 @@ export default function CompliancePage() {
       <section className="price" aria-label="Plans">
         <article id="download">
           <h2>Free</h2>
-          <p>The Mac app, sign-in, drives, the map, the log, sites, and the on-screen Changes review.</p>
+          <p>The Mac app and the Linux app, sign-in, drives, the map, the log, sites, and the on-screen Changes review.</p>
           <a className="button" href={macDownloadHref}>Download for Mac</a>
+          <a className="button" href={linuxAmd64Href}>Download for Linux (amd64)</a>
+          <a className="button" href={linuxArm64Href}>Download for Linux (arm64)</a>
         </article>
         <article id="subscribe">
           <h2>Pro, $35 per month</h2>
@@ -111,7 +117,7 @@ export default function CompliancePage() {
           <li>Search and questions stay inside the workspace you are signed into.</li>
           <li>Sign in with your email. The first time, you accept the Terms of Service and the Privacy Policy and confirm you are 18 or older.</li>
           <li>Observer.to works with organizations and individuals who already take security seriously.</li>
-          <li>There is no Windows app. We choose not to support Windows because of its inherent security flaws. The scanner is the Mac app. An Android phone can still scan.</li>
+          <li>There is no Windows app. We choose not to support Windows because of its inherent security flaws. The scanner is the Mac app and the Linux app. An Android phone can still scan.</li>
         </ul>
       </section>
       <p className="note">

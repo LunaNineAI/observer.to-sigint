@@ -28,7 +28,7 @@ import { api, type WifiPlace } from '../api'
 import { OutputLog } from '../OutputLog'
 import { AskBox } from '../AskBox'
 import { isDemoMode } from '../demo'
-import { onMacApp } from '../native/drive'
+import { onDesktopApp } from '../native/drive'
 import { accessPointReachM, drawPicture, separatePicture } from '../../shared/stationary'
 import { advertiserPlot, apPlot, type DeviceFix, RadioDetail } from '../RadioDetail'
 import { useScrollToSearch } from '../searchFocus'
@@ -1584,7 +1584,7 @@ export const DriveMap = memo(function DriveMap({
           }}
         />
       )}
-      {!demo && !onMacApp() && <AskBox dataset="account" subscribed={subscribed} />}
+      {!demo && !onDesktopApp() && <AskBox dataset="account" subscribed={subscribed} />}
       {onEditAnchor && (
         <div className="actions">
           <button type="button" onClick={onEditAnchor}>Joined network</button>

@@ -19,8 +19,10 @@ export interface SessionLiveness {
   client?: string | null
 }
 
+const DEVICE_CLIENTS = `'mac', 'android', 'linux'`
+
 export function deviceSession(client: string | null | undefined): boolean {
-  return client === 'mac' || client === 'android'
+  return client === 'mac' || client === 'android' || client === 'linux'
 }
 
 export function sessionIsLive(row: SessionLiveness, now = Date.now()): boolean {
@@ -36,11 +38,11 @@ export function deviceAddressRefresh(method: string, pathname: string): boolean 
 }
 
 export function deviceFreshSql(clientColumn: string, seenColumn: string): string {
-  return `${clientColumn} IN ('mac', 'android') AND ${seenColumn} >= now() - make_interval(hours => ${DEVICE_SESSION_STALE_HOURS})`
+  return `${clientColumn} IN (${DEVICE_CLIENTS}) AND ${seenColumn} >= now() - make_interval(hours => ${DEVICE_SESSION_STALE_HOURS})`
 }
 
 export function deviceStaleSql(clientColumn: string, seenColumn: string): string {
-  return `${clientColumn} IN ('mac', 'android') AND ${seenColumn} < now() - make_interval(hours => ${DEVICE_SESSION_STALE_HOURS})`
+  return `${clientColumn} IN (${DEVICE_CLIENTS}) AND ${seenColumn} < now() - make_interval(hours => ${DEVICE_SESSION_STALE_HOURS})`
 }
 
 export function browserFreshSql(seenColumn: string, pausedColumn: string): string {
@@ -48,5 +50,5 @@ export function browserFreshSql(seenColumn: string, pausedColumn: string): strin
 }
 
 export function browserStaleSql(clientColumn: string, seenColumn: string, pausedColumn: string): string {
-  return `${clientColumn} NOT IN ('mac', 'android') AND (${seenColumn} < now() - interval '3 minutes' OR (${pausedColumn} IS NOT NULL AND ${pausedColumn} < now() - interval '15 seconds'))`
+  return `${clientColumn} NOT IN (${DEVICE_CLIENTS}) AND (${seenColumn} < now() - interval '3 minutes' OR (${pausedColumn} IS NOT NULL AND ${pausedColumn} < now() - interval '15 seconds'))`
 }

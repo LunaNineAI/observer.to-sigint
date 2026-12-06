@@ -1,9 +1,9 @@
 # Privacy Policy
 
 Last updated: 6 December 2026
-Version: 2026-12-06.1
+Version: 2026-12-06.2
 
-This policy explains what Observer.to stores, who can see it, and how to delete it. It covers the Mac app, the Android app, the website, and the account API. Read it with the Terms of Service. You must accept the current version of both before an app opens your data or the website shows stored data.
+This policy explains what Observer.to stores, who can see it, and how to delete it. It covers the Mac app, the Linux app, the Android app, the website, and the account API. Read it with the Terms of Service. You must accept the current version of both before an app opens your data or the website shows stored data.
 
 Observer.to does not sell or license personal information to data brokers or anyone else. It does not let one account search or ask questions about another account. It does not combine sites into one person file, and it does not train on records across customers.
 
@@ -47,7 +47,7 @@ A named site stores the name you give it, the radius or walk boundary, the SSIDs
 
 A disposition stores a status and an optional note on an access point, a Bluetooth advertiser, a tower, a site event, or an owned-network host. It can also store a model, a firmware version, an assignee name, and a due date that you type.
 
-Each built review is stored on your account for the weekly mail. The email of the latest review is sent only for an active plan. An active plan also sends an immediate email for a critical site finding: a claimed network heard as open or WEP, your claimed name on a BSSID you did not claim, or a claimed BSSID on a different channel. The Android app and the Mac app show a notification on the device that uploaded the scan when that scan opens an evil twin, and when a new Bluetooth advertiser is heard at the site. A new advertiser is a named advertiser, or an unnamed advertiser with a public address, that was not heard on an earlier walk and is heard again on a later sweep of the current walk. The notification uses the advertised name when there is one, and it does not include the address. The device creates that notification from the upload response. Observer.to does not use a push service for it.
+Each built review is stored on your account for the weekly mail. The email of the latest review is sent only for an active plan. An active plan also sends an immediate email for a critical site finding: a claimed network heard as open or WEP, your claimed name on a BSSID you did not claim, or a claimed BSSID on a different channel. The Android app, the Mac app, and the Linux app show a notification on the device that uploaded the scan when that scan opens an evil twin, and when a new Bluetooth advertiser is heard at the site. A new advertiser is a named advertiser, or an unnamed advertiser with a public address, that was not heard on an earlier walk and is heard again on a later sweep of the current walk. The notification uses the advertised name when there is one, and it does not include the address. The device creates that notification from the upload response. Observer.to does not use a push service for it.
 
 A paid question is stored with the answer and the excerpt lines that were sent to the assistant.
 

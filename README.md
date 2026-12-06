@@ -1,10 +1,10 @@
 # Observer.to
 
-Observer.to is open source under the Apache License 2.0. This repository is [https://github.com/LunaNineAI/observer.to-sigint](https://github.com/LunaNineAI/observer.to-sigint). It contains the Mac app, the optional Android app, the signed-in observer, the API, and the public site.
+Observer.to is open source under the Apache License 2.0. This repository is [https://github.com/LunaNineAI/observer.to-sigint](https://github.com/LunaNineAI/observer.to-sigint). It contains the Mac app, the Linux app, the optional Android app, the signed-in observer, the API, and the public site.
 
 Observer.to records the wireless presence around a place you are responsible for. The public site is the Next.js app in `site/`. Production serves it at `https://observer.to`. The signed-in observer is the Vite app in `src/`, served at `/app` and `/auth/verify`. The API stores each account's records in Postgres and keeps a short-lived snapshot in Redis. Search and questions stay inside that account.
 
-The Mac app is the scanner. It records Wi-Fi, public Bluetooth advertisements, and its own GPS, altitude, and speed. The browser shows what the app has already uploaded. An optional Android app can scan as well.
+The Mac app and the Linux app are the scanners. The Mac app records Wi-Fi, public Bluetooth advertisements, and its own GPS, altitude, and speed. The Linux app records public Wi-Fi beacons, public Bluetooth advertisements, and a gpsd fix. The browser shows what the app has already uploaded. An optional Android app can scan as well. The Mac security checklist stays on the Mac.
 
 The observer is free: drives, range, a map, open networks, a log, enrichment, CSV and Markdown export, an owned-network check, and a This Mac security checklist. The owned-network check lists addresses and announced names on a network you own. It does not open video, try passwords, or record traffic. The checklist report stays on the Mac and is not uploaded.
 
@@ -234,9 +234,23 @@ npm run mac:release
 
 `mac:release` requires `APPLE_TEAM_ID` and either an App Store Connect API key (`APPLE_API_KEY` as the path to the `.p8` file, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`) or `APPLE_ID` plus `APPLE_APP_SPECIFIC_PASSWORD`. The certificate comes from the login keychain, or from `CSC_LINK` and `CSC_KEY_PASSWORD`. The script signs the app with hardened runtime, using [electron/entitlements.mac.plist](electron/entitlements.mac.plist), then signs the disk image, submits it to Apple, and staples the ticket. The stapled image opens without the Control-click bypass.
 
-Publishing the download copies `release/Observer.to.dmg` to the Render disk at `MAC_DMG_PATH` (`/var/observer/Observer.to.dmg`).
+Publishing the download copies `release/Observer.to.dmg` to the Render disk at `MAC_DMG_PATH` (`/var/observer/Observer.to.dmg`). The Linux packages go to `LINUX_DEB_AMD64_PATH` (`/var/observer/Observer.to_amd64.deb`) and `LINUX_DEB_ARM64_PATH` (`/var/observer/Observer.to_arm64.deb`).
 
 Open `release/Observer.to.dmg`, drag **Observer.to** to Applications, and open it. Sign in, then on the first **Start drive**, allow Location and Bluetooth. The app uses the same screens as Android and scans on the same timing: Wi-Fi networks, public Bluetooth advertisements, and this Mac's GPS, altitude, and speed. A drive keeps running if you close the window. Click the Dock icon to bring it back, and quit from the app menu to stop it. macOS does not reveal a Bluetooth advertiser's hardware address, so each advertisement is keyed by the identifier CoreBluetooth gives this app. macOS also does not provide tower identity, so cell sites are collected on the phone and show up here after those scans sync. The built-in radio records public beacons. It does not capture packets, and it does not see deauthentication frames.
+
+## Linux
+
+To build Debian packages for amd64 and arm64 from this checkout:
+
+```bash
+npm run linux:deb
+```
+
+That command sets `VITE_DEVICE_API_URL=https://observer.to`, so the packaged app syncs to production. It writes `release/Observer.to_amd64.deb` and `release/Observer.to_arm64.deb`. Install one with `apt install ./Observer.to_amd64.deb` or the arm64 package on an ARM machine. The package depends on NetworkManager, `iw`, and BlueZ. gpsd is recommended.
+
+The Linux app reads public Wi-Fi beacons with a passive `iw` scan when that command is permitted, and otherwise uses NetworkManager's cached list. It reads Bluetooth advertisements through BlueZ and does not connect to devices. A position is taken from gpsd on `127.0.0.1` port 2947. A fix older than five seconds, or less accurate than 50 meters, is left off the sweep. The app does not use monitor mode, capture packets, or apply the Mac security checklist.
+
+Open the app, sign in, and allow the magic link to open Observer.to. On the first **Start drive**, the sweep uses the radios and gpsd that are available. Cell identity stays on the phone.
 
 ## License
 

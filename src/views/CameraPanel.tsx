@@ -7,7 +7,7 @@ import { normalizePlate } from '../../shared/plates'
 import { signalsAtRecording, type CompactScan, type HudSignal } from '../../shared/replay'
 import { pointInSite } from '../../shared/sites'
 import { api, type CameraDesk, type SiteCamera, type SiteClip, type SitePlate, type SiteVisit } from '../api'
-import { Wardrive, type SilentClip } from '../native/drive'
+import { onLinuxApp, Wardrive, type SilentClip } from '../native/drive'
 import { sessionToken } from '../session'
 import { storedWorkspaceId } from '../workspace'
 import type { SiteRecord } from '../../shared/sites'
@@ -69,6 +69,7 @@ export function CameraPanel({
   siteIdRef.current = site.id
   canRecordRef.current = canRecord
   const href = noticeHref(site.name)
+  const linuxApp = onLinuxApp()
   const device = thisDevice()
   const ownCamera = desk?.cameras.find((item) => item.device === device && !item.aimBlocked)
     ?? desk?.cameras.find((item) => item.device === device)
@@ -348,6 +349,7 @@ export function CameraPanel({
   }
 
   async function turnOn() {
+    if (linuxApp) return
     if (!deskRef.current?.signConfirmedAt || !canRecordRef.current) return
     setError('')
     const generation = watchGeneration.current + 1
@@ -389,7 +391,7 @@ export function CameraPanel({
   }
 
   async function record() {
-    if (!canRecordRef.current) return
+    if (linuxApp || !canRecordRef.current) return
     await stopArmed()
     setBusy(true)
     setError('')
@@ -424,16 +426,19 @@ export function CameraPanel({
             <button type="button" disabled={busy} onClick={() => void confirm(!desk.signConfirmedAt)}>
               {desk.signConfirmedAt ? 'Notice taken down' : 'The recording notice is posted'}
             </button>
-            <button type="button" disabled={busy || !desk.signConfirmedAt} onClick={() => void switchMode(mode === 'auto' ? 'manual' : 'auto')}>
-              {mode === 'auto' ? 'Use manual recording' : 'Use auto record'}
-            </button>
-            {mode === 'auto' && (
+            {!linuxApp && (
+              <button type="button" disabled={busy || !desk.signConfirmedAt} onClick={() => void switchMode(mode === 'auto' ? 'manual' : 'auto')}>
+                {mode === 'auto' ? 'Use manual recording' : 'Use auto record'}
+              </button>
+            )}
+            {!linuxApp && mode === 'auto' && (
               <button type="button" disabled={recordingOff && !armed} onClick={() => void (armed ? stopArmed() : turnOn())}>
                 {armed ? 'Turn camera off' : 'Turn camera on'}
               </button>
             )}
-            <button type="button" disabled={recordingOff} onClick={() => void record()}>Record 8 silent seconds</button>
-            {!canRecord && <p className="owned-help">This launch records on the site you confirmed.</p>}
+            {!linuxApp && <button type="button" disabled={recordingOff} onClick={() => void record()}>Record 8 silent seconds</button>}
+            {linuxApp && <p className="note">Silent video records on the Mac app and the Android app.</p>}
+            {!linuxApp && !canRecord && <p className="owned-help">This launch records on the site you confirmed.</p>}
           </div>
           {armed && <p>Watching for motion. A silent clip starts when the scene changes.</p>}
           {desk.cameras.some((camera) => camera.aimBlocked) && (

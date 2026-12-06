@@ -34,3 +34,21 @@ mac:
     NSBluetoothAlwaysUsageDescription: Observer.to reads public Bluetooth advertisements. It does not connect to devices.
     NSBluetoothPeripheralUsageDescription: Observer.to reads public Bluetooth advertisements. It does not connect to devices.
     NSLocalNetworkUsageDescription: Observer.to checks this network for cameras and recorders after you allow it. It does not open those devices' video or audio.
+linux:
+  icon: build/icon.png
+  category: Utility
+  synopsis: Home defense for a place you are responsible for.
+  maintainer: LunaNineAI <noreply@observer.to>
+  executableName: observer.to
+  syncDesktopName: true
+  artifactName: Observer.to_${arch}.${ext}
+  target:
+    - deb
+deb:
+  depends:
+    - network-manager
+    - iw
+    - bluez
+  recommends:
+    - gpsd
+    - avahi-daemon

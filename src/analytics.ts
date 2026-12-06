@@ -119,7 +119,8 @@ export function page(path: string, title: string): void {
   })
 }
 
-export function observerClient(): 'web' | 'mac' | 'android' {
+export function observerClient(): 'web' | 'mac' | 'android' | 'linux' {
+  if (typeof window !== 'undefined' && window.wifiMapping?.platform === 'linux') return 'linux'
   if (typeof window !== 'undefined' && window.wifiMapping) return 'mac'
   if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android') return 'android'
   return 'web'

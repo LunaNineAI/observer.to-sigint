@@ -162,7 +162,7 @@ export const api = {
     const body = await request('/api/analytics/open').then((response) => response.json() as Promise<{ url: string }>)
     return body.url
   },
-  requestLink: (email: string, client?: 'mac' | 'android'): Promise<void> =>
+  requestLink: (email: string, client?: 'mac' | 'linux' | 'android'): Promise<void> =>
     request('/api/auth/request', {
       method: 'POST',
       body: JSON.stringify(client ? { email, client } : { email }),
@@ -171,9 +171,9 @@ export const api = {
     request('/api/auth/verify', { method: 'POST', body: JSON.stringify({ token }) }).then((response) => response.json()),
   setupTotp: async (challenge: string): Promise<{ secret: string; otpauth: string }> =>
     request('/api/auth/totp/setup', { method: 'POST', body: JSON.stringify({ challenge }) }).then((response) => response.json()),
-  confirmTotp: async (challenge: string, code: string, client?: 'web' | 'mac' | 'android'): Promise<{ token: string; email: string; backupCodes: string[] }> =>
+  confirmTotp: async (challenge: string, code: string, client?: 'web' | 'mac' | 'android' | 'linux'): Promise<{ token: string; email: string; backupCodes: string[] }> =>
     request('/api/auth/totp/confirm', { method: 'POST', body: JSON.stringify({ challenge, code, client }) }).then((response) => response.json()),
-  finishTotp: async (challenge: string, code: string, client?: 'web' | 'mac' | 'android'): Promise<{ token: string; email: string }> =>
+  finishTotp: async (challenge: string, code: string, client?: 'web' | 'mac' | 'android' | 'linux'): Promise<{ token: string; email: string }> =>
     request('/api/auth/totp', { method: 'POST', body: JSON.stringify({ challenge, code, client }) }).then((response) => response.json()),
   pingSession: (beat: number): Promise<void> =>
     request('/api/sessions/ping', { method: 'POST', body: JSON.stringify({ beat }) }).then(() => undefined),

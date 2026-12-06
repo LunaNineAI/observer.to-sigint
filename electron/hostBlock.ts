@@ -63,6 +63,7 @@ function asTouch(value: unknown): ScanTouch | null {
 }
 
 async function privileged(script: string): Promise<boolean> {
+  if (process.platform !== 'darwin') return false
   const source = `do shell script ${appleQuote(script)} with administrator privileges`
   try {
     await exec('/usr/bin/osascript', ['-e', source], { timeout: 180_000 })
@@ -292,7 +293,9 @@ export function createRemoteAccess(userData: () => string) {
       if (timer) clearTimeout(timer)
       timer = null
       armed = false
-      void exec('/sbin/pfctl', ['-a', 'com.observer/block', '-F', 'all']).catch(() => undefined)
+      if (process.platform === 'darwin') {
+        void exec('/sbin/pfctl', ['-a', 'com.observer/block', '-F', 'all']).catch(() => undefined)
+      }
     },
   }
 }

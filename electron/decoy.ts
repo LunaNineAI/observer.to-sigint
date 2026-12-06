@@ -226,7 +226,11 @@ export function announceDecoys(interfaceName: string, items: { name: string; por
   for (const item of items) {
     if (!item.name || item.port < 1024 || item.port > 65535) continue
     if (!/^[A-Za-z0-9][A-Za-z0-9 -]{0,78}$/.test(item.name)) continue
-    const child = spawn('dns-sd', ['-i', interfaceName, '-R', item.name, '_device-info._tcp', 'local', String(item.port)], {
+    const command = process.platform === 'linux' ? 'avahi-publish-service' : 'dns-sd'
+    const args = process.platform === 'linux'
+      ? [item.name, '_device-info._tcp', String(item.port)]
+      : ['-i', interfaceName, '-R', item.name, '_device-info._tcp', 'local', String(item.port)]
+    const child = spawn(command, args, {
       stdio: 'ignore',
     })
     child.on('error', () => undefined)

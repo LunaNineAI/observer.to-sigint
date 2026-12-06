@@ -83,10 +83,15 @@ async function pingAll(ips: string[]): Promise<string[]> {
   return present
 }
 
+export function pingArgs(ip: string, platform = process.platform): string[] {
+  const wait = platform === 'linux' ? '1' : '300'
+  return ['-n', '-c', '1', '-W', wait, ip]
+}
+
 async function pingOne(ip: string): Promise<boolean> {
   if (!isPrivateIpv4(ip)) return false
   try {
-    await exec('ping', ['-n', '-c', '1', '-W', '300', ip], { timeout: 500 })
+    await exec('ping', pingArgs(ip), { timeout: 1500 })
     return true
   } catch {
     return false

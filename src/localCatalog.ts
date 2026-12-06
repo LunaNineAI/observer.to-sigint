@@ -2,7 +2,7 @@ import { api } from './api'
 import { countBand, track } from './analytics'
 import { isDemoMode } from './demo'
 import { demoScans } from './demoData'
-import { onMacApp, Wardrive } from './native/drive'
+import { onDesktopApp, Wardrive } from './native/drive'
 import { sessionToken } from './session'
 import {
   emptyCatalog,
@@ -468,7 +468,7 @@ export async function loadView(
   let epoch = first.epoch
   let cursor = first.cursor
   if (sessionToken()) {
-    if (nextMode === 'sync' && !onMacApp()) {
+    if (nextMode === 'sync' && !onDesktopApp()) {
       const uploaded = await uploadPending(journal, first.catalog.accountId || '')
       journal = uploaded.journal
       syncedNow = uploaded.uploadedCount

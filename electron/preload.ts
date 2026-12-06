@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 
 contextBridge.exposeInMainWorld('wifiMapping', {
+  platform: process.platform,
   session: {
     set: (options: { token: string }) => ipcRenderer.invoke('session:set', options),
   },

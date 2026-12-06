@@ -400,6 +400,19 @@ export function onDevice(): boolean {
   return Capacitor.isNativePlatform() || desktop != null
 }
 
-export function onMacApp(): boolean {
+export function onDesktopApp(): boolean {
   return desktop != null
+}
+
+function desktopPlatform(): string {
+  if (typeof window === 'undefined') return ''
+  return window.wifiMapping?.platform ?? ''
+}
+
+export function onMacApp(): boolean {
+  return onDesktopApp() && desktopPlatform() === 'darwin'
+}
+
+export function onLinuxApp(): boolean {
+  return onDesktopApp() && desktopPlatform() === 'linux'
 }

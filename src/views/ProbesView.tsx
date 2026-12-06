@@ -8,7 +8,7 @@ import { errorText, logError } from '../../shared/outputLog'
 import { api, type Account } from '../api'
 import { isDemoMode } from '../demo'
 
-const WATCH_COPY = 'This Mac announces a changing set of ordinary device names on a network you own and listens on their ports. It records the address, the time, the decoy, and the port, and keeps a profile of a burst. The decoy ports stay open. A block on the rest of this Mac is listed under This Mac. It does not record what was sent.'
+const WATCH_COPY = 'This computer announces a changing set of ordinary device names on a network you own and listens on their ports. It records the address, the time, the decoy, and the port, and keeps a profile of a burst. The decoy ports stay open. On a Mac, a block on the rest of this Mac is listed under This Mac. It does not record what was sent.'
 
 const DEMO_LAN: LanDeviceRow[] = [
   { ip: '10.0.0.20', mac: 'aa:bb:cc:dd:ee:01', name: 'kitchen', active: true, lastSeen: '2026-12-05T15:00:00.000Z' },
@@ -19,7 +19,7 @@ export function ProbesView({
   account,
   sites,
   lockedSiteId,
-  macApp,
+  desktopApp,
   networks,
   devices,
   listening,
@@ -31,7 +31,7 @@ export function ProbesView({
   account: Account | null
   sites: SiteRecord[]
   lockedSiteId?: string | null
-  macApp: boolean
+  desktopApp: boolean
   networks: NetworkRecord[]
   devices: DeviceRecord[]
   listening: string[]
@@ -150,7 +150,7 @@ export function ProbesView({
   const seed = site ? decoySeed(site.id, day) : 0
   const lanRows = demo
     ? DEMO_LAN
-    : mergeLiveLanDevices(savedDevices, macApp && liveCatalog ? liveCatalog.hosts : null, liveSeen || new Date(0).toISOString())
+    : mergeLiveLanDevices(savedDevices, desktopApp && liveCatalog ? liveCatalog.hosts : null, liveSeen || new Date(0).toISOString())
   const needle = deviceQuery.trim().toLowerCase()
   const shownDevices = lanRows.filter((row) => {
     if (row.active && !showActive) return false
@@ -165,12 +165,12 @@ export function ProbesView({
       <p className="owned-help">{OWNED_NETWORK_DISCLAIMER}</p>
       <p className="owned-help">{WATCH_COPY}</p>
       {!site && <p className="empty">Name a place before watching its network.</p>}
-      {macApp && site && (
+      {desktopApp && site && (
         <button type="button" onClick={() => void setWatch(!watching)} disabled={busy}>
           {watching ? 'Stop the watch' : 'Watch this network'}
         </button>
       )}
-      {!macApp && <p className="note">The watch runs in the Observer Mac app. This tab shows the log saved for the site.</p>}
+      {!desktopApp && <p className="note">The watch runs in the Observer desktop app. This tab shows the log saved for the site.</p>}
       {listening.length > 0 && <p className="note">Listening as {listening.join(', ')}.</p>}
       {offers.length > 0 && (
         <ul className="diff-list">
@@ -245,7 +245,7 @@ export function ProbesView({
         </ul>
       )}
       {connections.length === 0 && site && <p className="empty">{demo ? 'The sample walk has no decoy connections.' : 'No decoy connections yet.'}</p>}
-      {macApp && <NetworkInventory account={account} sites={sites} lockedSiteId={lockedSiteId} intrusion={account?.owned?.intrusion === true} />}
+      {desktopApp && <NetworkInventory account={account} sites={sites} lockedSiteId={lockedSiteId} intrusion={account?.owned?.intrusion === true} />}
       {note && <p className="note">{note}</p>}
     </section>
   )

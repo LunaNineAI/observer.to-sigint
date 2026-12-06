@@ -22,7 +22,7 @@ import { groupSearchHits, searchNeedle, type SearchHit, type SearchTab } from '.
 import { SearchBar } from './SearchBar'
 import { catalogSearchHits, loadAccountHits, loadMacHits } from './searchIndex'
 import { subscribeSearchMemory } from './searchMemory'
-import { onDevice, onMacApp, promptLocation, Wardrive } from './native/drive'
+import { onDesktopApp, onDevice, onMacApp, promptLocation, Wardrive } from './native/drive'
 import type { EnrichmentQueueStatus, MapState, OpenRow, RangeSnapshot } from './types'
 import { OutputLog, useWideLayout } from './OutputLog'
 import { DriveMap } from './views/DriveMap'
@@ -144,6 +144,7 @@ export function App() {
   const [sitesReady, setSitesReady] = useState(false)
   const [walksBySite, setWalksBySite] = useState<Map<string, SiteWalk[]>>(new Map())
   const knownPresence = useRef<Set<string> | null>(null)
+  const desktopApp = onDesktopApp()
   const macApp = onMacApp()
   const tabs: { id: Tab; label: string }[] = [
     ...TABS,
@@ -188,11 +189,11 @@ export function App() {
     window.history.replaceState(null, '', `${window.location.pathname}${search ? `?${search}` : ''}${window.location.hash}`)
   }, [])
   useEffect(() => {
-    if (!macApp) return
+    if (!desktopApp) return
     void Wardrive.keepStatus().then((status) => setKeepSensing(status.keep)).catch((reason: unknown) => {
       logError(errorText(reason, 'Sensing preference could not be read.'))
     })
-  }, [macApp])
+  }, [desktopApp])
   useEffect(() => {
     if (!account) return
     const params = new URLSearchParams(window.location.search)
@@ -772,7 +773,7 @@ export function App() {
     setSites((list) => [site, ...list.filter((item) => item.id !== site.id)])
     setNote(`${site.name} is the site for this launch.`)
     await refresh('pull')
-    if (keepSensing && macApp) await startDrive()
+    if (keepSensing && desktopApp) await startDrive()
   }
 
   async function toggleDrive() {
@@ -802,14 +803,14 @@ export function App() {
     const deviceApi = configured?.startsWith('https://')
       ? configured
       : (import.meta.env.DEV ? 'https://127.0.0.1:9453' : 'https://observer.to')
-    const macApi = onMacApp() ? await Wardrive.apiOrigin() : ''
+    const desktopApi = onDesktopApp() ? await Wardrive.apiOrigin() : ''
     const apiUrl = onDevice()
-      ? (macApi.startsWith('https://') ? macApi : deviceApi)
+      ? (desktopApi.startsWith('https://') ? desktopApi : deviceApi)
       : window.location.origin
     try {
       await Wardrive.startDrive({ apiUrl, token })
       track('drive_started', { client: observerClient() })
-      if (macApp && keepSensing && token) await Wardrive.setKeep({ keep: true, apiUrl, token })
+      if (desktopApp && keepSensing && token) await Wardrive.setKeep({ keep: true, apiUrl, token })
     } catch (reason: unknown) {
       logError(driveError(reason))
       return
@@ -881,7 +882,7 @@ export function App() {
 
   return (
     <UnitSystemProvider system={units}>
-    <main className={macApp ? 'observer mac-app' : embed ? 'observer embed' : 'observer'}>
+    <main className={desktopApp ? 'observer mac-app' : embed ? 'observer embed' : 'observer'}>
       {embed ? (
         <aside className="demo-banner" role="region" aria-label="Demo">
           <p><strong>Harbor Annex.</strong> The claimed radio is on channel 36. The same name is on another radio, on channel 6.</p>
@@ -917,7 +918,7 @@ export function App() {
                 {archiveBusy ? 'Downloading…' : paidAccount(account) ? 'Download findings archive' : 'Findings archive is on Pro'}
               </button>
             )}
-            {onDevice() && macApp && (
+            {onDevice() && desktopApp && (
               <label>
                 <input
                   type="checkbox"
@@ -1001,7 +1002,7 @@ export function App() {
       </nav>}
       <div className="workspace">
       {!embed && <MotionAlarm />}
-      {macApp && !gateOpen && (
+      {desktopApp && !gateOpen && (
         <ProbeWatch
           enabled={probeOn}
           site={sessionSite}
@@ -1158,7 +1159,7 @@ export function App() {
           account={account}
           sites={viewSites}
           lockedSiteId={sessionSite?.id ?? null}
-          macApp={macApp}
+          desktopApp={desktopApp}
           networks={map?.networks ?? []}
           devices={map?.devices ?? []}
           listening={probeListening}

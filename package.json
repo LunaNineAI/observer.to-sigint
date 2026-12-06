@@ -1,7 +1,8 @@
 {
   "name": "wifi-mapping",
+  "desktopName": "observer.to.desktop",
   "private": true,
-  "version": "0.1.81",
+  "version": "0.1.82",
   "repository": {
     "type": "git",
     "url": "https://github.com/LunaNineAI/observer.to-sigint.git"
@@ -11,13 +12,14 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "server": "npm run dev --prefix server",
-    "test": "server/node_modules/.bin/tsx electron/liveWindow.test.ts && npm test --prefix server",
+    "test": "server/node_modules/.bin/tsx electron/liveWindow.test.ts && server/node_modules/.bin/tsx electron/linuxRadio.test.ts && npm test --prefix server",
     "setup": "bash scripts/dev-certs.sh",
     "cap:sync": "npm run build && npx cap sync android",
     "start": "node scripts/render-start.mjs",
     "prepare": "node scripts/patch-node-gyp-tar.mjs",
     "mac:dmg": "VITE_DEVICE_API_URL=https://observer.to npm run build && node scripts/build-mac.mjs",
-    "mac:release": "VITE_DEVICE_API_URL=https://observer.to npm run build && node scripts/build-mac.mjs --release"
+    "mac:release": "VITE_DEVICE_API_URL=https://observer.to npm run build && node scripts/build-mac.mjs --release",
+    "linux:deb": "VITE_DEVICE_API_URL=https://observer.to npm run build && node scripts/build-linux.mjs"
   },
   "main": "electron/dist/main.cjs",
   "dependencies": {

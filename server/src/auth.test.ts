@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { agreedSessionClient, appOrigin, signInUrl, signSession, verifySession } from './auth.js'
+import { agreedSessionClient, appOrigin, sessionLabel, signInUrl, signSession, verifySession } from './auth.js'
 
 process.env.JWT_SECRET ??= 'test-jwt-secret'
 
@@ -24,11 +24,15 @@ assert.equal(signInUrl(null, 'abc'), webLink)
 assert.equal(signInUrl('', 'abc'), webLink)
 assert.equal(signInUrl('web', 'abc'), webLink)
 assert.equal(signInUrl('mac', 'abc'), 'observer://auth/verify?token=abc')
+assert.equal(signInUrl('linux', 'abc'), 'observer://auth/verify?token=abc')
+assert.equal(sessionLabel('linux'), 'Linux')
 assert.equal(signInUrl('mac', 'a b'), 'observer://auth/verify?token=a%20b')
 assert.equal(signInUrl('android', 'abc'), webLink)
 assert.throws(() => signInUrl('https://evil.example/auth/verify', 'abc'), /invalid client/)
 assert.equal(agreedSessionClient('android', 'android'), 'android')
 assert.equal(agreedSessionClient('mac', 'mac'), 'mac')
+assert.equal(agreedSessionClient('linux', 'linux'), 'linux')
+assert.equal(agreedSessionClient('linux', 'mac'), 'web')
 assert.equal(agreedSessionClient('android', 'web'), 'web')
 assert.equal(agreedSessionClient('web', 'mac'), 'web')
 assert.equal(agreedSessionClient('mac', 'android'), 'web')

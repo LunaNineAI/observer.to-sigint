@@ -19,8 +19,30 @@ const publicPort = Number(process.env.PORT || 3000)
 const apiPort = 10001
 const nextPort = 10002
 const hsts = 'max-age=15552000; includeSubDomains'
-const dmgUrlPath = '/release/Observer.to.dmg'
 const dmgMissing = 'Observer.to.dmg is not available.'
+const releases = {
+  '/release/Observer.to.dmg': {
+    name: 'Observer.to.dmg',
+    type: 'application/x-apple-diskimage',
+    missing: dmgMissing,
+    env: 'MAC_DMG_PATH',
+    disk: '/var/observer/Observer.to.dmg',
+  },
+  '/release/Observer.to_amd64.deb': {
+    name: 'Observer.to_amd64.deb',
+    type: 'application/vnd.debian.binary-package',
+    missing: 'Observer.to_amd64.deb is not available.',
+    env: 'LINUX_DEB_AMD64_PATH',
+    disk: '/var/observer/Observer.to_amd64.deb',
+  },
+  '/release/Observer.to_arm64.deb': {
+    name: 'Observer.to_arm64.deb',
+    type: 'application/vnd.debian.binary-package',
+    missing: 'Observer.to_arm64.deb is not available.',
+    env: 'LINUX_DEB_ARM64_PATH',
+    disk: '/var/observer/Observer.to_arm64.deb',
+  },
+}
 const isDirectRun = Boolean(process.argv[1]) && import.meta.url === pathToFileURL(resolve(process.argv[1])).href
 
 const children = []
@@ -67,11 +89,11 @@ function text(res, status, body, extra = {}) {
   res.end(body)
 }
 
-function dmgFile() {
+function releaseFile(release) {
   const candidates = [
-    process.env.MAC_DMG_PATH,
-    '/var/observer/Observer.to.dmg',
-    join(root, 'release', 'Observer.to.dmg'),
+    process.env[release.env],
+    release.disk,
+    join(root, 'release', release.name),
   ].filter((value) => typeof value === 'string' && value.length > 0)
   for (const candidate of candidates) {
     try {
@@ -84,7 +106,7 @@ function dmgFile() {
   return null
 }
 
-function serveDmg(req, res) {
+function serveRelease(req, res, release) {
   const method = req.method || 'GET'
   if (method !== 'GET' && method !== 'HEAD') {
     text(res, 405, method === 'HEAD' ? undefined : 'Method not allowed.', { Allow: 'GET, HEAD' })
@@ -92,21 +114,22 @@ function serveDmg(req, res) {
   }
   let file
   try {
-    file = dmgFile()
+    file = releaseFile(release)
   } catch (error) {
     console.error(error)
-    text(res, 500, method === 'HEAD' ? undefined : dmgMissing)
+    text(res, 500, method === 'HEAD' ? undefined : release.missing)
     return
   }
   if (!file) {
-    text(res, 404, method === 'HEAD' ? undefined : dmgMissing)
+    text(res, 404, method === 'HEAD' ? undefined : release.missing)
     return
   }
   res.writeHead(200, {
-    'Content-Type': 'application/x-apple-diskimage',
+    'Content-Type': release.type,
     'Content-Length': file.size,
-    'Content-Disposition': 'attachment; filename="Observer.to.dmg"',
+    'Content-Disposition': `attachment; filename="${release.name}"`,
     'Strict-Transport-Security': hsts,
+    'X-Content-Type-Options': 'nosniff',
   })
   if (method === 'HEAD') {
     res.end()
@@ -299,8 +322,9 @@ function handleRequest(req, res) {
     return
   }
   const url = new URL(req.url || '/', 'http://127.0.0.1')
-  if (url.pathname === dmgUrlPath) {
-    serveDmg(req, res)
+  const release = releases[url.pathname]
+  if (release) {
+    serveRelease(req, res, release)
     return
   }
   const port = url.pathname === '/health' || url.pathname.startsWith('/api') ? apiPort : nextPort

@@ -3,13 +3,11 @@ import { FormEvent, useState } from 'react'
 import { useLoggedError } from './OutputLog'
 import { api } from './api'
 import { observerClient, track } from './analytics'
+import { onLinuxApp, onMacApp } from './native/drive'
 
-function macApp(): boolean {
-  return typeof window !== 'undefined' && window.wifiMapping != null
-}
-
-function linkClient(): 'mac' | 'android' | undefined {
-  if (macApp()) return 'mac'
+function linkClient(): 'mac' | 'linux' | 'android' | undefined {
+  if (onLinuxApp()) return 'linux'
+  if (onMacApp()) return 'mac'
   if (Capacitor.getPlatform() === 'android') return 'android'
   return undefined
 }
@@ -48,7 +46,7 @@ export function SignInForm({ action = 'Start free', onDemo }: { action?: string;
         <p className="note">
           Check your email for a sign-in link. It expires in 15 minutes and works once.
           After the link opens, enter the code from your authenticator app.
-          {macApp() ? ' On this Mac, the link opens Observer.to.' : ''}
+          {onLinuxApp() ? ' On this computer, the link opens Observer.to.' : onMacApp() ? ' On this Mac, the link opens Observer.to.' : ''}
         </p>
         <Agreement />
       </div>

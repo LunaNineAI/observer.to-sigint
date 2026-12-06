@@ -3,6 +3,7 @@ import { useLoggedError } from './OutputLog'
 import { Capacitor } from '@capacitor/core'
 import { api } from './api'
 import { observerClient, page, track } from './analytics'
+import { onLinuxApp } from './native/drive'
 import { clearDemo } from './demo'
 import { sessionToken, setSession } from './session'
 import { useSessionPresence } from './sessionPresence'
@@ -13,7 +14,8 @@ const CHALLENGE_KEY = 'observer.login.challenge'
 const STEP_KEY = 'observer.login.step'
 const CODES_KEY = 'observer.login.codes'
 
-function clientKind(): 'web' | 'mac' | 'android' {
+function clientKind(): 'web' | 'mac' | 'android' | 'linux' {
+  if (onLinuxApp()) return 'linux'
   if (window.wifiMapping) return 'mac'
   if (Capacitor.getPlatform() === 'android') return 'android'
   return 'web'

@@ -105,6 +105,7 @@ interface MacCameraBridge {
 
 interface Window {
   wifiMapping?: {
+    platform?: string
     wardrive: MacWardriveBridge
     security?: MacSecurityBridge
     remoteAccess?: RemoteAccessBridge

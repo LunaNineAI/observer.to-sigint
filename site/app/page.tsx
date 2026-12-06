@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { sourceHref } from "../lib/source";
 
 const macDownloadHref = "/release/Observer.to.dmg";
+const linuxAmd64Href = "/release/Observer.to_amd64.deb";
+const linuxArm64Href = "/release/Observer.to_arm64.deb";
 
 export const metadata: Metadata = {
   title: "Observer.to",
@@ -10,7 +12,7 @@ export const metadata: Metadata = {
 };
 
 const steps = [
-  "Download the Mac app and sign in with a magic link and an authenticator code.",
+  "Download the Mac app or the Linux app and sign in with a magic link and an authenticator code.",
   "Name the place you are responsible for and list the access points you expect to find there.",
   "Walk it. Observer.to records public Wi-Fi beacons, public Bluetooth advertisements, and its own GPS, then diffs them against that list.",
   "On a network you own, turn on the decoy watch. On this Mac, apply the security checklist.",
@@ -32,6 +34,8 @@ export default function Page() {
           <a className="button" href="/app">Sign in</a>
           <a className="button" href="/app?demo=1">Try demo</a>
           <a className="button" href={macDownloadHref}>Download for Mac</a>
+          <a className="button" href={linuxAmd64Href}>Download for Linux (amd64)</a>
+          <a className="button" href={linuxArm64Href}>Download for Linux (arm64)</a>
           <a className="button" href={sourceHref}>Source on GitHub</a>
         </div>
       </header>
@@ -43,7 +47,7 @@ export default function Page() {
       <section id="signals" aria-labelledby="signals-heading">
         <h2 id="signals-heading">Signals at the place</h2>
         <p>
-          The Mac app records public Wi-Fi beacons, public Bluetooth advertisements, and its own GPS. You name the place and list the access points you expect. A walk diffs what the radio hears against that list: a new name, a claimed name on a different radio, a channel move, or an open network.
+          The Mac app records public Wi-Fi beacons, public Bluetooth advertisements, and its own GPS. The Linux app records the same public beacons and advertisements, and a gpsd fix on this computer. It does not apply the Mac security checklist. You name the place and list the access points you expect. A walk diffs what the radio hears against that list: a new name, a claimed name on a different radio, a channel move, or an open network.
         </p>
         <p>
           It records public beacons from the built-in radio. It does not capture packets, join a network that is not yours, or follow a person from a hardware address. <a href="/app?demo=1">Open the demo</a>. The demo is a sample walk. Nothing there is saved.
@@ -110,8 +114,10 @@ export default function Page() {
       <section className="price" aria-label="Plans">
         <article id="download">
           <h2>Free</h2>
-          <p>The Mac app, sign-in, drives, the map, the log, sites, and the on-screen Changes review. That covers the signal walk, motion on this Mac, the security checklist for this Mac, and the decoy log. A serious decoy scan can notify this Mac while the app is open.</p>
+          <p>The Mac app and the Linux app, sign-in, drives, the map, the log, sites, and the on-screen Changes review. That covers the signal walk, motion, the security checklist on a Mac, and the decoy log. A serious decoy scan can notify this computer while the app is open.</p>
           <a className="button" href={macDownloadHref}>Download for Mac</a>
+          <a className="button" href={linuxAmd64Href}>Download for Linux (amd64)</a>
+          <a className="button" href={linuxArm64Href}>Download for Linux (arm64)</a>
         </article>
         <article id="subscribe">
           <h2>Pro, $35 per month</h2>
@@ -150,7 +156,7 @@ export default function Page() {
         <h3>Who it is for</h3>
         <ul>
           <li>Observer.to is for a household, and for a local shop or office that household is responsible for.</li>
-          <li>There is no Windows app. We choose not to support Windows because of its inherent security flaws. The scanner is the Mac app. An Android phone can still scan. The checklist and the decoy watch are on the Mac.</li>
+          <li>There is no Windows app. We choose not to support Windows because of its inherent security flaws. The scanner is the Mac app and the Linux app. An Android phone can still scan. The checklist is on the Mac. The decoy watch runs in the Mac app and the Linux app.</li>
         </ul>
       </section>
       <p className="note">

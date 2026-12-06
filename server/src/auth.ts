@@ -83,21 +83,24 @@ export async function verifySession(header: string | undefined): Promise<{ id: s
   return { id: session.id, email: session.email }
 }
 
-export function sessionClient(value: unknown): 'web' | 'mac' | 'android' {
-  if (value === 'mac' || value === 'android') return value
+export type SessionClient = 'web' | 'mac' | 'android' | 'linux'
+
+export function sessionClient(value: unknown): SessionClient {
+  if (value === 'mac' || value === 'android' || value === 'linux') return value
   return 'web'
 }
 
-export function agreedSessionClient(linkClient: unknown, completionClient: unknown): 'web' | 'mac' | 'android' {
+export function agreedSessionClient(linkClient: unknown, completionClient: unknown): SessionClient {
   const link = sessionClient(linkClient)
   const completion = sessionClient(completionClient)
   if (link !== 'web' && link === completion) return link
   return 'web'
 }
 
-export function sessionLabel(client: 'web' | 'mac' | 'android'): string {
+export function sessionLabel(client: SessionClient): string {
   if (client === 'mac') return 'Mac'
   if (client === 'android') return 'Android'
+  if (client === 'linux') return 'Linux'
   return 'Web'
 }
 
@@ -110,7 +113,7 @@ function linkLimited(email: string): boolean {
 }
 
 function signInBase(client: unknown): string {
-  if (client === 'mac') return 'observer://auth/verify'
+  if (client === 'mac' || client === 'linux') return 'observer://auth/verify'
   if (client == null || client === '' || client === 'web' || client === 'android') return `${appOrigin()}/auth/verify`
   throw new ApiError(400, 'invalid client')
 }
@@ -130,7 +133,7 @@ export async function requestLogin(store: Store, email: string, client?: unknown
   }
 }
 
-async function issueLogin(store: Store, email: string, base: string, client: 'web' | 'mac' | 'android'): Promise<void> {
+async function issueLogin(store: Store, email: string, base: string, client: SessionClient): Promise<void> {
   const user = await store.upsertUser(email)
   const token = loginToken()
   await store.saveLoginToken(user.id, token.hmac, new Date(Date.now() + LINK_TTL_MS), client)

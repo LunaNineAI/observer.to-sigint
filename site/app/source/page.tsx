@@ -29,7 +29,7 @@ export default function SourcePage() {
       <section>
         <h2>What the repository contains</h2>
         <p>
-          The checkout is the Mac app, the optional Android app, the signed-in observer, the API, and this public site. The Mac app is the scanner. It records public Wi-Fi beacons, public Bluetooth advertisements, and its own GPS.
+          The checkout is the Mac app, the Linux app, the optional Android app, the signed-in observer, the API, and this public site. The Mac app and the Linux app are the scanners. They record public Wi-Fi beacons, public Bluetooth advertisements, and this computer's position.
         </p>
       </section>
       <section>

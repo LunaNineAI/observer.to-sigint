@@ -39,7 +39,7 @@ export default function AboutPage() {
       <section>
         <h2>Windows</h2>
         <p>
-          There is no Windows app. We choose not to support Windows because of its inherent security flaws. The scanner is the Mac app. An Android phone can still scan.
+          There is no Windows app. We choose not to support Windows because of its inherent security flaws. The scanner is the Mac app and the Linux app. An Android phone can still scan. The Mac checklist stays on the Mac.
         </p>
       </section>
       <p className="note">

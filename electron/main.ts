@@ -20,6 +20,7 @@ import { CatalogStore, type StoredScan } from './catalog'
 import { scanThisMac } from './hostScan'
 import { CsiListener, validAllow } from './occupancy'
 import { applyMacSecurity, readMacSecurity } from './macSecurity'
+import { createLinuxScanner } from './linuxRadio'
 import { catalogThisLan, currentPrivateLan } from './ownedLan'
 import { announceOnce } from '../shared/intrusion.js'
 import { announceDecoys, startDecoys, type DecoySession } from './decoy'
@@ -51,7 +52,7 @@ interface ScannerModule {
   promptLocation(): void
   forgetLocation?: () => void
   locationStatus(): string
-  joinedNetwork?: () => { ssid?: string; bssid?: string } | null
+  joinedNetwork?: () => { ssid?: string; bssid?: string } | null | Promise<{ ssid?: string; bssid?: string } | null>
   captureSilent?: (seconds: number, callback: (json: string) => void) => void
   watchSilent?: (seconds: number, callback: (json: string) => void) => void
   stopWatch?: () => void
@@ -588,11 +589,11 @@ function caPath(): string | null {
   return null
 }
 
-function readJoinedNetwork(): { ssid: string; bssid: string } | null {
+async function readJoinedNetwork(): Promise<{ ssid: string; bssid: string } | null> {
   const current = scanner ?? loadScanner()
   if (!current?.joinedNetwork) return null
   try {
-    const joined = current.joinedNetwork()
+    const joined = await current.joinedNetwork()
     const ssid = typeof joined?.ssid === 'string' ? joined.ssid : ''
     const bssid = typeof joined?.bssid === 'string' ? joined.bssid : ''
     if (!ssid && !bssid) return null
@@ -672,6 +673,7 @@ function listLocalClips(workspaceId: string): string[] {
 }
 
 function loadScanner(): ScannerModule | null {
+  if (process.platform === 'linux') return createLinuxScanner()
   try {
     return require(scannerPath()) as ScannerModule
   } catch (error) {
@@ -1151,9 +1153,18 @@ function registerIpc(): void {
   ipcMain.handle('session:set', async (_event, options: { token?: string }) => {
     await acceptRendererToken(typeof options?.token === 'string' ? options.token : '')
   })
-  ipcMain.handle('security:scan', async () => scanThisMac())
-  ipcMain.handle('mac-security:read', async () => readMacSecurity())
-  ipcMain.handle('mac-security:apply', async () => applyMacSecurity())
+  ipcMain.handle('security:scan', async () => {
+    if (process.platform !== 'darwin') throw new Error('This Mac is available on macOS.')
+    return scanThisMac()
+  })
+  ipcMain.handle('mac-security:read', async () => {
+    if (process.platform !== 'darwin') throw new Error('This Mac is available on macOS.')
+    return readMacSecurity()
+  })
+  ipcMain.handle('mac-security:apply', async () => {
+    if (process.platform !== 'darwin') throw new Error('This Mac is available on macOS.')
+    return applyMacSecurity()
+  })
   ipcMain.handle('owned-lan:catalog', async () => catalogThisLan())
   let decoySession: DecoySession | null = null
   let decoyNames: { stop(): void } | null = null
