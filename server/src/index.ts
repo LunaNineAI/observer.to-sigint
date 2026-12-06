@@ -253,6 +253,7 @@ function queueIngestFollowup(store: Store, dataUser: string, result: Awaited<Ret
   void store.enqueueEnrichmentRecords(pending.networks, pending.devices).catch((error: unknown) => {
     console.error('failed to queue device enrichment', error)
   })
+  if (!result.alertCritical) return
   void deliverCriticalAlerts(store, undefined, dataUser).catch((error: unknown) => {
     console.error('critical alert failed', error)
   })

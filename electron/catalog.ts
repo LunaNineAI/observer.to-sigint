@@ -58,6 +58,11 @@ export class CatalogStore {
   private chain: Promise<void> = Promise.resolve()
   private kicked = false
   private diskFailed = false
+  private syncedDirty = false
+  private uploadedSidecar = new Set<string>()
+  private sidecarDirtyIds: string[] = []
+  private sidecarLoaded = false
+  private sidecarReset = false
 
   constructor(
     private readonly catalogFile: string,
@@ -75,6 +80,7 @@ export class CatalogStore {
     this.journalRewrite = true
     this.touchJournal()
     this.markCatalog()
+    this.resetSidecarMemory()
     this.kick()
   }
 
@@ -90,6 +96,7 @@ export class CatalogStore {
     this.indexJournal()
     this.touchJournal()
     this.markCatalog()
+    this.resetSidecarMemory()
     this.kick()
   }
 
@@ -139,6 +146,7 @@ export class CatalogStore {
     if (!textOf(incoming.accountId)) incoming.accountId = existing.accountId
     if (!textOf(incoming.recorderAccountId)) incoming.recorderAccountId = existing.recorderAccountId
     this.catalogObject = incoming
+    this.syncedDirty = false
     this.markCatalog()
     this.compact()
     this.kick()
@@ -170,27 +178,34 @@ export class CatalogStore {
 
   markUploaded(scanIds: string[]): void {
     if (!scanIds.length) return
-    const saved = new Set(scanIds)
+    const saved = new Set(scanIds.flatMap((id) => {
+      const clean = cleanSidecarId(id)
+      return clean ? [clean] : []
+    }))
     const queued = this.journal()
     let changed = false
     for (const item of queued) {
-      if (saved.has(item.scanId) && !item.uploaded) {
-        item.uploaded = true
-        changed = true
-      }
+      const id = cleanSidecarId(item.scanId)
+      if (!id || !saved.has(id) || item.uploaded) continue
+      item.uploaded = true
+      changed = true
+      if (this.uploadedSidecar.has(id)) continue
+      this.uploadedSidecar.add(id)
+      this.sidecarDirtyIds.push(id)
     }
     if (!changed) return
-    this.journalRewrite = true
-    this.touchJournal()
     this.compact()
     this.kick()
   }
 
   addSynced(bssids: string[]): void {
+    if (!bssids.length) return
     const json = this.catalog()
-    json.syncedBssids = union(json.syncedBssids, bssids)
-    this.markCatalog()
-    this.kick()
+    const current = asStrings(json.syncedBssids)
+    const next = union(current, bssids)
+    if (next.length === current.length) return
+    json.syncedBssids = next
+    this.syncedDirty = true
   }
 
   append(scan: StoredScan): void {
@@ -213,6 +228,21 @@ export class CatalogStore {
   }
 
   async persist(): Promise<void> {
+    this.promoteSynced()
+    await this.finishDisk()
+  }
+
+  async durableJournal(): Promise<void> {
+    await this.finishDisk()
+  }
+
+  private promoteSynced(): void {
+    if (!this.syncedDirty) return
+    this.syncedDirty = false
+    this.markCatalog()
+  }
+
+  private async finishDisk(): Promise<void> {
     if (!this.needsWrite() && !this.kicked) {
       await this.chain
     } else {
@@ -246,6 +276,7 @@ export class CatalogStore {
   }
 
   private needsWrite(): boolean {
+    if (this.sidecarDirtyIds.length > 0 || this.sidecarReset) return true
     if (this.catalogDirty || this.journalRewrite || this.journalDirty) return true
     if (this.journalMode === 'array' && (this.journalItems?.length ?? 0) > 0) return true
     for (const scan of this.journalItems ?? []) {
@@ -303,6 +334,7 @@ export class CatalogStore {
       this.journalMode = 'lines'
     }
     if (!this.journalRewrite && this.writtenCursor >= this.nextCursor) this.journalDirty = false
+    await this.flushSidecar()
   }
 
   private revisionChangedDuring(items: StoredScan[]): boolean {
@@ -314,17 +346,24 @@ export class CatalogStore {
     const revision = this.revision
     const epoch = this.journalEpoch
     const cursor = this.nextCursor
+    const dirtyAtStart = new Set(this.sidecarDirtyIds)
     const text = journalLines(this.journalItems ?? [])
     await writeAtomic(this.journalFile, text)
     if (this.revision !== revision) return
+    const arrived = this.sidecarDirtyIds.filter((id) => !dirtyAtStart.has(id))
     if (this.journalEpoch !== epoch) {
       this.journalRewrite = true
+      this.sidecarDirtyIds = arrived
       return
     }
     this.writtenCursor = cursor
     this.journalMode = text.length === 0 ? 'empty' : 'lines'
     this.journalRewrite = false
     this.journalDirty = false
+    this.sidecarDirtyIds = arrived
+    this.uploadedSidecar = new Set(arrived)
+    await this.writeSidecar(arrived)
+    this.sidecarReset = false
   }
 
   private async flushCatalog(): Promise<void> {
@@ -366,8 +405,59 @@ export class CatalogStore {
       this.nextCursor = 0
       this.indexJournal()
       this.writtenCursor = this.nextCursor
+      this.applySidecar(this.journalItems)
     }
     return this.journalItems
+  }
+
+  private sidecarFile(): string {
+    return `${this.journalFile}.uploaded`
+  }
+
+  private resetSidecarMemory(): void {
+    this.uploadedSidecar.clear()
+    this.sidecarDirtyIds = []
+    this.sidecarLoaded = true
+    this.sidecarReset = true
+  }
+
+  private loadSidecar(): void {
+    if (this.sidecarLoaded) return
+    this.sidecarLoaded = true
+    const text = readText(this.sidecarFile())
+    for (const line of text.split('\n')) {
+      const id = cleanSidecarId(line)
+      if (id) this.uploadedSidecar.add(id)
+    }
+  }
+
+  private applySidecar(items: StoredScan[]): void {
+    this.loadSidecar()
+    if (this.uploadedSidecar.size === 0) return
+    const live = new Set<string>()
+    for (const item of items) {
+      const id = cleanSidecarId(item.scanId)
+      if (!id || !this.uploadedSidecar.has(id)) continue
+      item.uploaded = true
+      live.add(id)
+    }
+    if (live.size !== this.uploadedSidecar.size) this.uploadedSidecar = live
+  }
+
+  private async flushSidecar(): Promise<void> {
+    if (this.sidecarDirtyIds.length === 0 && !this.sidecarReset) return
+    if (this.sidecarDirtyIds.length === 0) {
+      await writeAtomic(this.sidecarFile(), '')
+      this.sidecarReset = false
+      return
+    }
+    const ids = this.sidecarDirtyIds
+    this.sidecarDirtyIds = []
+    await appendSecure(this.sidecarFile(), ids.map((id) => `${id}\n`).join(''))
+  }
+
+  private async writeSidecar(ids: string[]): Promise<void> {
+    await writeAtomic(this.sidecarFile(), ids.length === 0 ? '' : `${ids.join('\n')}\n`)
   }
 
   private note(scan: StoredScan): void {
@@ -436,6 +526,12 @@ function isScan(value: unknown): value is StoredScan {
 function journalLines(items: StoredScan[]): string {
   if (!items.length) return ''
   return `${items.map((scan) => JSON.stringify(scan)).join('\n')}\n`
+}
+
+function cleanSidecarId(value: string): string | null {
+  const id = value.trim()
+  if (!/^[A-Za-z0-9._:-]{1,80}$/.test(id)) return null
+  return id
 }
 
 function textOf(value: unknown): string {

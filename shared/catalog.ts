@@ -217,6 +217,34 @@ function sliceOwned<T>(list: T[], owned: { value: boolean }): T[] {
   return list.slice()
 }
 
+function indexBy<T>(list: readonly T[], key: (item: T) => string): Map<string, number> {
+  const index = new Map<string, number>()
+  list.forEach((item, at) => {
+    const id = key(item)
+    if (!index.has(id)) index.set(id, at)
+  })
+  return index
+}
+
+function placeRecord<T>(
+  list: T[],
+  owned: { value: boolean },
+  index: Map<string, number>,
+  key: string,
+  merged: T,
+): T[] {
+  const next = sliceOwned(list, owned)
+  const at = index.get(key)
+  if (at == null) {
+    next.unshift(merged)
+    for (const [id, pos] of index) index.set(id, pos + 1)
+    index.set(key, 0)
+    return next
+  }
+  next[at] = merged
+  return next
+}
+
 export function foldScans(catalog: LocalCatalog, scans: JournalScan[]): LocalCatalog {
   const folded = new Set(catalog.foldedScanIds)
   let pending = false
@@ -244,6 +272,9 @@ export function foldScans(catalog: LocalCatalog, scans: JournalScan[]): LocalCat
   let trusted = adopted.trusted
   let trustedAccuracy = adopted.trustedAccuracy
   let trustedSite: string | null | undefined
+  const networkAt = indexBy(networks, (network) => network.bssid)
+  const deviceAt = indexBy(devices, (device) => device.address)
+  const cellAt = indexBy(cells, (cell) => cell.key)
   for (const scan of scans) {
     if (!scan.scanId || folded.has(scan.scanId)) continue
     const scanSite = scan.siteId ?? null
@@ -270,12 +301,10 @@ export function foldScans(catalog: LocalCatalog, scans: JournalScan[]): LocalCat
     const storedSpeed = choice.adopted ? numberOrNull(scan.speedMps) : held ? trusted?.speedMps ?? null : numberOrNull(scan.speedMps)
     const heard: string[] = []
     for (const ap of collapsed) {
-      const index = networks.findIndex((network) => network.bssid === ap.bssid)
-      const existing = index >= 0 ? networks[index] : null
+      const at = networkAt.get(ap.bssid)
+      const existing = at == null ? null : networks[at] ?? null
       const merged = mergeSiteRecord(existing, ap, stored, seenAt)
-      networks = sliceOwned(networks, networksOwned)
-      if (index >= 0) networks[index] = merged
-      else networks.unshift(merged)
+      networks = placeRecord(networks, networksOwned, networkAt, ap.bssid, merged)
       heard.push(merged.bssid)
     }
     const ping = pingFrom({
@@ -290,21 +319,18 @@ export function foldScans(catalog: LocalCatalog, scans: JournalScan[]): LocalCat
     })
     for (const device of ping.devices) {
       try {
-        const index = devices.findIndex((item) => item.address === device.address)
-        const merged = mergeDevice(index >= 0 ? devices[index] : null, device, stored, seenAt)
-        devices = sliceOwned(devices, devicesOwned)
-        if (index >= 0) devices[index] = merged
-        else devices.unshift(merged)
+        const at = deviceAt.get(device.address)
+        const merged = mergeDevice(at == null ? null : devices[at] ?? null, device, stored, seenAt)
+        devices = placeRecord(devices, devicesOwned, deviceAt, device.address, merged)
       } catch {
         continue
       }
     }
     for (const cell of ping.cells) {
-      const index = cells.findIndex((item) => item.key === cellKeyOf(cell))
-      const merged = mergeCell(index >= 0 ? cells[index] : null, cell, stored, seenAt)
-      cells = sliceOwned(cells, cellsOwned)
-      if (index >= 0) cells[index] = merged
-      else cells.unshift(merged)
+      const key = cellKeyOf(cell)
+      const at = cellAt.get(key)
+      const merged = mergeCell(at == null ? null : cells[at] ?? null, cell, stored, seenAt)
+      cells = placeRecord(cells, cellsOwned, cellAt, key, merged)
     }
     history = trimHistory([...history, stripPing(ping)])
     if (choice.adopted) {

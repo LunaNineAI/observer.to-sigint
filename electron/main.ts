@@ -892,7 +892,7 @@ async function deliverBatches(batches: StoredScan[][], revision: number, orgId: 
 }
 
 async function flush(): Promise<void> {
-  await store.persist()
+  await store.durableJournal()
   if (authParked) {
     const waiting = await exclusive(() => store.unuploaded().length)
     if (waiting > 0 && !permissionNotice(message)) {
@@ -940,7 +940,7 @@ async function flush(): Promise<void> {
     }
   } finally {
     try {
-      await store.persist()
+      await store.durableJournal()
     } finally {
       flushing = false
     }
@@ -1005,6 +1005,13 @@ async function shutdown(): Promise<void> {
     await drainUntilEmpty()
   } catch (error) {
     console.error(error instanceof Error ? error.message : error)
+  }
+  if (!forceQuit) {
+    try {
+      await store.persist()
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : error)
+    }
   }
   if (forceQuit) return
   await finishQuit(tokens)

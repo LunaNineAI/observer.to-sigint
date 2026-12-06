@@ -155,6 +155,23 @@ try {
   const torn = new CatalogStore(tornCatalog, tornJournal)
   assert.deepEqual(torn.journalSince(torn.head().epoch, 0).scans.map((scan) => scan.scanId), ['whole'])
 
+  const heldJournal = join(catalogDir, 'held-journal.json')
+  const heldCatalog = join(catalogDir, 'held-catalog.json')
+  const held = new CatalogStore(heldCatalog, heldJournal)
+  held.enqueue([queuedScan('hold')])
+  await held.persist()
+  const heldBefore = readFileSync(heldJournal)
+  held.markUploaded(['hold'])
+  await held.persist()
+  assert.deepEqual(readFileSync(heldJournal), heldBefore)
+  const heldSidecar = `${heldJournal}.uploaded`
+  assert.equal(readFileSync(heldSidecar, 'utf8').trim(), 'hold')
+  assert.equal(statSync(heldSidecar).mode & 0o777, 0o600)
+  const heldAgain = new CatalogStore(heldCatalog, heldJournal)
+  assert.equal(heldAgain.unuploaded().length, 0)
+  const heldSeen = JSON.parse(heldAgain.readJournal()) as { scanId: string; uploaded?: boolean }[]
+  assert.equal(heldSeen[0]?.uploaded, true)
+
   await quiet.persist()
 } finally {
   rmSync(catalogDir, { recursive: true, force: true })

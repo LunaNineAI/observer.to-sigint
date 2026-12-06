@@ -19,7 +19,7 @@ import { packScanBatches } from '../shared/scanBatch'
 import { emptyAnchorOverlay, type AnchorOverlay } from '../shared/anchor'
 import { pointInSite, type SiteBoundary } from '../shared/sites'
 import { mergeStationaryFixes } from '../shared/stationary'
-import { unionPostalCodes } from '../shared/postal'
+import { cleanPostalCode, postalCellKey, samePostalCell, unionPostalCodes } from '../shared/postal'
 import type { MapState, OpenRow, RangeSnapshot } from './types'
 import type { Room } from '../shared/types'
 
@@ -128,12 +128,57 @@ async function uploadPending(journal: JournalScan[], journalAccountId: string): 
   return { journal: next, bssids, uploadedCount: uploadedIds.length }
 }
 
+let stampedPostalCell: string | null = null
+let stampedPostalCode: string | null = null
+
+function heardInPostalCell(
+  lat: number,
+  lon: number,
+  bestLat: number | null,
+  bestLon: number | null,
+  lastLat: number | null,
+  lastLon: number | null,
+): boolean {
+  const best = bestLat != null && bestLon != null && samePostalCell(lat, lon, bestLat, bestLon)
+  const last = lastLat != null && lastLon != null && samePostalCell(lat, lon, lastLat, lastLon)
+  return best || last
+}
+
+function hasPostalCode(codes: string[] | undefined, code: string): boolean {
+  const wanted = code.toLowerCase()
+  return (codes ?? []).some((item) => item.toLowerCase() === wanted)
+}
+
+function postalStampMissing(catalog: LocalCatalog, lat: number, lon: number, code: string): boolean {
+  if (!hasPostalCode(catalog.postalCodes, code)) return true
+  for (const network of catalog.networks) {
+    if (heardInPostalCell(lat, lon, network.bestLat, network.bestLon, network.lastLat, network.lastLon) && !hasPostalCode(network.postalCodes, code)) {
+      return true
+    }
+  }
+  for (const device of catalog.devices ?? []) {
+    if (heardInPostalCell(lat, lon, device.bestLat, device.bestLon, device.lastLat, device.lastLon) && !hasPostalCode(device.postalCodes, code)) {
+      return true
+    }
+  }
+  return false
+}
+
 async function stampPhonePostalCode(catalog: LocalCatalog): Promise<LocalCatalog> {
   const { lat, lon } = catalog.phone
   if (lat == null || lon == null) return catalog
+  const cell = postalCellKey(lat, lon)
+  if (stampedPostalCell === cell) {
+    if (!stampedPostalCode || !postalStampMissing(catalog, lat, lon, stampedPostalCode)) return catalog
+    return stampFixPostalCode(catalog, lat, lon, stampedPostalCode)
+  }
   try {
     const body = await api.postal({ lat, lon })
-    return stampFixPostalCode(catalog, lat, lon, body.postalCode)
+    const code = cleanPostalCode(body.postalCode)
+    stampedPostalCell = cell
+    stampedPostalCode = code
+    if (!code) return catalog
+    return stampFixPostalCode(catalog, lat, lon, code)
   } catch {
     return catalog
   }

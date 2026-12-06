@@ -93,6 +93,18 @@ function driveError(reason: unknown): string {
 }
 
 const NO_HITS: SearchHit[] = []
+const RECONCILE_MS = 30_000
+
+function refreshRank(mode: RefreshMode): number {
+  if (mode === 'sync') return 3
+  if (mode === 'pull') return 2
+  return 1
+}
+
+function strongerMode(current: RefreshMode | null, next: RefreshMode): RefreshMode {
+  if (!current || refreshRank(next) >= refreshRank(current)) return next
+  return current
+}
 
 export function App() {
   useSessionPresence()
@@ -145,6 +157,8 @@ export function App() {
   const [headless, setHeadless] = useState(() => readHeadless())
   const headlessRef = useRef(headless)
   headlessRef.current = headless
+  const runningRef = useRef(running)
+  runningRef.current = running
   const [archiveBusy, setArchiveBusy] = useState(false)
   const [probeListening, setProbeListening] = useState<string[]>([])
   const [probeCatalog, setProbeCatalog] = useState<SubnetCatalog | null>(null)
@@ -301,10 +315,15 @@ export function App() {
       tightenedSite.current = null
     })
   }, [demo, building, anchorLat, anchorLon, anchorBssid, anchorDeviceLat, anchorDeviceLon, sites])
-  const queue = useRef(Promise.resolve())
   const publishedView = useRef<LocalView | null>(null)
-  const localGate = useRef({ running: false, again: false })
-  const refreshRef = useRef<(mode: RefreshMode) => Promise<unknown>>(() => Promise.resolve())
+  const refreshGate = useRef({
+    running: false,
+    pending: null as RefreshMode | null,
+    tail: Promise.resolve() as Promise<void>,
+  })
+  const refreshRef = useRef<(mode: RefreshMode) => Promise<void>>(() => Promise.resolve())
+  const reconcileAt = useRef(0)
+  const reconcileTimer = useRef<number | null>(null)
   const billing = new URLSearchParams(window.location.search).get('billing')
 
   const refreshRemote = useCallback(() => {
@@ -472,47 +491,61 @@ export function App() {
     setDispositions(await api.dispositions())
   }, [])
 
-  const refresh = useCallback((mode: RefreshMode) => {
-    if (mode === 'local') {
-      if (localGate.current.running) {
-        localGate.current.again = true
-        return Promise.resolve()
+  const refresh = useCallback((mode: RefreshMode): Promise<void> => {
+    const gate = refreshGate.current
+    gate.pending = strongerMode(gate.pending, mode)
+    if (gate.running) return gate.tail
+    gate.running = true
+    gate.tail = (async () => {
+      try {
+        while (gate.pending) {
+          const chosen = gate.pending
+          gate.pending = null
+          if (chosen === 'sync' && reconcileTimer.current != null) {
+            window.clearTimeout(reconcileTimer.current)
+            reconcileTimer.current = null
+            reconcileAt.current = Date.now()
+          }
+          try {
+            const site = sessionSiteRef.current
+            const view = await loadView(
+              chosen,
+              site?.id ?? null,
+              site ? boundaryCenter(site.boundary) : null,
+              site?.boundary ?? null,
+            )
+            if (view !== publishedView.current) {
+              const previous = publishedView.current
+              publishedView.current = view
+              if (previous?.range !== view.range) setRange(view.range)
+              if (previous?.map !== view.map) setMap(view.map)
+              if (previous?.openRows !== view.openRows) setOpenRows(view.openRows)
+              if (previous?.count !== view.count) setCount(view.count)
+              if (previous?.waiting !== view.waiting) setWaiting(view.waiting)
+              if (view.syncedNow > 0) setSyncedCount(view.syncedNow)
+            }
+            setError('')
+            if (isDemoMode() || !sessionToken()) {
+              setEnrichmentStatus(null)
+            } else if (chosen !== 'local') {
+              void api.enrichmentStatus()
+                .then(setEnrichmentStatus)
+                .catch(() => setEnrichmentStatus(null))
+            }
+          } catch (reason: unknown) {
+            setError(reason instanceof Error ? reason.message : 'The catalog is unavailable')
+          }
+        }
+      } finally {
+        gate.running = false
+        if (gate.pending) {
+          const next = gate.pending
+          gate.pending = null
+          void refreshRef.current(next)
+        }
       }
-      localGate.current.running = true
-    }
-    const site = sessionSiteRef.current
-    const run = queue.current.then(() => loadView(
-      mode,
-      site?.id ?? null,
-      site ? boundaryCenter(site.boundary) : null,
-      site?.boundary ?? null,
-    ))
-    queue.current = run.then(() => undefined, () => undefined)
-    return run.then((view) => {
-      if (view === publishedView.current) return
-      const previous = publishedView.current
-      publishedView.current = view
-      if (previous?.range !== view.range) setRange(view.range)
-      if (previous?.map !== view.map) setMap(view.map)
-      if (previous?.openRows !== view.openRows) setOpenRows(view.openRows)
-      if (previous?.count !== view.count) setCount(view.count)
-      if (previous?.waiting !== view.waiting) setWaiting(view.waiting)
-      if (view.syncedNow > 0) setSyncedCount(view.syncedNow)
-      setError('')
-      if (isDemoMode() || !sessionToken()) {
-        setEnrichmentStatus(null)
-        return
-      }
-      void api.enrichmentStatus()
-        .then(setEnrichmentStatus)
-        .catch(() => setEnrichmentStatus(null))
-    }).finally(() => {
-      if (mode !== 'local') return
-      localGate.current.running = false
-      if (!localGate.current.again) return
-      localGate.current.again = false
-      void refreshRef.current('local')
-    })
+    })()
+    return gate.tail
   }, [])
   refreshRef.current = refresh
   useEffect(() => {
@@ -589,16 +622,35 @@ export function App() {
       else handles.push(handle)
     })
     void Wardrive.addListener('scansSynced', (event) => {
-      setSyncedCount(event.count)
-      if (!stop && !headlessRef.current) void refresh('pull').catch((reason: unknown) => {
-        setError(reason instanceof Error ? reason.message : 'The catalog is unavailable')
-      })
+      if (typeof event?.count === 'number') setSyncedCount(event.count)
+      if (stop || headlessRef.current) return
+      if (!runningRef.current) {
+        void refresh('pull')
+        return
+      }
+      const wait = RECONCILE_MS - (Date.now() - reconcileAt.current)
+      if (wait <= 0) {
+        reconcileAt.current = Date.now()
+        void refresh('pull')
+        return
+      }
+      if (reconcileTimer.current != null) return
+      reconcileTimer.current = window.setTimeout(() => {
+        reconcileTimer.current = null
+        reconcileAt.current = Date.now()
+        if (headlessRef.current) return
+        void refreshRef.current('pull')
+      }, wait)
     }).then((handle) => {
       if (stop) void handle.remove()
       else handles.push(handle)
     })
     return () => {
       stop = true
+      if (reconcileTimer.current != null) {
+        window.clearTimeout(reconcileTimer.current)
+        reconcileTimer.current = null
+      }
       handles.forEach((handle) => void handle.remove())
     }
   }, [refresh])

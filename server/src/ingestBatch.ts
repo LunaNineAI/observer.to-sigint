@@ -134,12 +134,13 @@ export async function applyScanBatch(
   applied: AppliedObservation[]
   enrichNetworks: NetworkRecord[]
   enrichDevices: DeviceRecord[]
+  alertCritical: boolean
 }> {
   const pending = uniqueScans(prepared)
-  if (pending.length === 0) return { applied: [], enrichNetworks: [], enrichDevices: [] }
+  if (pending.length === 0) return { applied: [], enrichNetworks: [], enrichDevices: [], alertCritical: false }
   const accepted = await claimScans(client, userId, pending.map((item) => item.scan.scanId))
   const scans = pending.filter((item) => accepted.has(item.scan.scanId.toLowerCase()))
-  if (scans.length === 0) return { applied: [], enrichNetworks: [], enrichDevices: [] }
+  if (scans.length === 0) return { applied: [], enrichNetworks: [], enrichDevices: [], alertCritical: false }
 
   const collapsed = scans.map((item) => ({
     item,
@@ -518,6 +519,7 @@ export async function applyScanBatch(
       const row = deviceRows.get(hmac)
       return row ? [row] : []
     }),
+    alertCritical: loggedFindings.some((row) => row.event.severity === 'critical' || row.event.kind === 'intrusion'),
   }
 }
 

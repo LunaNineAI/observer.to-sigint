@@ -431,7 +431,7 @@ export class Store {
     await this.db.end()
   }
 
-  async ingest(userId: string, scan: ScanInput, actorId = userId): Promise<{ applied: boolean; snapshot: RangeSnapshot; evilTwins: EvilTwinNotice[]; newAdvertisers: NewAdvertiserNotice[]; pendingEnrichment: PendingEnrichment }> {
+  async ingest(userId: string, scan: ScanInput, actorId = userId): Promise<{ applied: boolean; snapshot: RangeSnapshot; evilTwins: EvilTwinNotice[]; newAdvertisers: NewAdvertiserNotice[]; pendingEnrichment: PendingEnrichment; alertCritical: boolean }> {
     const result = await this.ingestMany(userId, [scan], actorId)
     return {
       applied: result.applied > 0,
@@ -439,10 +439,11 @@ export class Store {
       evilTwins: result.evilTwins,
       newAdvertisers: result.newAdvertisers,
       pendingEnrichment: result.pendingEnrichment,
+      alertCritical: result.alertCritical,
     }
   }
 
-  async ingestMany(userId: string, scans: ScanInput[], actorId = userId): Promise<{ applied: number; snapshot: RangeSnapshot; evilTwins: EvilTwinNotice[]; newAdvertisers: NewAdvertiserNotice[]; pendingEnrichment: PendingEnrichment }> {
+  async ingestMany(userId: string, scans: ScanInput[], actorId = userId): Promise<{ applied: number; snapshot: RangeSnapshot; evilTwins: EvilTwinNotice[]; newAdvertisers: NewAdvertiserNotice[]; pendingEnrichment: PendingEnrichment; alertCritical: boolean }> {
     const ordered = [...scans].sort((a, b) => Date.parse(a.observedAt) - Date.parse(b.observedAt)).slice(0, SCAN_BATCH_COUNT)
     const siteIds = [...new Set(ordered.flatMap((scan) => typeof scan.siteId === 'string' && scan.siteId ? [scan.siteId] : []))]
     const previous = new Map<string, RangeSnapshot>()
@@ -468,7 +469,7 @@ export class Store {
       if (batch.applied.length === 0) {
         await client.query('ROLLBACK')
         const siteId = siteIds[0]
-        return { applied: 0, snapshot: siteId ? await this.readSnapshot(userId, siteId) : emptyRange(), evilTwins: [], newAdvertisers: [], pendingEnrichment: emptyEnrichment }
+        return { applied: 0, snapshot: siteId ? await this.readSnapshot(userId, siteId) : emptyRange(), evilTwins: [], newAdvertisers: [], pendingEnrichment: emptyEnrichment, alertCritical: false }
       }
       const filed = new Map<string, typeof batch.applied>()
       for (const outcome of batch.applied) {
@@ -517,6 +518,7 @@ export class Store {
         evilTwins: uniqueTwins(batch.applied.flatMap((outcome) => outcome.evilTwins)),
         newAdvertisers: uniqueAdvertisers(batch.applied.flatMap((outcome) => outcome.newAdvertisers)),
         pendingEnrichment: { networks: batch.enrichNetworks, devices: batch.enrichDevices },
+        alertCritical: batch.alertCritical,
       }
     } catch (error) {
       await client.query('ROLLBACK')
@@ -541,18 +543,21 @@ export class Store {
     devices: DeviceRecord[]
     cells: CellRecord[]
   }> {
-    const networks = await this.siteNetworks(userId, siteId)
-    const devices = await this.siteDevices(userId, siteId)
-    const cells = await this.siteCells(userId, siteId)
+    const networks = await this.rawSiteRows<NetworkRecord>(userId, siteId, 'network')
+    const devices = await this.rawSiteRows<DeviceRecord>(userId, siteId, 'device')
+    const cells = await this.rawSiteRows<CellRecord>(userId, siteId, 'cell')
+    const enrichments = await this.enrichmentResultMap(networks, devices)
+    const enrichedNetworks = this.withNetworkEnrichment(networks, enrichments)
+    const enrichedDevices = this.withDeviceEnrichment(devices, enrichments)
     const snapshot = await this.range(userId, siteId)
     const circleKey = userKey(userId, `range:circle:${siteId}`)
     const cached = await this.redis.get(circleKey)
-    const circle = cached ? unpack<NetworkRecord[]>(cached) : circleFor(networks, snapshot)
+    const circle = cached ? unpack<NetworkRecord[]>(cached) : circleFor(enrichedNetworks, snapshot)
     if (!cached) {
       const ttl = Math.max(1, Math.ceil(snapshot.scanPeriodSeconds))
       await this.redis.set(circleKey, pack(circle), 'EX', ttl)
     }
-    return { snapshot, circle, networks, devices, cells }
+    return { snapshot, circle, networks: enrichedNetworks, devices: enrichedDevices, cells }
   }
 
   async siteOpen(userId: string, siteId: string): Promise<OpenRow[]> {
@@ -565,22 +570,12 @@ export class Store {
 
   async siteNetworks(userId: string, siteId: string): Promise<NetworkRecord[]> {
     const records = await this.rawSiteRows<NetworkRecord>(userId, siteId, 'network')
-    const enrichments = await this.enrichmentResultMap()
-    return records.map((record) => {
-      const input = inputForNetwork(record)
-      const enrichment = input ? this.enrichmentFor(input, enrichments) : null
-      return { ...record, enrichment }
-    })
+    return this.withNetworkEnrichment(records, await this.enrichmentResultMap(records, []))
   }
 
   async siteDevices(userId: string, siteId: string): Promise<DeviceRecord[]> {
     const records = await this.rawSiteRows<DeviceRecord>(userId, siteId, 'device')
-    const enrichments = await this.enrichmentResultMap()
-    return records.map((record) => {
-      const input = inputForDevice(record)
-      const enrichment = input ? this.enrichmentFor(input, enrichments) : null
-      return { ...record, enrichment }
-    })
+    return this.withDeviceEnrichment(records, await this.enrichmentResultMap([], records))
   }
 
   async siteCells(userId: string, siteId: string): Promise<CellRecord[]> {
@@ -605,12 +600,7 @@ export class Store {
 
   async catalog(userId: string): Promise<NetworkRecord[]> {
     const records = await this.rawCatalog(userId)
-    const enrichments = await this.enrichmentResultMap()
-    return records.map((record) => {
-      const input = inputForNetwork(record)
-      const enrichment = input ? this.enrichmentFor(input, enrichments) : null
-      return { ...record, enrichment }
-    })
+    return this.withNetworkEnrichment(records, await this.enrichmentResultMap(records, []))
   }
 
   private async rawCatalog(userId: string): Promise<NetworkRecord[]> {
@@ -623,12 +613,7 @@ export class Store {
 
   async devices(userId: string): Promise<DeviceRecord[]> {
     const records = await this.rawDevices(userId)
-    const enrichments = await this.enrichmentResultMap()
-    return records.map((record) => {
-      const input = inputForDevice(record)
-      const enrichment = input ? this.enrichmentFor(input, enrichments) : null
-      return { ...record, enrichment }
-    })
+    return this.withDeviceEnrichment(records, await this.enrichmentResultMap([], records))
   }
 
   private async rawDevices(userId: string): Promise<DeviceRecord[]> {
@@ -653,16 +638,49 @@ export class Store {
       ?? null
   }
 
-  private async enrichmentResultMap(): Promise<Map<string, DeviceEnrichment>> {
-    const result = await this.db.query<{ lookup_hmac: Buffer; payload: Buffer; nonce: Buffer }>(
-      'SELECT lookup_hmac, payload, nonce FROM enrichment_results',
-    )
+  private withNetworkEnrichment(records: NetworkRecord[], enrichments: Map<string, DeviceEnrichment>): NetworkRecord[] {
+    return records.map((record) => {
+      const input = inputForNetwork(record)
+      const enrichment = input ? this.enrichmentFor(input, enrichments) : null
+      return { ...record, enrichment }
+    })
+  }
+
+  private withDeviceEnrichment(records: DeviceRecord[], enrichments: Map<string, DeviceEnrichment>): DeviceRecord[] {
+    return records.map((record) => {
+      const input = inputForDevice(record)
+      const enrichment = input ? this.enrichmentFor(input, enrichments) : null
+      return { ...record, enrichment }
+    })
+  }
+
+  private async enrichmentResultMap(networks: NetworkRecord[], devices: DeviceRecord[]): Promise<Map<string, DeviceEnrichment>> {
+    const keys = new Map<string, string>()
+    const add = (input: EnrichmentInput | null) => {
+      if (!input) return
+      for (const hmac of [enrichmentIdentityHmac(input), enrichmentLookupHmac(input)]) {
+        keys.set(hmac.toString('hex'), hmac.toString('hex'))
+      }
+    }
+    for (const record of networks) add(inputForNetwork(record))
+    for (const record of devices) add(inputForDevice(record))
     const values = new Map<string, DeviceEnrichment>()
-    for (const row of result.rows) {
-      try {
-        values.set(row.lookup_hmac.toString('hex'), asEnrichment(row))
-      } catch {
-        console.error('failed to decrypt an enrichment result')
+    const list = [...keys.values()]
+    const chunk = 400
+    for (let start = 0; start < list.length; start += chunk) {
+      const slice = list.slice(start, start + chunk)
+      const result = await this.db.query<{ lookup_hmac: Buffer; payload: Buffer; nonce: Buffer }>(
+        `SELECT lookup_hmac, payload, nonce
+         FROM enrichment_results
+         WHERE lookup_hmac IN (SELECT decode(item, 'hex') FROM unnest($1::text[]) AS item)`,
+        [slice],
+      )
+      for (const row of result.rows) {
+        try {
+          values.set(row.lookup_hmac.toString('hex'), asEnrichment(row))
+        } catch {
+          console.error('failed to decrypt an enrichment result')
+        }
       }
     }
     return values
@@ -2171,7 +2189,7 @@ export class Store {
 
   private async cacheRange(userId: string, siteId: string, snapshot: RangeSnapshot, heard: NetworkRecord[]): Promise<void> {
     const ttl = Math.max(1, Math.ceil(snapshot.scanPeriodSeconds))
-    const networks = await this.siteNetworks(userId, siteId)
+    const networks = await this.rawSiteRows<NetworkRecord>(userId, siteId, 'network')
     const circle = circleFor(networks, snapshot)
     await this.redis.set(userKey(userId, `range:heard:${siteId}`), pack(snapshot), 'EX', ttl)
     await this.redis.set(userKey(userId, `range:circle:${siteId}`), pack(circle), 'EX', ttl)
