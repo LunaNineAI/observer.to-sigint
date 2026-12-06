@@ -51,6 +51,8 @@ export default function PciPage() {
         <a href="/compliance">Quarterly evidence</a>
         {" · "}
         <a href="/">Home defense</a>
+        {" · "}
+        <a href="/source">Source</a>
       </p>
     </main>
   );

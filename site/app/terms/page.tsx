@@ -13,6 +13,8 @@ export default function TermsPage() {
         {" · "}
         <a href="/about">About</a>
         {" · "}
+        <a href="/source">Source</a>
+        {" · "}
         <a href="/privacy">Privacy Policy</a>
       </p>
       <article className="legal-copy">{text}</article>

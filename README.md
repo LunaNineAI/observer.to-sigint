@@ -1,8 +1,10 @@
 # Observer.to
 
+Observer.to is open source under the Apache License 2.0. This repository is [https://github.com/LunaNineAI/observer.to-sigint](https://github.com/LunaNineAI/observer.to-sigint). It contains the Mac app, the optional Android app, the signed-in observer, the API, and the public site.
+
 Observer.to records the wireless presence around a place you are responsible for. The public site is the Next.js app in `site/`. Production serves it at `https://observer.to`. The signed-in observer is the Vite app in `src/`, served at `/app` and `/auth/verify`. The API stores each account's records in Postgres and keeps a short-lived snapshot in Redis. Search and questions stay inside that account.
 
-The Mac app is the scanner. It records Wi-Fi, public Bluetooth advertisements, and its own GPS, altitude, and speed. The browser shows what the app has already uploaded. An optional Android app can scan as well. The Mac app source is [https://github.com/2050-to/observer.to-sigint](https://github.com/2050-to/observer.to-sigint).
+The Mac app is the scanner. It records Wi-Fi, public Bluetooth advertisements, and its own GPS, altitude, and speed. The browser shows what the app has already uploaded. An optional Android app can scan as well.
 
 The observer is free: drives, range, a map, open networks, a log, enrichment, CSV and Markdown export, an owned-network check, and a This Mac security checklist. The owned-network check lists addresses and announced names on a network you own. It does not open video, try passwords, or record traffic. The checklist report stays on the Mac and is not uploaded.
 
@@ -216,8 +218,6 @@ On first **Start drive**, the app asks for location, nearby Wi-Fi devices, and n
 
 ## macOS
 
-The Mac app source is [https://github.com/2050-to/observer.to-sigint](https://github.com/2050-to/observer.to-sigint).
-
 To build an ad-hoc signed disk image from this checkout:
 
 ```bash
@@ -237,3 +237,7 @@ npm run mac:release
 Publishing the download copies `release/Observer.to.dmg` to the Render disk at `MAC_DMG_PATH` (`/var/observer/Observer.to.dmg`).
 
 Open `release/Observer.to.dmg`, drag **Observer.to** to Applications, and open it. Sign in, then on the first **Start drive**, allow Location and Bluetooth. The app uses the same screens as Android and scans on the same timing: Wi-Fi networks, public Bluetooth advertisements, and this Mac's GPS, altitude, and speed. A drive keeps running if you close the window. Click the Dock icon to bring it back, and quit from the app menu to stop it. macOS does not reveal a Bluetooth advertiser's hardware address, so each advertisement is keyed by the identifier CoreBluetooth gives this app. macOS also does not provide tower identity, so cell sites are collected on the phone and show up here after those scans sync. The built-in radio records public beacons. It does not capture packets, and it does not see deauthentication frames.
+
+## License
+
+Observer.to is licensed under the Apache License 2.0. The text is in [LICENSE](LICENSE). Copyright 2026 LunaNineAI.

@@ -1,7 +1,11 @@
 {
   "name": "wifi-mapping",
   "private": true,
-  "version": "0.1.77",
+  "version": "0.1.78",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/LunaNineAI/observer.to-sigint.git"
+  },
   "type": "module",
   "scripts": {
     "dev": "vite",

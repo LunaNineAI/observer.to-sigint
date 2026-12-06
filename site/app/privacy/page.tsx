@@ -13,6 +13,8 @@ export default function PrivacyPage() {
         {" · "}
         <a href="/about">About</a>
         {" · "}
+        <a href="/source">Source</a>
+        {" · "}
         <a href="/terms">Terms of Service</a>
       </p>
       <article className="legal-copy">{text}</article>

@@ -47,6 +47,8 @@ export default function AboutPage() {
         {" · "}
         <a href="/compliance">Quarterly evidence</a>
         {" · "}
+        <a href="/source">Source</a>
+        {" · "}
         <a href="/terms">Terms of Service</a>
         {" · "}
         <a href="/privacy">Privacy Policy</a>

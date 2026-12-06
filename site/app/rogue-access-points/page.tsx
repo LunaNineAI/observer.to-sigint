@@ -44,6 +44,8 @@ export default function RoguePage() {
         {" · "}
         <a href="/">Home defense</a>
         {" · "}
+        <a href="/source">Source</a>
+        {" · "}
         <a href="/app?demo=1">See the Harbor Annex walk</a>
         {" · "}
         <a href="/terms">Terms of Service</a>

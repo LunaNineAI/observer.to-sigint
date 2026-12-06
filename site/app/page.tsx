@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
+import { sourceHref } from "../lib/source";
 
-const macAppHref = "https://github.com/2050-to/observer.to-sigint";
 const macDownloadHref = "/release/Observer.to.dmg";
 
 export const metadata: Metadata = {
@@ -32,7 +32,7 @@ export default function Page() {
           <a className="button" href="/app">Sign in</a>
           <a className="button" href="/app?demo=1">Try demo</a>
           <a className="button" href={macDownloadHref}>Download for Mac</a>
-          <a className="button" href={macAppHref}>Mac app on GitHub</a>
+          <a className="button" href={sourceHref}>Source on GitHub</a>
         </div>
       </header>
 
@@ -160,6 +160,8 @@ export default function Page() {
         <a href="/compliance">Quarterly evidence</a>
         {" · "}
         <a href="/about">About</a>
+        {" · "}
+        <a href="/source">Source</a>
         {" · "}
         <a href="/terms">Terms of Service</a>
         {" · "}
