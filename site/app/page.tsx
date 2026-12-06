@@ -125,17 +125,33 @@ export default function Page() {
 
       <section id="limits" aria-labelledby="limits-heading">
         <h2 id="limits-heading">What it will not do</h2>
+        <h3>Signals</h3>
         <ul>
           <li>It records public beacons from the built-in Mac radio. It does not capture packets.</li>
           <li>macOS randomizes Bluetooth addresses. A Bluetooth result is presence, not a stable device identity.</li>
           <li>It does not intercept protected Wi-Fi, active Bluetooth connections, or cellular calls and messages, and it does not capture subscriber identities such as IMSI or TMSI.</li>
           <li>It does not transmit, jam, or spoof.</li>
           <li>It does not track a person from a hardware address.</li>
+        </ul>
+        <h3>Wi-Fi motion</h3>
+        <ul>
           <li>Room motion needs a node you allow. The Mac listens. It does not name a person. A pet-class rise does not alert. Confidence stays at medium or below.</li>
+        </ul>
+        <h3>Decoy ports</h3>
+        <ul>
           <li>Decoys run only on a claimed network you own. They listen on ports above 1024. They do not reply, and they do not store what was sent.</li>
+        </ul>
+        <h3>This Mac</h3>
+        <ul>
           <li>The security checklist stays on this Mac. It is not uploaded. The button does not change FileVault or System Integrity Protection.</li>
+        </ul>
+        <h3>Account</h3>
+        <ul>
           <li>Search and questions stay inside the workspace you are signed into.</li>
           <li>Sign in with your email. The first time, you accept the Terms of Service and the Privacy Policy and confirm you are 18 or older.</li>
+        </ul>
+        <h3>Who it is for</h3>
+        <ul>
           <li>Observer.to is for a household, and for a local shop or office that household is responsible for.</li>
           <li>There is no Windows app. We choose not to support Windows because of its inherent security flaws. The scanner is the Mac app. An Android phone can still scan. The checklist and the decoy watch are on the Mac.</li>
         </ul>

@@ -12,6 +12,7 @@ import { keepSweep, scanPeriodFor } from '../shared/dwell.js'
 import { locationIsFresh } from '../shared/siteScope.js'
 import { accountIdFromToken, afterUpload, groupScansByOrg, scansForToken } from '../shared/driveSync.js'
 import { packScanBatches } from '../shared/scanBatch.js'
+import { partitionSweeps, type UploadPicture } from '../shared/sweepDiff.js'
 import { recentAppLog, reportAppError, setAppLogSink } from './appLog'
 import { CatalogStore, type StoredScan } from './catalog'
 import { scanThisMac } from './hostScan'
@@ -38,6 +39,7 @@ const RETIRED_MAC_FILES = [
   'owned-prefs.json',
 ]
 const DRAIN_RETRY_MS = 5000
+const UPLOAD_WINDOW_MS = 30_000
 
 interface ScannerModule {
   start(callback: (json: string) => void): void
@@ -106,6 +108,7 @@ let apiAgent: Agent | null = null
 let rendererToken = ''
 let authParked = false
 let drainTimer: ReturnType<typeof setTimeout> | null = null
+let uploadedPicture: UploadPicture | null = null
 let endingSession = false
 let allowQuit = false
 let forceQuit = false
@@ -264,7 +267,8 @@ async function acceptRendererToken(next: string): Promise<void> {
     writeSensor({ keep: true, apiUrl: prefs.apiUrl || apiUrl, token: rendererToken })
   }
   authParked = false
-  scheduleDrain()
+  uploadedPicture = null
+  scheduleDrain(0, true)
 }
 
 function clearDrain(): void {
@@ -273,17 +277,18 @@ function clearDrain(): void {
   drainTimer = null
 }
 
-function scheduleDrain(delayMs = 0): void {
+function scheduleDrain(delayMs = 0, replace = false): void {
   if (authParked || !uploadToken()) {
     clearDrain()
     return
   }
-  if (drainTimer) return
+  if (drainTimer && !replace) return
+  if (replace) clearDrain()
   drainTimer = setTimeout(() => {
     drainTimer = null
     void flush().catch(() => {
       reportAppError('The drive could not upload.')
-      if (uploadToken()) scheduleDrain(DRAIN_RETRY_MS)
+      if (uploadToken()) scheduleDrain(DRAIN_RETRY_MS, true)
     })
   }, delayMs)
 }
@@ -913,6 +918,7 @@ async function flush(): Promise<void> {
   }
   flushing = true
   let accepted = 0
+  let uploadFailed = false
   try {
     let again = true
     while (again && !forceQuit && !authParked) {
@@ -920,10 +926,14 @@ async function flush(): Promise<void> {
       const pending = await exclusive(() => {
         const waiting = store.unuploaded()
         const auth = uploadToken()
+        const chosen = partitionSweeps(scansForToken(waiting, accountIdFromToken(auth), store.accountId()), uploadedPicture)
+        const skipIds = chosen.skip.map((scan) => scan.scanId).filter(Boolean)
+        if (skipIds.length > 0) store.markUploaded(skipIds)
         return {
-          items: scansForToken(waiting, accountIdFromToken(auth), store.accountId()),
+          items: chosen.upload,
+          picture: chosen.picture,
           revision: store.revision,
-          waiting: waiting.length,
+          waiting: store.unuploaded().length,
         }
       })
       if (pending.waiting > 0 && !permissionNotice(message)) {
@@ -941,7 +951,11 @@ async function flush(): Promise<void> {
           break
         }
       }
-      if (failed) break
+      if (failed) {
+        uploadFailed = true
+        break
+      }
+      uploadedPicture = pending.picture
       again = flushAgain
     }
   } finally {
@@ -962,7 +976,9 @@ async function flush(): Promise<void> {
   }
   applyPeriod()
   const mine = await ownedPending()
-  if (mine > 0 && !discarding && !quitting && !authParked) scheduleDrain(DRAIN_RETRY_MS)
+  if (mine > 0 && !discarding && !quitting && !authParked) {
+    scheduleDrain(uploadFailed ? DRAIN_RETRY_MS : UPLOAD_WINDOW_MS, uploadFailed)
+  }
 }
 
 async function drainUntilEmpty(): Promise<void> {
@@ -987,6 +1003,7 @@ async function endDrive(): Promise<void> {
     if (driving) await captureFinalReading(true)
     await sampleChain
     await store.persist()
+    clearDrain()
     await flush()
     const pending = await exclusive(() => store.unuploaded().length)
     if (driving && pending === 0 && !message.startsWith('Synced')) message = 'Drive is stopped.'
@@ -1054,7 +1071,7 @@ async function onNativeScan(payload: NativeScan): Promise<void> {
   })
   maybePromptLocation(message)
   window?.webContents.send('wardrive:queued', {})
-  if (pending > 0) scheduleDrain()
+  if (pending > 0) scheduleDrain(UPLOAD_WINDOW_MS)
 }
 
 function registerObserverProtocol(): void {
@@ -1283,7 +1300,7 @@ function registerIpc(): void {
     await exclusive(() => store.enqueue(Array.isArray(scans) ? scans : []))
     await store.persist()
     window?.webContents.send('wardrive:queued', {})
-    scheduleDrain()
+    scheduleDrain(0, true)
   })
   ipcMain.handle('wardrive:replace', async (_event, options: { catalog?: string; journal?: string }) => {
     discarding = true
@@ -1359,6 +1376,7 @@ function registerIpc(): void {
         await new Promise((resolve) => setTimeout(resolve, 25))
       }
       await sampleChain
+      uploadedPicture = null
       await exclusive(() => store.clear())
       await store.persist()
       discardRetiredMacFiles()

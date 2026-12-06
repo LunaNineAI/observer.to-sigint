@@ -16,6 +16,7 @@ import {
 import { accountIdFromToken, scansForToken } from '../shared/driveSync'
 import { catalogPictureKey, holdPicture } from '../shared/pictureKey'
 import { packScanBatches } from '../shared/scanBatch'
+import { partitionSweeps, type UploadPicture } from '../shared/sweepDiff'
 import { emptyAnchorOverlay, type AnchorOverlay } from '../shared/anchor'
 import { pointInSite, type SiteBoundary } from '../shared/sites'
 import { mergeStationaryFixes } from '../shared/stationary'
@@ -93,6 +94,8 @@ function uploadBody(batch: JournalScan[]): string {
   return JSON.stringify({ scans: batch.map(uploadScan) })
 }
 
+let uploadedPicture: UploadPicture | null = null
+
 async function uploadPending(journal: JournalScan[], journalAccountId: string): Promise<{ journal: JournalScan[]; bssids: string[]; uploadedCount: number }> {
   const next = journal.map((scan) => ({ ...scan }))
   const uploadedIds: string[] = []
@@ -100,7 +103,13 @@ async function uploadPending(journal: JournalScan[], journalAccountId: string): 
   let applied = false
   let failure: Error | null = null
   const pending = scansForToken(next.filter((scan) => !scan.uploaded), accountIdFromToken(sessionToken()), journalAccountId)
-  const batches = packScanBatches(pending, uploadBody)
+  const chosen = partitionSweeps(pending, uploadedPicture)
+  const skipped = new Set(chosen.skip.map((scan) => scan.scanId))
+  for (const scan of next) {
+    if (skipped.has(scan.scanId)) scan.uploaded = true
+  }
+  const skippedIds = [...skipped].filter(Boolean)
+  const batches = packScanBatches(chosen.upload, uploadBody)
   for (const batch of batches) {
     try {
       const saved = await api.scanBatch(batch.map(uploadScan))
@@ -120,10 +129,10 @@ async function uploadPending(journal: JournalScan[], journalAccountId: string): 
       break
     }
   }
-  if (uploadedIds.length > 0) {
-    await Wardrive.markUploaded({ scanIds: JSON.stringify(uploadedIds) })
-    track('scan_uploaded', { applied, count: countBand(uploadedIds.length) })
-  }
+  if (!failure) uploadedPicture = chosen.picture
+  const settledIds = [...skippedIds, ...uploadedIds]
+  if (settledIds.length > 0) await Wardrive.markUploaded({ scanIds: JSON.stringify(settledIds) })
+  if (uploadedIds.length > 0) track('scan_uploaded', { applied, count: countBand(uploadedIds.length) })
   if (failure && uploadedIds.length === 0) throw failure
   return { journal: next, bssids, uploadedCount: uploadedIds.length }
 }

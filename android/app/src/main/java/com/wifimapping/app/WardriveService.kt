@@ -61,6 +61,8 @@ class WardriveService : Service() {
     private var throttleUntil = 0L
     private var flushing = false
     private var flushAgain = false
+    private var uploadArmed = false
+    private var uploadedPicture: SweepDiff.Picture? = null
     private var locationCallback: LocationCallback? = null
     private var sensorManager: SensorManager? = null
     private var pressureListener: SensorEventListener? = null
@@ -83,7 +85,8 @@ class WardriveService : Service() {
     }
 
     private val scanTask = Runnable { requestScan() }
-    private val retryTask = Runnable {
+    private val uploadTask = Runnable {
+        uploadArmed = false
         if (!authParked && token.isNotBlank() && ::outbox.isInitialized && outbox.countUnuploaded() > 0) {
             Thread { flush() }.start()
         }
@@ -218,7 +221,8 @@ class WardriveService : Service() {
         authParked = false
         resumeOnRestart = true
         persistDrive()
-        handler.removeCallbacks(retryTask)
+        uploadedPicture = null
+        clearUploadSchedule()
         Thread { flush() }.start()
     }
 
@@ -230,21 +234,38 @@ class WardriveService : Service() {
             .build()
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                if (!authParked && token.isNotBlank()) Thread { flush() }.start()
+                handler.post {
+                    if (authParked || token.isBlank()) return@post
+                    clearUploadSchedule()
+                    Thread { flush() }.start()
+                }
             }
         }
         networkCallback = callback
         manager.registerNetworkCallback(request, callback)
     }
 
-    private fun scheduleRetry() {
-        handler.removeCallbacks(retryTask)
-        handler.postDelayed(retryTask, 15_000L)
+    private fun clearUploadSchedule() {
+        uploadArmed = false
+        handler.removeCallbacks(uploadTask)
+    }
+
+    private fun scheduleUpload(delayMs: Long, replace: Boolean = false) {
+        handler.post {
+            if (authParked || token.isBlank()) {
+                clearUploadSchedule()
+                return@post
+            }
+            if (uploadArmed && !replace) return@post
+            handler.removeCallbacks(uploadTask)
+            uploadArmed = true
+            handler.postDelayed(uploadTask, delayMs)
+        }
     }
 
     override fun onDestroy() {
         handler.removeCallbacks(scanTask)
-        handler.removeCallbacks(retryTask)
+        clearUploadSchedule()
         networkCallback?.let { callback ->
             getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(callback)
         }
@@ -409,22 +430,8 @@ class WardriveService : Service() {
             outbox.append(body)
         }
         WardrivePlugin.emitScanQueued()
-        if (!authParked && token.isNotBlank() && hearsSaved(networks)) {
-            Thread { flush() }.start()
-        } else {
-            updateStatus(waitingStatus())
-            if (!authParked && token.isNotBlank()) scheduleRetry()
-        }
-    }
-
-    private fun hearsSaved(networks: JSONArray): Boolean {
-        val saved = outbox.syncedBssids()
-        if (saved.isEmpty()) return false
-        for (index in 0 until networks.length()) {
-            val bssid = networks.getJSONObject(index).optString("bssid").trim().lowercase()
-            if (bssid.isNotEmpty() && saved.contains(bssid)) return true
-        }
-        return false
+        if (authParked || token.isBlank()) updateStatus(waitingStatus())
+        else scheduleUpload(30_000L)
     }
 
     private fun flush() {
@@ -444,10 +451,22 @@ class WardriveService : Service() {
                 synchronized(this) { flushAgain = false }
                 val generation = Outbox.generation
                 val pending = outbox.durableUnuploaded()
+                val chosen = SweepDiff.partition(pending.filter { canUpload(it) }, uploadedPicture)
+                if (chosen.skip.isNotEmpty()) {
+                    val wroteSkip = synchronized(Outbox.lock) {
+                        if (!uploadsOpen || Outbox.generation != generation) false
+                        else {
+                            outbox.stageUploaded(chosen.skip)
+                            true
+                        }
+                    }
+                    if (wroteSkip) outbox.whenDurable()
+                }
                 val uploadedIds = mutableListOf<String>()
                 val synced = mutableListOf<String>()
+                var persisted = chosen.upload.isEmpty()
                 failed = false
-                for (body in pending) {
+                for (body in chosen.upload) {
                     if (!uploadsOpen) {
                         failed = true
                         break
@@ -487,11 +506,13 @@ class WardriveService : Service() {
                         }
                     }
                     if (wrote) {
+                        persisted = true
                         outbox.whenDurable()
                         accepted += uploadedIds.size
                     }
                 }
                 if (failed) break
+                if (persisted) uploadedPicture = chosen.picture
                 again = synchronized(this) { flushAgain }
             }
         } finally {
@@ -505,7 +526,9 @@ class WardriveService : Service() {
         } else if (outbox.countUnuploaded() > 0) {
             updateStatus(waitingStatus())
         }
-        if (failed && !authParked && token.isNotBlank()) scheduleRetry()
+        if (authParked || token.isBlank()) return
+        if (failed) scheduleUpload(15_000L, replace = true)
+        else if (outbox.durableUnuploaded().any { canUpload(it) }) scheduleUpload(30_000L)
     }
 
     private fun canUpload(body: JSONObject): Boolean {
