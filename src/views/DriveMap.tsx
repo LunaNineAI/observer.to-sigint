@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import L from 'leaflet'
 import { activeDevice, blendedDevice, joinedRssi } from '../../shared/rangeLayout'
 import { haversineMeters } from '../../shared/geo'
@@ -497,6 +497,7 @@ export const DriveMap = memo(function DriveMap({
   sites = [],
   siteId = null,
   showOutputLog = false,
+  outputPin = null,
 }: {
   map: MapState | null
   focus: { lat: number; lon: number; label: string } | null
@@ -513,6 +514,7 @@ export const DriveMap = memo(function DriveMap({
   draftFor: (id: string, fallback: string) => string
   rename: (id: string, value: string) => void
   showOutputLog?: boolean
+  outputPin?: ReactNode
 }) {
   const demo = isDemoMode()
   const areas = useMemo(() => radioAreas(sites), [sites])
@@ -1571,7 +1573,7 @@ export const DriveMap = memo(function DriveMap({
       <div className="map-frame">
         <div ref={host} className="map" />
       </div>
-      {showOutputLog && <OutputLog />}
+      {showOutputLog && <OutputLog pin={outputPin} />}
       <RadioDetail
         map={map}
         pinKey={pickedKey}

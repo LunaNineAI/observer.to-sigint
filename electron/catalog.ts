@@ -43,6 +43,18 @@ export interface JournalDelta {
 
 type JournalMode = 'empty' | 'array' | 'lines'
 
+let interruptNextDiskWrite: (() => void) | null = null
+
+export function testInterruptNextDiskWrite(hook: () => void): void {
+  interruptNextDiskWrite = hook
+}
+
+function consumeDiskInterrupt(): void {
+  const hook = interruptNextDiskWrite
+  interruptNextDiskWrite = null
+  hook?.()
+}
+
 export class CatalogStore {
   revision = 0
   private journalItems: StoredScan[] | null = null
@@ -244,19 +256,24 @@ export class CatalogStore {
   }
 
   private async finishDisk(): Promise<void> {
-    if (!this.needsWrite() && !this.kicked) {
-      await this.chain
-    } else {
+    let failures = 0
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      if (!this.needsWrite() && !this.kicked) {
+        await this.chain
+        if (this.diskFailed) throw new Error('The journal could not be written.')
+        if (!this.needsWrite() && !this.kicked) return
+      }
       this.diskFailed = false
       this.kick()
       await this.chain
-      if (this.needsWrite()) {
-        this.diskFailed = false
-        this.kick()
-        await this.chain
+      if (this.diskFailed) {
+        failures += 1
+        if (failures >= 2) throw new Error('The journal could not be written.')
+        continue
       }
+      if (!this.needsWrite() && !this.kicked) return
     }
-    if (this.needsWrite()) throw new Error('journal write failed')
+    if (this.needsWrite()) throw new Error('The journal could not be written.')
   }
 
   private remember(scan: StoredScan): void {
@@ -557,12 +574,14 @@ function readText(file: string): string {
 }
 
 async function appendSecure(file: string, line: string): Promise<void> {
+  consumeDiskInterrupt()
   await mkdir(dirname(file), { recursive: true })
   await appendFile(file, line, { encoding: 'utf8', mode: 0o600 })
   await chmod(file, 0o600)
 }
 
 async function writeAtomic(file: string, text: string): Promise<void> {
+  consumeDiskInterrupt()
   await mkdir(dirname(file), { recursive: true })
   const temp = `${file}.${process.pid}.tmp`
   try {

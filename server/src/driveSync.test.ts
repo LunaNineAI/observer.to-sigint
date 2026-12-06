@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { CatalogStore, type StoredScan } from '../../electron/catalog.js'
+import { CatalogStore, testInterruptNextDiskWrite, type StoredScan } from '../../electron/catalog.js'
 import { parseSensor, serializeSensor } from '../../electron/sensorFile.js'
 import { accountIdFromToken, afterUpload, groupScansByOrg, scansForToken } from '../../shared/driveSync.js'
 
@@ -173,6 +173,22 @@ try {
   assert.equal(heldSeen[0]?.uploaded, true)
 
   await quiet.persist()
+
+  const raced = new CatalogStore(join(catalogDir, 'race-catalog.json'), join(catalogDir, 'race-journal.json'))
+  raced.enqueue([queuedScan('first')])
+  testInterruptNextDiskWrite(() => {
+    raced.enqueue([queuedScan('second')])
+  })
+  await raced.persist()
+  const racedDisk = readFileSync(join(catalogDir, 'race-journal.json'), 'utf8')
+  assert.match(racedDisk, /first/)
+  assert.match(racedDisk, /second/)
+
+  const blocked = join(catalogDir, 'blocked')
+  writeFileSync(blocked, 'not-a-directory')
+  const broken = new CatalogStore(join(blocked, 'catalog.json'), join(blocked, 'journal.json'))
+  broken.enqueue([queuedScan('nope')])
+  await assert.rejects(broken.persist(), /The journal could not be written/)
 } finally {
   rmSync(catalogDir, { recursive: true, force: true })
 }

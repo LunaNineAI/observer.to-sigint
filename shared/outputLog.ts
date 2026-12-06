@@ -14,6 +14,7 @@ const JWT = /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g
 const BEARER = /\b(?:bearer|token)\s+[A-Za-z0-9._~+/-]{8,}/gi
 const QUERY = /([?&#](?:token|access_token|refresh_token|session|code)=)[^&\s]+/gi
 const OPAQUE = /\b(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{32,}\b/g
+const REMOTE = /^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/
 
 let lines: OutputLine[] = []
 let nextId = 1
@@ -21,6 +22,7 @@ const listeners = new Set<() => void>()
 
 export function scrubMessage(raw: string): string {
   const text = raw
+    .replace(REMOTE, '')
     .replace(JWT, '[token]')
     .replace(BEARER, (match) => (match.toLowerCase().startsWith('bearer') ? 'bearer [token]' : 'token [token]'))
     .replace(QUERY, '$1[token]')

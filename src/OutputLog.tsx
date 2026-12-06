@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { clearOutput, logError, outputLines, subscribeOutput, type OutputLine } from '../shared/outputLog'
 
 const WIDE_QUERY = '(min-width: 900px)'
@@ -25,7 +25,7 @@ function clock(iso: string): string {
   return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 }
 
-export function OutputLog() {
+export function OutputLog({ pin = null }: { pin?: ReactNode }) {
   const lines = useOutputLines()
   const listRef = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
@@ -37,6 +37,7 @@ export function OutputLog() {
 
   return (
     <aside className="output-log" aria-label="Output">
+      {pin}
       <div className="output-log-bar">
         <h2>Output</h2>
         <button type="button" onClick={() => clearOutput()} disabled={lines.length === 0}>Clear</button>

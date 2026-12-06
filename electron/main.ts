@@ -894,7 +894,11 @@ async function deliverBatches(batches: StoredScan[][], revision: number, orgId: 
 }
 
 async function flush(): Promise<void> {
-  await store.durableJournal()
+  try {
+    await store.durableJournal()
+  } catch {
+    // The journal writer already recorded the disk error. Scans held in memory can still upload.
+  }
   if (authParked) {
     const waiting = await exclusive(() => store.unuploaded().length)
     if (waiting > 0 && !permissionNotice(message)) {

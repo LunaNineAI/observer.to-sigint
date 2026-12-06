@@ -857,6 +857,31 @@ export function App() {
 
   const logBeside = wide && !embed
   const logInMap = !wide && !embed && !gateOpen && !headless && tab === 'map'
+  const readings = !embed ? (
+    <section className="status output-pin" aria-label="Measurements">
+      <span>Speed {formatSpeed(range?.speedMps, units)}</span>
+      <span>Dwell {range ? range.dwellSeconds.toFixed(1) : '…'} s</span>
+      <span>Scan every {range ? range.scanPeriodSeconds.toFixed(2) : '…'} s</span>
+      <span>Radius {range ? (units === 'imperial' ? formatSpan(range.radiusM, units) : `${range.radiusM.toFixed(0)} m`) : `… ${units === 'imperial' ? 'ft' : 'm'}`}</span>
+      <span>{map?.accessPoints.length ?? 0} access points</span>
+      {waiting > 0 && <span>{waitingText(waiting)}</span>}
+      {waiting === 0 && syncedCount > 0 && <span>{syncedText(syncedCount)}</span>}
+      {syncingNote(note) && <span>{note}</span>}
+      {!gateOpen && (
+        <button
+          type="button"
+          aria-pressed={headless}
+          onClick={() => {
+            const next = !headless
+            setHeadless(next)
+            writeHeadless(next)
+          }}
+        >
+          {headless ? 'Show the picture' : 'Headless'}
+        </button>
+      )}
+    </section>
+  ) : null
 
   return (
     <UnitSystemProvider system={units}>
@@ -923,29 +948,6 @@ export function App() {
           </div>
         )}
       </header>}
-      {!embed && <section className="status">
-        <span>Speed {formatSpeed(range?.speedMps, units)}</span>
-        <span>Dwell {range ? range.dwellSeconds.toFixed(1) : '…'} s</span>
-        <span>Scan every {range ? range.scanPeriodSeconds.toFixed(2) : '…'} s</span>
-        <span>Radius {range ? (units === 'imperial' ? formatSpan(range.radiusM, units) : `${range.radiusM.toFixed(0)} m`) : `… ${units === 'imperial' ? 'ft' : 'm'}`}</span>
-        <span>{map?.accessPoints.length ?? 0} access points</span>
-        {waiting > 0 && <span>{waitingText(waiting)}</span>}
-        {waiting === 0 && syncedCount > 0 && <span>{syncedText(syncedCount)}</span>}
-        {syncingNote(note) && <span>{note}</span>}
-        {!gateOpen && (
-          <button
-            type="button"
-            aria-pressed={headless}
-            onClick={() => {
-              const next = !headless
-              setHeadless(next)
-              writeHeadless(next)
-            }}
-          >
-            {headless ? 'Show the picture' : 'Headless'}
-          </button>
-        )}
-      </section>}
       {billing === 'success' && account && account.alerts.status !== 'active' && (
         <p className="note">Stripe has not confirmed the subscription yet. Alerts turn on after that confirmation, not from this page.</p>
       )}
@@ -1086,6 +1088,7 @@ export function App() {
           sites={viewSites}
           siteId={preferredSiteId}
           showOutputLog={logInMap}
+          outputPin={readings}
         />
       )}
       {tab === 'open' && (
@@ -1193,9 +1196,9 @@ export function App() {
         />
       )}
       </>}
-      {!embed && !logBeside && !logInMap && <OutputLog />}
+      {!embed && !logBeside && !logInMap && <OutputLog pin={readings} />}
       </div>
-      {logBeside && <OutputLog />}
+      {logBeside && <OutputLog pin={readings} />}
       </div>
       </div>
     </main>

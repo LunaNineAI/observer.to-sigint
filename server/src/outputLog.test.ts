@@ -12,6 +12,10 @@ import {
 resetOutputLog()
 
 assert.equal(scrubMessage('  hello   there '), 'hello there')
+assert.equal(
+  scrubMessage("Error invoking remote method 'wardrive:save': Error: The journal could not be written."),
+  'The journal could not be written.',
+)
 assert.equal(scrubMessage('Choose a site before sensing.'), 'Choose a site before sensing.')
 
 const jwt = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N'
