@@ -1,4 +1,5 @@
 import { CLIP_MAX_BYTES } from '../shared/cameras'
+import { stateCode, zipCode } from '../shared/places'
 import { SESSION_ELSEWHERE } from '../shared/plans'
 import { clearSession, sessionToken } from './session'
 import { track } from './analytics'
@@ -118,6 +119,23 @@ export interface WifiPlace {
   lastSeen: string
 }
 
+export class ApiFailure extends Error {
+  readonly postal?: string
+  readonly region?: string
+
+  constructor(message: string, postal?: string, region?: string) {
+    super(message)
+    this.postal = postal
+    this.region = region
+  }
+}
+
+export function placeCorrection(reason: unknown): { postal?: string; region?: string } | null {
+  if (!(reason instanceof ApiFailure)) return null
+  if (!reason.postal && !reason.region) return null
+  return { postal: reason.postal, region: reason.region }
+}
+
 async function request(path: string, init?: RequestInit): Promise<Response> {
   const headers = new Headers(init?.headers)
   const token = sessionToken()
@@ -129,9 +147,13 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
   if (!response.ok) {
     track('api_failed', { route: routeGroup(path), status: response.status })
     let message = response.statusText
+    let postal: string | undefined
+    let region: string | undefined
     try {
-      const body = await response.json() as { error?: string }
+      const body = await response.json() as { error?: string; postal?: unknown; region?: unknown }
       if (body.error) message = body.error
+      postal = zipCode(typeof body.postal === 'string' ? body.postal : null) ?? undefined
+      region = stateCode(typeof body.region === 'string' ? body.region : null) ?? undefined
     } catch {
       message = response.statusText
     }
@@ -141,7 +163,7 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
       }
       clearSession()
     }
-    throw new Error(message)
+    throw new ApiFailure(message, postal, region)
   }
   return response
 }

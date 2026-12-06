@@ -30,6 +30,26 @@ export function siteAddressFromInput(input: SiteAddressInput): SiteAddress | nul
   })
 }
 
+export function SitePlaceCorrection({
+  postal,
+  region,
+  onPostal,
+  onRegion,
+}: {
+  postal?: string
+  region?: string
+  onPostal: (postal: string) => void
+  onRegion: (region: string) => void
+}) {
+  if (!postal && !region) return null
+  return (
+    <div className="actions">
+      {region && <button type="button" onClick={() => onRegion(region)}>Use {region}</button>}
+      {postal && <button type="button" onClick={() => onPostal(postal)}>Use {postal}</button>}
+    </div>
+  )
+}
+
 export function SiteAddressFields({
   value,
   onChange,

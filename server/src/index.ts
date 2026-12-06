@@ -19,9 +19,9 @@ import { enrichmentIdentityHmac } from './enrichment/input.js'
 import { EnrichmentWorker } from './enrichment/worker.js'
 import { asSiteDraft, bssidMayTakePlace, pointInSite } from '../../shared/sites.js'
 import { refreshSiteBusinesses } from './businessRefresh.js'
-import { lookupBuilding, lookupPlace, lookupPlaceParts } from './geocode.js'
-import { assertSitePostal } from './sitePostal.js'
-import { ApiError } from './http.js'
+import { lookupBuilding, lookupPlace, lookupSitePlace } from './geocode.js'
+import { assertSitePostal, freshSitePlace } from './sitePostal.js'
+import { ApiError, apiErrorResponse } from './http.js'
 import { INCLUDED_VIEWERS, isPaidPlan, SESSION_ELSEWHERE } from '../../shared/plans.js'
 import { clientIp } from './clientIp.js'
 import { AUTH_WINDOW_SEC, authBucket, authLimit } from './rateLimit.js'
@@ -862,7 +862,7 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     const body = JSON.parse(await readBody(req)) as unknown
     const draft = asSiteDraft(body)
     if (!draft) throw new ApiError(400, 'site is invalid')
-    await assertSitePostal(draft, null, lookupPlaceParts)
+    await assertSitePostal(draft, null, (lat, lon) => freshSitePlace(lat, lon, lookupSitePlace))
     const created = await store.createSite(dataUser, draft)
     if (!created) throw new ApiError(400, 'site is invalid')
     const site = await stampSiteRegion(store, dataUser, created.id)
@@ -881,7 +881,7 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     if (!draft) throw new ApiError(400, 'site is invalid')
     const existing = (await store.sites(dataUser)).find((site) => site.id === body.id) ?? null
     if (!existing) throw new ApiError(404, 'site not found')
-    await assertSitePostal(draft, existing, lookupPlaceParts)
+    await assertSitePostal(draft, existing, (lat, lon) => freshSitePlace(lat, lon, lookupSitePlace))
     const updated = await store.updateSite(dataUser, body.id, draft)
     if (!updated) throw new ApiError(404, 'site not found')
     const site = await stampSiteRegion(store, dataUser, updated.id)
@@ -1205,10 +1205,9 @@ async function main(): Promise<void> {
   const port = Number(process.env.PORT ?? 8443)
   const onRequest = (req: IncomingMessage, res: ServerResponse) => {
     handle(store, Boolean(enrichmentWorker), req, res).catch((error: unknown) => {
-      const status = error instanceof ApiError ? error.status : 500
-      const message = error instanceof Error ? error.message : 'request failed'
+      const { status, body } = apiErrorResponse(error)
       if (status === 500) console.error(error)
-      if (!res.headersSent) send(res, status, { error: message })
+      if (!res.headersSent) send(res, status, body)
       else res.end()
     })
   }

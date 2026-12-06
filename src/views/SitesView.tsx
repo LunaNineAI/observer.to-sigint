@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { errorText, logError } from '../../shared/outputLog'
 import { useLoggedError } from '../OutputLog'
 import { accessPointByBssid } from '../../shared/accessPoints'
@@ -36,8 +36,8 @@ import { ActivityRow, shortWhen } from '../ActivityRow'
 import { useUnitSystem } from '../unitSystem'
 import { formatSpan } from '../../shared/units'
 import { CameraPanel } from './CameraPanel'
-import { emptySiteAddressInput, siteAddressFromInput, SiteAddressFields } from './SiteAddressFields'
-import { api } from '../api'
+import { emptySiteAddressInput, siteAddressFromInput, SiteAddressFields, SitePlaceCorrection } from './SiteAddressFields'
+import { api, placeCorrection } from '../api'
 import { track } from '../analytics'
 import { isDemoMode } from '../demo'
 import { demoSite } from '../demoData'
@@ -90,11 +90,25 @@ export function SitesView({
   const [address, setAddress] = useState(emptySiteAddressInput)
   const [boundary, setBoundary] = useState<SiteBoundary | null>(null)
   const [creating, setCreating] = useState(false)
+  const [correction, setCorrection] = useState<{ postal?: string; region?: string } | null>(null)
+  const correctionRef = useRef(correction)
+  const checkedPin = useRef<{ lat: number; lon: number } | null>(null)
+  correctionRef.current = correction
+  const [pinSession, setPinSession] = useState(0)
   const signedIn = Boolean(sessionToken())
-  const { pin, setPin, locating, error: locationError, retry } = useFreshSitePin(creating && !demo && signedIn)
+  const { pin, setPin, locating, error: locationError, retry } = useFreshSitePin(creating && !demo && signedIn, pinSession)
   const site = sites.find((item) => item.id === selected) ?? null
   const enteredAddress = siteAddressFromInput(address)
   const points = useMemo(() => new Map(accessPointByBssid(accessPoints)), [accessPoints])
+
+  useEffect(() => {
+    const previous = checkedPin.current
+    checkedPin.current = pin
+    if (!correctionRef.current || !previous) return
+    if (pin && previous.lat === pin.lat && previous.lon === pin.lon) return
+    setCorrection(null)
+    setError('')
+  }, [pin])
 
   async function load() {
     const next = await api.sites()
@@ -135,6 +149,7 @@ export function SitesView({
   async function createSite() {
     setBusy(true)
     setError('')
+    setCorrection(null)
     try {
       const nextBoundary = boundary?.kind === 'walk'
         ? boundary
@@ -155,6 +170,7 @@ export function SitesView({
       setSelected(created.id)
       if (onCreated) await onCreated(created)
     } catch (reason: unknown) {
+      setCorrection(placeCorrection(reason))
       setError(reason instanceof Error ? reason.message : 'The site could not be saved')
     } finally {
       setBusy(false)
@@ -187,6 +203,14 @@ export function SitesView({
       <p>A site is the radius or walk you are responsible for, and the radios you claim there.</p>
       {demo && <p className="owned-help">Sample site. Nothing is saved.</p>}
       {(error || (boundary?.kind !== 'walk' && locationError)) && <p className="warn">{error || locationError}</p>}
+      {creating && correction && (
+        <SitePlaceCorrection
+          postal={correction.postal}
+          region={correction.region}
+          onPostal={(postal) => setAddress((current) => ({ ...current, postal }))}
+          onRegion={(region) => setAddress((current) => ({ ...current, region }))}
+        />
+      )}
       {!demo && (
         creating ? (
           <div className="site-create">
@@ -207,7 +231,7 @@ export function SitesView({
             <SiteAddressFields value={address} onChange={setAddress} />
             <button type="button" onClick={() => void useDrive()}>Use this drive</button>
             <button type="button" onClick={() => void createSite()} disabled={busy || parseSiteFloor(floorText) == null || enteredAddress == null || (boundary?.kind !== 'walk' && pin == null)}>{busy ? 'Saving…' : 'Save site'}</button>
-            <button type="button" onClick={() => { setCreating(false); setBoundary(null); setAddress(emptySiteAddressInput()) }}>Cancel</button>
+            <button type="button" onClick={() => { setCreating(false); setBoundary(null); setAddress(emptySiteAddressInput()); setCorrection(null) }}>Cancel</button>
             {boundary?.kind === 'walk' && <p className="owned-help">{boundaryLabel(boundary, system)} selected.</p>}
             {boundary?.kind !== 'walk' && (
               <SitePinEditor
@@ -221,7 +245,7 @@ export function SitesView({
             )}
           </div>
         ) : (
-          <button type="button" onClick={() => { setBoundary(null); setAddress(emptySiteAddressInput()); setError(''); setCreating(true) }}>New site</button>
+          <button type="button" onClick={() => { setBoundary(null); setAddress(emptySiteAddressInput()); setError(''); setCorrection(null); setPinSession((session) => session + 1); setCreating(true) }}>New site</button>
         )
       )}
       {sites.length === 0 && <p className="empty">No sites yet.</p>}

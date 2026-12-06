@@ -1,3 +1,4 @@
+import { zipCode } from '../../shared/places.js'
 import { cleanPostalCode } from '../../shared/postal.js'
 import { buildingFromOverpass, type BuildingFootprint } from '../../shared/building.js'
 import { publicPhone, publicPlaceCategory, publicPlaceName, publicStreet } from '../../shared/nearbyBusiness.js'
@@ -117,6 +118,77 @@ export async function lookupPostalCode(lat: number, lon: number): Promise<{ code
 export async function lookupPlaceParts(lat: number, lon: number): Promise<PlaceParts | null> {
   const body = await fetchNominatim(lat, lon)
   return placePartsFrom(body)
+}
+
+export interface SitePlaceParts extends PlaceParts {
+  areaPostalCode: string | null
+}
+
+export function postalAreaQuery(lat: number, lon: number): string {
+  const point = coordinatePair(lat, lon)
+  if (!point) throw new Error('postal area lookup needs a coordinate')
+  return `[out:json][timeout:8];is_in(${point})->.a;relation(pivot.a)["boundary"="postal_code"];out tags;`
+}
+
+export function postalAreaCode(body: unknown): string | null {
+  const elements = body && typeof body === 'object' && Array.isArray((body as { elements?: unknown }).elements)
+    ? (body as { elements: unknown[] }).elements
+    : []
+  const zips = new Set<string>()
+  for (const element of elements) {
+    if (!element || typeof element !== 'object') continue
+    const tags = (element as { tags?: unknown }).tags
+    if (!tags || typeof tags !== 'object') continue
+    const record = tags as Record<string, unknown>
+    if (record.boundary !== 'postal_code') continue
+    const code = oneZip(record.postal_code ?? record['addr:postcode'])
+    if (code) zips.add(code)
+  }
+  if (zips.size !== 1) return null
+  return [...zips][0] ?? null
+}
+
+export async function lookupSitePlace(lat: number, lon: number): Promise<SitePlaceParts | null> {
+  const body = await fetchNominatim(lat, lon)
+  const parts = placePartsFrom(body)
+  return { ...parts, areaPostalCode: await lookupPostalArea(lat, lon) }
+}
+
+function oneZip(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const zips = new Set(value.split(/[;,\s]+/).flatMap((part) => {
+    const code = zipCode(part)
+    return code ? [code] : []
+  }))
+  if (zips.size !== 1) return null
+  return [...zips][0] ?? null
+}
+
+function coordinatePair(lat: number, lon: number): string | null {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return null
+  const pair = `${trimCoord(lat)},${trimCoord(lon)}`
+  return /^-?\d+\.\d{6},-?\d+\.\d{6}$/.test(pair) ? pair : null
+}
+
+async function lookupPostalArea(lat: number, lon: number): Promise<string | null> {
+  let query: string
+  try {
+    query = postalAreaQuery(lat, lon)
+  } catch {
+    return null
+  }
+  try {
+    const settled = await Promise.allSettled(OVERPASS_ENDPOINTS.map((endpoint) => overpass(endpoint, query)))
+    const valid = settled.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []))
+    const codes = new Set(valid.flatMap((body) => {
+      const code = postalAreaCode(body)
+      return code ? [code] : []
+    }))
+    if (codes.size !== 1) return null
+    return [...codes][0] ?? null
+  } catch {
+    return null
+  }
 }
 
 async function groundElevation(lat: number, lon: number): Promise<number | null> {

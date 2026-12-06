@@ -1911,27 +1911,52 @@ export function siteAddressLabel(address: SiteAddress): string {
   return line ? `${place}. ${line}, ${where}` : `${place}. ${where}`
 }
 
+export interface LookedUpSitePlace {
+  countryCode?: string | null
+  state?: string | null
+  postalCode?: string | null
+  areaPostalCode?: string | null
+}
+
+export function sitePostalFound(
+  lookedUp: LookedUpSitePlace | null | undefined,
+): { region: string | null; postal: string | null } {
+  const region = stateCode(typeof lookedUp?.state === 'string' ? lookedUp.state : null)
+  const area = zipCode(typeof lookedUp?.areaPostalCode === 'string' ? lookedUp.areaPostalCode : null)
+  const postal = zipCode(typeof lookedUp?.postalCode === 'string' ? lookedUp.postalCode : null)
+  return { region, postal: area ?? postal }
+}
+
 export function sitePostalProblem(
   address: Pick<SiteAddress, 'region' | 'postal'>,
-  lookedUp: { countryCode?: string | null; state?: string | null; postalCode?: string | null } | null | undefined,
+  lookedUp: LookedUpSitePlace | null | undefined,
 ): SitePostalProblem | null {
   if (!lookedUp) return 'unavailable'
   const country = typeof lookedUp.countryCode === 'string' ? lookedUp.countryCode : null
   const state = typeof lookedUp.state === 'string' ? lookedUp.state : null
   const postal = typeof lookedUp.postalCode === 'string' ? lookedUp.postalCode : null
-  if (!country && !state && !postal) return 'unavailable'
+  const area = typeof lookedUp.areaPostalCode === 'string' ? lookedUp.areaPostalCode : null
+  if (!country && !state && !postal && !area) return 'unavailable'
   if (!isUnitedStates(country)) return 'country'
   const region = stateCode(state)
   if (!region) return 'unavailable'
   if (region !== address.region) return 'state'
   const zip = zipCode(postal)
-  if (!zip) return 'unavailable'
-  if (zip !== address.postal) return 'zip'
-  return null
+  const areaZip = zipCode(area)
+  if (!zip && !areaZip) return 'unavailable'
+  if (zip === address.postal || areaZip === address.postal) return null
+  return 'zip'
 }
 
-export function sitePostalProblemMessage(problem: SitePostalProblem): string {
+export function sitePostalProblemMessage(
+  problem: SitePostalProblem,
+  found?: { postal?: string | null; region?: string | null },
+): string {
+  const postal = zipCode(found?.postal ?? null)
+  const region = stateCode(found?.region ?? null)
+  if (problem === 'zip' && postal) return `This pin is in ${postal}. Move the pin or use ${postal}.`
   if (problem === 'zip') return 'That ZIP is not the ZIP at this pin. Move the pin or correct the ZIP.'
+  if (problem === 'state' && region) return `This pin is in ${region}. Move the pin or use ${region}.`
   if (problem === 'state') return 'That state is not the state at this pin.'
   if (problem === 'country') return 'That pin is not in the United States.'
   return 'The ZIP could not be checked against this pin. Try again.'

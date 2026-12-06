@@ -8,7 +8,9 @@ import {
   asSiteAddress,
   asSiteDraft,
   siteAddressLabel,
+  sitePostalFound,
   sitePostalProblem,
+  sitePostalProblemMessage,
   bssidMayTakePlace,
   asClaims,
   asStoredSite,
@@ -750,6 +752,23 @@ assert.equal(sitePostalProblem(
   { countryCode: 'FR', state: 'Oklahoma', postalCode: '73118' },
 ), 'country')
 assert.equal(sitePostalProblem({ region: 'OK', postal: '73118' }, null), 'unavailable')
+assert.equal(sitePostalProblem(
+  { region: 'CO', postal: '80113' },
+  { countryCode: 'US', state: 'Colorado', postalCode: '80110', areaPostalCode: '80113' },
+), null)
+assert.equal(sitePostalProblem(
+  { region: 'CO', postal: '80110' },
+  { countryCode: 'US', state: 'Colorado', postalCode: '80110', areaPostalCode: '80113' },
+), null)
+assert.equal(sitePostalProblem(
+  { region: 'CO', postal: '80111' },
+  { countryCode: 'US', state: 'Colorado', postalCode: '80110', areaPostalCode: '80113' },
+), 'zip')
+assert.deepEqual(sitePostalFound({ state: 'Colorado', postalCode: '80110', areaPostalCode: '80113' }), { region: 'CO', postal: '80113' })
+assert.deepEqual(sitePostalFound({ state: 'Colorado', postalCode: '80110' }), { region: 'CO', postal: '80110' })
+assert.equal(sitePostalProblemMessage('zip', { postal: '80110' }), 'This pin is in 80110. Move the pin or use 80110.')
+assert.equal(sitePostalProblemMessage('state', { region: 'CO' }), 'This pin is in CO. Move the pin or use CO.')
+assert.equal(sitePostalProblemMessage('zip', { postal: 'Main 80110' }), 'That ZIP is not the ZIP at this pin. Move the pin or correct the ZIP.')
 
 const home = { lat: 47.62, lon: -122.35 }
 const wing = [

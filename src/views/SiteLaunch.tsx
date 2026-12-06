@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useLoggedError } from '../OutputLog'
 import {
   DEFAULT_SITE_RADIUS_M,
@@ -8,10 +8,10 @@ import {
   siteAddressLabel,
   type SiteRecord,
 } from '../../shared/sites'
-import { api, type Account, type Workspace } from '../api'
+import { api, placeCorrection, type Account, type Workspace } from '../api'
 import { track } from '../analytics'
 import { operableWorkspaces, storedWorkspaceId, writeWorkspace } from '../workspace'
-import { emptySiteAddressInput, siteAddressFromInput, SiteAddressFields, type SiteAddressInput } from './SiteAddressFields'
+import { emptySiteAddressInput, siteAddressFromInput, SiteAddressFields, SitePlaceCorrection, type SiteAddressInput } from './SiteAddressFields'
 import { LOCATION_UNAVAILABLE, SitePinEditor, useFreshSitePin } from './SitePinMap'
 import { useUnitSystem } from '../unitSystem'
 
@@ -36,8 +36,13 @@ export function SiteLaunch({
   const [address, setAddress] = useState<SiteAddressInput>(emptySiteAddressInput)
   const [notice, setNotice] = useState(false)
   const [error, setError] = useLoggedError()
+  const [correction, setCorrection] = useState<{ postal?: string; region?: string } | null>(null)
+  const correctionRef = useRef(correction)
+  const checkedPin = useRef<{ lat: number; lon: number } | null>(null)
+  correctionRef.current = correction
+  const [pinSession, setPinSession] = useState(0)
   const [busy, setBusy] = useState(false)
-  const { pin, setPin, locating, error: locationError, retry } = useFreshSitePin(creating)
+  const { pin, setPin, locating, error: locationError, retry } = useFreshSitePin(creating, pinSession)
   const site = sites.find((item) => item.id === selected) ?? null
   const floor = parseSiteFloor(floorText)
   const enteredAddress = siteAddressFromInput(address)
@@ -68,6 +73,15 @@ export function SiteLaunch({
     setNotice(Boolean(site.recordingSignConfirmedAt))
   }, [site, creating])
 
+  useEffect(() => {
+    const previous = checkedPin.current
+    checkedPin.current = pin
+    if (!correctionRef.current || !previous) return
+    if (pin && previous.lat === pin.lat && previous.lon === pin.lon) return
+    setCorrection(null)
+    setError('')
+  }, [pin])
+
   function chooseWorkspace(id: string) {
     if (id === workspaceId) return
     setSelected(null)
@@ -77,12 +91,15 @@ export function SiteLaunch({
     setFloorText('')
     setAddress(emptySiteAddressInput())
     setNotice(false)
+    setCorrection(null)
+    setPinSession((session) => session + 1)
     setWorkspaceId(id)
   }
 
   async function confirm() {
     setBusy(true)
     setError('')
+    setCorrection(null)
     try {
       writeWorkspace(account.id, workspaceId)
       let saved = site
@@ -117,6 +134,7 @@ export function SiteLaunch({
       track('site_launch_confirmed')
       await onConfirmed(saved, workspaceId)
     } catch (reason: unknown) {
+      setCorrection(placeCorrection(reason))
       setError(reason instanceof Error ? reason.message : 'The site could not be saved')
     } finally {
       setBusy(false)
@@ -144,6 +162,14 @@ export function SiteLaunch({
       )}
       {listed.length === 1 && <p>{workspaceLabel(listed[0])}.</p>}
       {shownError && <p className="warn">{shownError}</p>}
+      {correction && (
+        <SitePlaceCorrection
+          postal={correction.postal}
+          region={correction.region}
+          onPostal={(postal) => setAddress((current) => ({ ...current, postal }))}
+          onRegion={(region) => setAddress((current) => ({ ...current, region }))}
+        />
+      )}
       {!creating && sites.length > 0 && (
         <div className="actions">
           {sites.map((item) => (
@@ -151,7 +177,7 @@ export function SiteLaunch({
               {item.name}
             </button>
           ))}
-          <button type="button" onClick={() => { setCreating(true); setName(''); setFloorText(''); setAddress(emptySiteAddressInput()); setNotice(false); setError('') }}>New site</button>
+          <button type="button" onClick={() => { setCreating(true); setName(''); setFloorText(''); setAddress(emptySiteAddressInput()); setNotice(false); setError(''); setCorrection(null); setPinSession((session) => session + 1) }}>New site</button>
         </div>
       )}
       {site && !creating && (

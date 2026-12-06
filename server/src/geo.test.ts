@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { addPostalCode, placeCovers, postalLabel, samePostalCell } from '../../shared/postal.js'
-import { elevationFrom, postalCodeFrom } from './geocode.js'
+import { elevationFrom, postalAreaCode, postalAreaQuery, postalCodeFrom } from './geocode.js'
 import { buildingFromOverpass, ringContains, shellStoryM } from '../../shared/building.js'
 import { latLonFromEastNorth, STORY_M } from '../../shared/height.js'
 
@@ -19,6 +19,30 @@ assert.equal(postalCodeFrom({ address: {} }), null)
 assert.equal(postalCodeFrom({ address: { postcode: '   ' } }), null)
 assert.equal(postalCodeFrom({}), null)
 assert.equal(postalCodeFrom(null), null)
+
+assert.equal(postalAreaQuery(36.15, -95.99), '[out:json][timeout:8];is_in(36.150000,-95.990000)->.a;relation(pivot.a)["boundary"="postal_code"];out tags;')
+assert.equal(postalAreaQuery(39.6478, -104.9878).includes('80113'), false)
+assert.equal(postalAreaQuery(39.6478, -104.9878).includes('Englewood'), false)
+assert.throws(() => postalAreaQuery(Number.NaN, -95.99), /coordinate/)
+assert.throws(() => postalAreaQuery(91, 0), /coordinate/)
+assert.equal(postalAreaCode({
+  elements: [{ tags: { boundary: 'postal_code', postal_code: '80113' } }],
+}), '80113')
+assert.equal(postalAreaCode({
+  elements: [
+    { tags: { boundary: 'postal_code', postal_code: '80113-1234' } },
+    { tags: { boundary: 'postal_code', postal_code: '80113' } },
+  ],
+}), '80113')
+assert.equal(postalAreaCode({
+  elements: [
+    { tags: { boundary: 'postal_code', postal_code: '80113' } },
+    { tags: { boundary: 'postal_code', postal_code: '80110' } },
+  ],
+}), null)
+assert.equal(postalAreaCode({ elements: [{ tags: { boundary: 'postal_code', postal_code: '80113;80110' } }] }), null)
+assert.equal(postalAreaCode({ elements: [{ tags: { boundary: 'administrative', postal_code: '80113' } }] }), null)
+assert.equal(postalAreaCode(null), null)
 
 assert.deepEqual(addPostalCode(['98109'], '98109'), ['98109'])
 assert.deepEqual(addPostalCode(['98109'], ' 98107 '), ['98109', '98107'])

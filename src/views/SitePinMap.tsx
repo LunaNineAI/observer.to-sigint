@@ -38,7 +38,7 @@ export function freshFix(): Promise<SitePin> {
   })
 }
 
-export function useFreshSitePin(active: boolean): {
+export function useFreshSitePin(active: boolean, session = 0): {
   pin: SitePin | null
   setPin: (next: SitePin) => void
   locating: boolean
@@ -78,7 +78,7 @@ export function useFreshSitePin(active: boolean): {
     return () => {
       stop = true
     }
-  }, [active, attempt])
+  }, [active, attempt, session])
 
   return {
     pin,
