@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { errorText, logError } from '../../shared/outputLog'
+import { useLoggedError } from '../OutputLog'
 import type { AirSweep, HeardRadio } from '../../shared/channel'
 import type { LiveNodeFrame } from '../../shared/csi'
 import {
@@ -71,7 +73,7 @@ function LiveBoard({ onNotice }: { onNotice: (lines: string[]) => void }) {
   const [allowText, setAllowText] = useState('')
   const [listening, setListening] = useState(false)
   const [udpError, setUdpError] = useState('')
-  const [error, setError] = useState('')
+  const [error, setError] = useLoggedError()
   const [nodes, setNodes] = useState<Record<number, LiveNodeFrame>>({})
   const [scores, setScores] = useState<Record<number, number[]>>({})
   const [sweep, setSweep] = useState<AirSweep | null>(null)
@@ -106,7 +108,9 @@ function LiveBoard({ onNotice }: { onNotice: (lines: string[]) => void }) {
       if (stop) return
       setListening(status.listening)
       setAllowText(status.allow.join(', '))
-    }).catch(() => undefined)
+    }).catch((reason: unknown) => {
+      if (!stop) logError(errorText(reason, 'Occupancy listening could not be read.'))
+    })
     const onNode = (payload: unknown) => {
       const frame = asFrame(payload)
       if (!frame) return

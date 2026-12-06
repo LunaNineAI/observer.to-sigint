@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react'
+import { useLoggedError } from './OutputLog'
 import { api } from './api'
 import { track } from './analytics'
 
@@ -13,7 +14,7 @@ export function AskBox({
 }) {
   const [question, setQuestion] = useState('')
   const [answer, setAnswer] = useState('')
-  const [error, setError] = useState('')
+  const [error, setError] = useLoggedError()
   const [busy, setBusy] = useState(false)
 
   async function submit(event: FormEvent) {

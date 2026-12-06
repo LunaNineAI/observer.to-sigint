@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useLoggedError } from '../OutputLog'
 import { EXCLUSION_CAP } from '../../shared/hostBlock'
 import { isPrivateIpv4 } from '../../shared/subnet'
 
@@ -24,7 +25,7 @@ export function RemoteAccess() {
   const bridge = window.wifiMapping?.remoteAccess
   const [state, setState] = useState<RemoteState | null>(null)
   const [address, setAddress] = useState('')
-  const [error, setError] = useState('')
+  const [error, setError] = useLoggedError()
 
   useEffect(() => {
     if (!bridge) return

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useLoggedError } from '../OutputLog'
 import { Capacitor } from '@capacitor/core'
 import { assessClip, AUTO_CLIP_SECONDS, MOTION_COOLDOWN_MS, type RecordMode } from '../../shared/cameras'
 import { accountIdFromToken } from '../../shared/driveSync'
@@ -52,7 +53,7 @@ export function CameraPanel({
   const [clips, setClips] = useState<SiteClip[]>([])
   const [plates, setPlates] = useState<SitePlate[]>([])
   const [visits, setVisits] = useState<SiteVisit[]>([])
-  const [error, setError] = useState('')
+  const [error, setError] = useLoggedError()
   const [busy, setBusy] = useState(false)
   const [armed, setArmed] = useState(false)
   const [playingId, setPlayingId] = useState<string | null>(null)

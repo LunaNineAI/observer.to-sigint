@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react'
+import { useLoggedError } from './OutputLog'
 import { api } from './api'
 import { identifyAccount, track } from './analytics'
 import {
@@ -47,7 +48,7 @@ export function AccountProfileForm({
   onSaved: (profile: AccountProfile) => void
 }) {
   const [draft, setDraft] = useState<AccountProfile>(initial ?? EMPTY)
-  const [error, setError] = useState('')
+  const [error, setError] = useLoggedError()
   const [busy, setBusy] = useState(false)
 
   function set<K extends keyof AccountProfile>(key: K, value: AccountProfile[K]) {

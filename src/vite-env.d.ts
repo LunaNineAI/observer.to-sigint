@@ -115,5 +115,9 @@ interface Window {
     session?: {
       set(options: { token: string }): Promise<void>
     }
+    log?: {
+      recent(): Promise<{ id: number; level: 'error' | 'output'; message: string }[]>
+      addListener(listener: (event: { id: number; level: 'error' | 'output'; message: string }) => void): Promise<{ remove: () => Promise<void> }>
+    }
   }
 }

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useLoggedError } from '../OutputLog'
 import { securitySearchId } from '../../shared/search'
 import {
   SECURITY_CHECKS,
@@ -18,7 +19,7 @@ export function MacSecurity({ focusId = null }: { focusId?: string | null }) {
   const [report, setReport] = useState<MacSecurityApplyResult['report'] | null>(null)
   const [adminNote, setAdminNote] = useState('')
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const [error, setError] = useLoggedError()
 
   useEffect(() => {
     let stop = false

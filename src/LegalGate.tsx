@@ -1,4 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
+import { errorText, logError } from '../shared/outputLog'
+import { useLoggedError } from './OutputLog'
 import { api, type Account, type LegalDocuments } from './api'
 import { page, tagDemo, track } from './analytics'
 import { AccountProfileForm } from './AccountProfileForm'
@@ -22,7 +24,7 @@ export function LegalGate({ children }: { children: ReactNode }) {
   const [account, setAccount] = useState<Account | null>(null)
   const [storedBornOn, setStoredBornOn] = useState<string | null>(null)
   const [bornOn, setBornOn] = useState('')
-  const [error, setError] = useState('')
+  const [error, setError] = useLoggedError()
   const [refused, setRefused] = useState(false)
   const [busy, setBusy] = useState(false)
 
@@ -36,10 +38,11 @@ export function LegalGate({ children }: { children: ReactNode }) {
       setProfileCompleted(next.profileCompleted)
       setStoredBornOn(next.consent.bornOn)
       if (next.consent.bornOn) setBornOn(next.consent.bornOn)
-    }).catch(() => {
+    }).catch((reason: unknown) => {
       if (!stop) {
         setAccepted(false)
         setProfileCompleted(false)
+        logError(errorText(reason, 'The account could not be loaded.'))
       }
     })
     return () => { stop = true }

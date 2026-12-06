@@ -3,6 +3,7 @@ import { assembleListening, listeningNames, probeWatchAction, utcDay, type Activ
 import type { SubnetHost } from '../shared/ownedNetwork'
 import type { SubnetCatalog } from '../shared/ownedNetwork'
 import type { SiteRecord } from '../shared/sites'
+import { errorText, logError } from '../shared/outputLog'
 import { api } from './api'
 
 export function ProbeWatch({
@@ -123,7 +124,8 @@ export function ProbeWatch({
             applied.current = signature
             appliedSite.current = siteId
             listenRef.current(listeningNames(result?.listening ?? []))
-          } catch {
+          } catch (reason: unknown) {
+            logError(errorText(reason, 'The probe watch could not be applied.'))
             return
           }
         }
@@ -132,7 +134,10 @@ export function ProbeWatch({
         const remote = await window.wifiMapping?.remoteAccess?.note({
           connections: drained,
           names: hosts.current,
-        })?.catch(() => null)
+        })?.catch((reason: unknown) => {
+          logError(errorText(reason, 'Remote access protection could not be updated.'))
+          return null
+        })
         if (generation.current !== gen || !drained.length || !joined) return
         const filed = await api.reportIntrusion({
           siteId,

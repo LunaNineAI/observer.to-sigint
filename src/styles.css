@@ -78,6 +78,13 @@ main.observer .workspace {
   flex-direction: column;
 }
 
+main.observer .workspace-split {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 main.observer .stage {
   flex: 1 1 0;
   min-height: 0;
@@ -441,6 +448,103 @@ main.observer .status span {
 }
 
 .warn { color: #e7b3ac; }
+
+.output-log {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.output-log-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.output-log-bar h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.output-log-list {
+  min-height: 8rem;
+  max-height: 40vh;
+  overflow: auto;
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.output-log-list .empty {
+  margin: 0;
+}
+
+.output-line {
+  margin: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+
+.output-line time {
+  color: var(--text-muted);
+}
+
+.output-line.error span {
+  color: var(--crimson-600);
+}
+
+html[data-theme="dark"] .output-line.error span {
+  color: #e7b3ac;
+}
+
+.output-line span {
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 900px) {
+  main.observer {
+    max-width: none;
+  }
+
+  main.observer .workspace-split {
+    flex: 1 1 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: row;
+    align-items: stretch;
+  }
+
+  main.observer .workspace-split > .stage {
+    flex: 2 1 0;
+    min-width: 0;
+  }
+
+  main.observer .workspace-split > .output-log {
+    flex: 0 0 33.333%;
+    width: 33.333%;
+    max-width: 33.333%;
+    align-self: stretch;
+  }
+
+  main.observer .workspace-split > .output-log .output-log-list {
+    max-height: none;
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+}
 
 .universal-search {
   position: relative;

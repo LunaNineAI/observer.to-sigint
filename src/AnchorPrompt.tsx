@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { errorText, logError } from '../shared/outputLog'
+import { useLoggedError } from './OutputLog'
 import L from 'leaflet'
 import {
   joinedNetworkDecision,
@@ -45,7 +47,7 @@ export function AnchorPrompt({
   const [locating, setLocating] = useState(false)
   const [locationError, setLocationError] = useState('')
   const [attempt, setAttempt] = useState(0)
-  const [error, setError] = useState('')
+  const [error, setError] = useLoggedError()
   const [busy, setBusy] = useState(false)
   const host = useRef<HTMLDivElement>(null)
   const pinRef = useRef(pin)
@@ -59,7 +61,9 @@ export function AnchorPrompt({
     let cancel = false
     void Wardrive.joinedNetwork().then((next) => {
       if (!cancel) setJoined(next)
-    }).catch(() => undefined)
+    }).catch((reason: unknown) => {
+      if (!cancel) logError(errorText(reason, 'The joined network could not be read.'))
+    })
     return () => {
       cancel = true
     }

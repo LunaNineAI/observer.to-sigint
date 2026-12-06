@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useLoggedError } from '../OutputLog'
 import {
   DEFAULT_SITE_RADIUS_M,
   MAX_SITE_RADIUS_M,
@@ -38,7 +39,7 @@ export function SiteLaunch({
   const [address, setAddress] = useState<SiteAddressInput>(emptySiteAddressInput)
   const [radiusM, setRadiusM] = useState(DEFAULT_SITE_RADIUS_M)
   const [notice, setNotice] = useState(false)
-  const [error, setError] = useState('')
+  const [error, setError] = useLoggedError()
   const [busy, setBusy] = useState(false)
   const { pin, setPin, locating, error: locationError, retry } = useFreshSitePin(creating)
   const site = sites.find((item) => item.id === selected) ?? null

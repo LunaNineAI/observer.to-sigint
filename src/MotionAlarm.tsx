@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { errorText, logError } from '../shared/outputLog'
 import type { AirSweep, HeardRadio } from '../shared/channel'
 import type { LiveNodeFrame } from '../shared/csi'
 import {
@@ -51,9 +52,13 @@ export function MotionAlarm() {
         snapshot.current.settings = settings
         const scheduled = Object.values(settings.siteHours ?? {}).some((hours) => hours.startMinute !== hours.endMinute)
         if (scheduled && status.allow.length > 0 && !status.listening) {
-          void bridge.start({ allow: status.allow }).catch(() => undefined)
+          void bridge.start({ allow: status.allow }).catch((reason: unknown) => {
+            logError(errorText(reason, 'Occupancy listening could not start.'))
+          })
         }
-      }).catch(() => undefined)
+      }).catch((reason: unknown) => {
+        logError(errorText(reason, 'Occupancy could not be read.'))
+      })
     }
     refresh()
     const timer = window.setInterval(refresh, 30_000)
@@ -119,7 +124,9 @@ export function MotionAlarm() {
           ...shown,
         ].slice(0, 4))
         for (const alert of fresh) {
-          void bridge.notify({ title: `${alert.siteName}: Movement`, body: alert.detail }).catch(() => undefined)
+          void bridge.notify({ title: `${alert.siteName}: Movement`, body: alert.detail }).catch((reason: unknown) => {
+            logError(errorText(reason, 'The movement notice could not be shown.'))
+          })
         }
         pending.current = [...pending.current, ...fresh].slice(-20)
       }
@@ -130,8 +137,9 @@ export function MotionAlarm() {
       void api.saveOccupantAlerts(batch).then(() => {
         const sent = new Set(batch.map((alert) => alert.eventId))
         pending.current = pending.current.filter((alert) => !sent.has(alert.eventId))
-      }).catch(() => {
+      }).catch((reason: unknown) => {
         retryAt.current = Date.now() + 15_000
+        logError(errorText(reason, 'The movement alert could not be saved.'))
       }).finally(() => {
         sending.current = false
       })

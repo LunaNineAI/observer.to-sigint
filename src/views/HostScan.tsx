@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useLoggedError } from '../OutputLog'
 import type { CheckResult, CheckStatus, Finding, HostScanReport } from '../../shared/hostScan'
 import { findingSearchId, hostCheckSearchId } from '../../shared/search'
 import { useScrollToSearch } from '../searchFocus'
@@ -15,7 +16,7 @@ export function HostScan({ focusId = null }: { focusId?: string | null }) {
   const [report, setReport] = useState<HostScanReport | null>(() => lastHostScan())
   useScrollToSearch(focusId)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const [error, setError] = useLoggedError()
 
   async function scan() {
     const run = window.wifiMapping?.security?.scan

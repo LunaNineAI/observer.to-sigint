@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import { errorText, logError } from '../../shared/outputLog'
+import { useLoggedError } from '../OutputLog'
 import { ENROLLMENT_CLASSES, localMacSection, macChecksForUpload, sampleRecordMarkdown, type PlaceRecordRun } from '../../shared/placeRecord'
 import { OWNED_NETWORK_DISCLAIMER, joinedNetworkIsOwned, type SubnetCatalog, type SubnetHost } from '../../shared/ownedNetwork'
 import type { SiteRecord } from '../../shared/sites'
@@ -29,7 +31,7 @@ export function RecordView({
   const [records, setRecords] = useState<PlaceRecordRun[]>(() => (demo ? [] : readCache(account?.id ?? '')))
   const [localMac, setLocalMac] = useState('')
   const [includeMac, setIncludeMac] = useState(false)
-  const [error, setError] = useState('')
+  const [error, setError] = useLoggedError()
   const [busy, setBusy] = useState(false)
   const [selected, setSelected] = useState(0)
   const signedIn = Boolean(sessionToken())
@@ -58,7 +60,9 @@ export function RecordView({
     let stop = false
     void window.wifiMapping?.security?.read().then((readings) => {
       if (!stop) setLocalMac(localMacSection(readings))
-    }).catch(() => undefined)
+    }).catch((reason: unknown) => {
+      if (!stop) logError(errorText(reason, 'This Mac could not be read.'))
+    })
     return () => {
       stop = true
     }

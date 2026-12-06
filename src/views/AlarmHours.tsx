@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useLoggedError } from '../OutputLog'
 import { alarmArmed, validTimeZone, type OccupantSettings, type SiteAlarmHours } from '../../shared/occupancy'
 import { api } from '../api'
 import { sessionToken } from '../session'
@@ -8,7 +9,7 @@ export function AlarmHours({ siteId }: { siteId: string }) {
   const [start, setStart] = useState('')
   const [end, setEnd] = useState('')
   const [now, setNow] = useState(() => new Date())
-  const [error, setError] = useState('')
+  const [error, setError] = useLoggedError()
   const [busy, setBusy] = useState(false)
   const saved = settings?.siteHours?.[siteId]
 

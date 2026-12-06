@@ -1,5 +1,6 @@
 import { Capacitor } from '@capacitor/core'
 import { FormEvent, useState } from 'react'
+import { useLoggedError } from './OutputLog'
 import { api } from './api'
 import { observerClient, track } from './analytics'
 
@@ -16,7 +17,7 @@ function linkClient(): 'mac' | 'android' | undefined {
 export function SignInForm({ action = 'Start free', onDemo }: { action?: string; onDemo?: () => void }) {
   const [email, setEmail] = useState('')
   const [sent, setSent] = useState(false)
-  const [error, setError] = useState(() => {
+  const [error, setError] = useLoggedError(() => {
     if (typeof sessionStorage === 'undefined') return ''
     const notice = sessionStorage.getItem('observer.session.notice')
     if (!notice) return ''

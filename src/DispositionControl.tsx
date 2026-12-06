@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useLoggedError } from './OutputLog'
 import { dispositionLabel, type Disposition, type DispositionKind, type DispositionStatus } from '../shared/disposition'
 
 export function DispositionControl({
@@ -27,7 +28,7 @@ export function DispositionControl({
   const [assignee, setAssignee] = useState(disposition?.assignee ?? '')
   const [dueAt, setDueAt] = useState(disposition?.dueAt ?? '')
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const [error, setError] = useLoggedError()
   const [formOpen, setFormOpen] = useState(!compact)
   useEffect(() => {
     setStatus(disposition?.status ?? '')

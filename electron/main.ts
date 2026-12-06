@@ -12,6 +12,7 @@ import { keepSweep, scanPeriodFor } from '../shared/dwell.js'
 import { locationIsFresh } from '../shared/siteScope.js'
 import { accountIdFromToken, afterUpload, groupScansByOrg, scansForToken } from '../shared/driveSync.js'
 import { packScanBatches } from '../shared/scanBatch.js'
+import { recentAppLog, reportAppError, setAppLogSink } from './appLog'
 import { CatalogStore, type StoredScan } from './catalog'
 import { scanThisMac } from './hostScan'
 import { CsiListener, validAllow } from './occupancy'
@@ -280,8 +281,8 @@ function scheduleDrain(delayMs = 0): void {
   if (drainTimer) return
   drainTimer = setTimeout(() => {
     drainTimer = null
-    void flush().catch((error: unknown) => {
-      console.error(error instanceof Error ? error.message : error)
+    void flush().catch(() => {
+      reportAppError('The drive could not upload.')
       if (uploadToken()) scheduleDrain(DRAIN_RETRY_MS)
     })
   }, delayMs)
@@ -655,6 +656,7 @@ function loadScanner(): ScannerModule | null {
     return require(scannerPath()) as ScannerModule
   } catch (error) {
     console.error('scanner addon unavailable', error instanceof Error ? error.message : error)
+    reportAppError('The Wi-Fi scanner is unavailable.')
     return null
   }
 }
@@ -774,7 +776,7 @@ function postJson(path: string, body: unknown, timeoutMs: number, orgId = ''): P
     const finish = (result: UploadResult) => {
       if (settled) return
       settled = true
-      if (result.reply == null && result.status !== 'skipped') console.error(`scan upload failed (${result.status})`)
+      if (result.reply == null && result.status !== 'skipped') reportAppError(`Scan upload failed (${result.status}).`)
       resolve(result)
     }
     const auth = uploadToken()
@@ -1084,6 +1086,7 @@ function deliverAuth(raw: string): void {
 }
 
 function registerIpc(): void {
+  ipcMain.handle('app:log-recent', () => recentAppLog())
   discardRetiredMacFiles()
   const remoteAccess = createRemoteAccess(() => app.getPath('userData'))
   releaseHostBlock = () => remoteAccess.release()
@@ -1400,6 +1403,11 @@ async function openWindow(): Promise<void> {
       nodeIntegration: false,
       sandbox: true,
     },
+  })
+  setAppLogSink((entry) => {
+    const page = window
+    if (!page || page.isDestroyed()) return
+    page.webContents.send('app:log', entry)
   })
   window.on('close', (event) => {
     if (running && !quitting) {

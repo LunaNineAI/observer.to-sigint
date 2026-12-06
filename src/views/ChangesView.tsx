@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useLoggedError } from '../OutputLog'
 import type { ChangeLog, LoggedFinding, ReadingSummary } from '../../shared/changes'
 import { dispositionLabel, dispositionOpen, siteEventId, type Disposition, type DispositionKind, type DispositionStatus } from '../../shared/disposition'
 import { openHoursLabel } from '../../shared/placeRecord'
@@ -36,7 +37,7 @@ export function ChangesView({
 }) {
   const [sample] = useState(() => (isDemoMode() ? demoChangeLog() : null))
   const [log, setLog] = useState<ChangeLog | null>(sample)
-  const [error, setError] = useState('')
+  const [error, setError] = useLoggedError()
   const signedIn = Boolean(sessionToken())
   const tracked = useRef(false)
   useScrollToSearch(focusId)

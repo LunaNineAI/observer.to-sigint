@@ -3,6 +3,7 @@ import { commonDecoyOffers, decoyName, decoySeed, profilesFromLog, responsibleAd
 import { mergeLiveLanDevices, OWNED_NETWORK_DISCLAIMER, type LanDeviceRow, type OwnedConsent, type SubnetCatalog } from '../../shared/ownedNetwork'
 import type { SiteRecord } from '../../shared/sites'
 import type { DeviceRecord, NetworkRecord } from '../../shared/types'
+import { errorText, logError } from '../../shared/outputLog'
 import { api, type Account } from '../api'
 import { isDemoMode } from '../demo'
 
@@ -70,7 +71,11 @@ export function ProbesView({
         const body = await api.intrusion(siteId)
         if (!stop) setConnections(body.connections)
       } catch (reason: unknown) {
-        if (!stop) setNote(reason instanceof Error ? reason.message : 'The probe log could not be loaded')
+        if (!stop) {
+          const note = errorText(reason, 'The probe log could not be loaded')
+          setNote(note)
+          logError(note)
+        }
       }
     }
     void load()

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { errorText, logError, logOutput } from '../shared/outputLog'
 import { groupAccessPoints } from '../shared/accessPoints'
 import { catalogAccessPointId, heardPresence, newlyHeard, presenceKey } from '../shared/presence'
 import { currentBusinesses } from '../shared/nearbyBusiness'
@@ -23,6 +24,7 @@ import { catalogSearchHits, loadAccountHits, loadMacHits } from './searchIndex'
 import { subscribeSearchMemory } from './searchMemory'
 import { onDevice, onMacApp, promptLocation, Wardrive } from './native/drive'
 import type { EnrichmentQueueStatus, MapState, OpenRow, RangeSnapshot } from './types'
+import { OutputLog, useWideLayout } from './OutputLog'
 import { DriveMap } from './views/DriveMap'
 import { MotionAlarm } from './MotionAlarm'
 import { FieldView } from './views/FieldView'
@@ -117,8 +119,13 @@ export function App() {
   const [waiting, setWaiting] = useState(0)
   const [syncedCount, setSyncedCount] = useState(0)
   const [running, setRunning] = useState(false)
-  const [note, setNote] = useState('')
-  const [error, setError] = useState('')
+  const [note, setNoteState] = useState('')
+  const wide = useWideLayout()
+  function setNote(message: string) {
+    setNoteState(message)
+    if (!message || syncingNote(message) || message.includes('still waiting')) return
+    logOutput(message)
+  }
   const [enrichmentStatus, setEnrichmentStatus] = useState<EnrichmentQueueStatus | null>(null)
   const [focus, setFocus] = useState<{ lat: number; lon: number; label: string } | null>(null)
   const [logQuery, setLogQuery] = useState('')
@@ -186,7 +193,9 @@ export function App() {
   }, [])
   useEffect(() => {
     if (!macApp) return
-    void Wardrive.keepStatus().then((status) => setKeepSensing(status.keep)).catch(() => undefined)
+    void Wardrive.keepStatus().then((status) => setKeepSensing(status.keep)).catch((reason: unknown) => {
+      logError(errorText(reason, 'Sensing preference could not be read.'))
+    })
   }, [macApp])
   useEffect(() => {
     if (!account) return
@@ -200,7 +209,7 @@ export function App() {
       window.history.replaceState(null, '', `${window.location.pathname}${search ? `?${search}` : ''}${window.location.hash}`)
       window.location.reload()
     }).catch((reason: unknown) => {
-      setError(reason instanceof Error ? reason.message : 'The invite could not be accepted')
+      logError(errorText(reason, 'The invite could not be accepted'))
     })
   }, [account])
   const catalogHits = useMemo(() => {
@@ -235,7 +244,9 @@ export function App() {
     if (!onDevice() || demo || embed) return
     if (sessionToken() && !account) return
     if (account && !viewerOnly) return
-    void Wardrive.armSite({ viewer: true }).catch(() => undefined)
+    void Wardrive.armSite({ viewer: true }).catch((reason: unknown) => {
+      logError(errorText(reason, 'The site could not be armed.'))
+    })
   }, [account, demo, embed, viewerOnly])
   useEffect(() => {
     if (!gateOpen) return
@@ -260,7 +271,9 @@ export function App() {
     }
     void api.anchor(siteId).then((next) => {
       if (!stop) setAnchor(next)
-    }).catch(() => undefined)
+    }).catch((reason: unknown) => {
+      if (!stop) logError(errorText(reason, 'The joined network could not be read.'))
+    })
     return () => { stop = true }
   }, [demo, sessionSite?.id])
   useEffect(() => {
@@ -280,8 +293,11 @@ export function App() {
     let stop = false
     void api.place({ lat: anchorLat, lon: anchorLon, bssid: anchorBssid }).then((result) => {
       if (!stop) setBuilding(result.building ?? null)
-    }).catch(() => {
-      if (!stop) setBuilding(null)
+    }).catch((reason: unknown) => {
+      if (!stop) {
+        setBuilding(null)
+        logError(errorText(reason, 'The place could not be read.'))
+      }
     })
     return () => {
       stop = true
@@ -311,8 +327,9 @@ export function App() {
     if (!draft) return
     void api.updateSite(site.id, draft).then((saved) => {
       setSites((list) => list.map((item) => item.id === saved.id ? saved : item))
-    }).catch(() => {
+    }).catch((reason: unknown) => {
       tightenedSite.current = null
+      logError(errorText(reason, 'The site radius could not be updated.'))
     })
   }, [demo, building, anchorLat, anchorLon, anchorBssid, anchorDeviceLat, anchorDeviceLon, sites])
   const publishedView = useRef<LocalView | null>(null)
@@ -369,14 +386,19 @@ export function App() {
     let stopped = false
     void api.dispositions().then((next) => {
       if (!stopped) setDispositions(next)
-    }).catch(() => undefined)
+    }).catch((reason: unknown) => {
+      if (!stopped) logError(errorText(reason, 'Dispositions could not be loaded'))
+    })
     void api.sites().then((next) => {
       if (stopped) return
       setSites(next)
       setWalksBySite(new Map())
       setSitesReady(true)
-    }).catch(() => {
-      if (!stopped) setSitesReady(true)
+    }).catch((reason: unknown) => {
+      if (!stopped) {
+        setSitesReady(true)
+        logError(errorText(reason, 'Sites could not be loaded'))
+      }
     })
     return () => {
       stopped = true
@@ -405,8 +427,9 @@ export function App() {
         for (const [id, walks] of rows) next.set(id, walks)
         return next
       })
-    }).catch(() => {
+    }).catch((reason: unknown) => {
       if (stopped) return
+      logError(errorText(reason, 'Walks could not be loaded'))
       setWalksBySite((current) => {
         const next = new Map(current)
         for (const id of ids) if (!current.has(id)) next.set(id, [])
@@ -524,16 +547,18 @@ export function App() {
               if (previous?.waiting !== view.waiting) setWaiting(view.waiting)
               if (view.syncedNow > 0) setSyncedCount(view.syncedNow)
             }
-            setError('')
             if (isDemoMode() || !sessionToken()) {
               setEnrichmentStatus(null)
             } else if (chosen !== 'local') {
               void api.enrichmentStatus()
                 .then(setEnrichmentStatus)
-                .catch(() => setEnrichmentStatus(null))
+                .catch((reason: unknown) => {
+                  setEnrichmentStatus(null)
+                  logError(errorText(reason, 'Enrichment status could not be read.'))
+                })
             }
           } catch (reason: unknown) {
-            setError(reason instanceof Error ? reason.message : 'The catalog is unavailable')
+            logError(errorText(reason, 'The catalog is unavailable'))
           }
         }
       } finally {
@@ -580,7 +605,9 @@ export function App() {
         setEnrichmentStatus(next)
         const nextActive = next.pending + next.processing
         if (next.complete > previousComplete || (previousActive > 0 && nextActive === 0)) await refresh('pull')
-      }).catch(() => undefined)
+      }).catch((reason: unknown) => {
+        logError(errorText(reason, 'Enrichment status could not be read.'))
+      })
     }, 3000)
     return () => {
       stopped = true
@@ -597,7 +624,7 @@ export function App() {
       await refresh(status.running ? 'local' : 'sync')
       if (!stop && sessionToken()) await refresh('pull')
     })().catch((reason: unknown) => {
-      if (!stop) setError(reason instanceof Error ? reason.message : 'The catalog is unavailable')
+      if (!stop) logError(errorText(reason, 'The catalog is unavailable'))
     })
     return () => {
       stop = true
@@ -614,7 +641,7 @@ export function App() {
         })
         if (headlessRef.current) return
         void refresh('local').catch((reason: unknown) => {
-          setError(reason instanceof Error ? reason.message : 'The catalog is unavailable')
+          logError(errorText(reason, 'The catalog is unavailable'))
         })
       }
     }).then((handle) => {
@@ -622,7 +649,10 @@ export function App() {
       else handles.push(handle)
     })
     void Wardrive.addListener('scansSynced', (event) => {
-      if (typeof event?.count === 'number') setSyncedCount(event.count)
+      if (typeof event?.count === 'number') {
+        setSyncedCount(event.count)
+        if (event.count > 0) logOutput(syncedText(event.count))
+      }
       if (stop || headlessRef.current) return
       if (!runningRef.current) {
         void refresh('pull')
@@ -661,7 +691,7 @@ export function App() {
     headlessShown.current = headless
     if (previous && !headless) {
       void refresh('local').catch((reason: unknown) => {
-        setError(reason instanceof Error ? reason.message : 'The catalog is unavailable')
+        logError(errorText(reason, 'The catalog is unavailable'))
       })
     }
   }, [headless, refresh])
@@ -692,15 +722,14 @@ export function App() {
 
   async function downloadArchive() {
     if (!paidAccount(account)) {
-      setError('The findings archive is on Pro and Team.')
+      logError('The findings archive is on Pro and Team.')
       return
     }
     setArchiveBusy(true)
-    setError('')
     try {
       const siteId = sessionSiteRef.current?.id
       if (!siteId) {
-        setError('Choose a site before downloading its findings.')
+        logError('Choose a site before downloading its findings.')
         return
       }
       const blob = await api.findingsArchive(siteId)
@@ -712,7 +741,7 @@ export function App() {
       URL.revokeObjectURL(url)
       track('findings_archive_downloaded')
     } catch (reason: unknown) {
-      setError(reason instanceof Error ? reason.message : 'The archive could not be downloaded')
+      logError(errorText(reason, 'The archive could not be downloaded'))
     } finally {
       setArchiveBusy(false)
     }
@@ -729,7 +758,6 @@ export function App() {
   }
 
   async function changeSite() {
-    setError('')
     sessionSiteRef.current = null
     setSessionSite(null)
     setPreferredSiteId(null)
@@ -752,7 +780,6 @@ export function App() {
   }
 
   async function toggleDrive() {
-    setError('')
     if (running) {
       await Wardrive.stopDrive()
       track('drive_stopped')
@@ -766,13 +793,12 @@ export function App() {
   }
 
   async function startDrive() {
-    setError('')
     if (onDevice() && sessionToken() && !account) {
-      setError('Choose a site before sensing.')
+      logError('Choose a site before sensing.')
       return
     }
     if (onDevice() && !sessionSiteRef.current && account && !isViewerOnly(account.workspaces)) {
-      setError('Choose a site before sensing.')
+      logError('Choose a site before sensing.')
       return
     }
     const token = sessionToken()
@@ -789,7 +815,7 @@ export function App() {
       track('drive_started', { client: observerClient() })
       if (macApp && keepSensing && token) await Wardrive.setKeep({ keep: true, apiUrl, token })
     } catch (reason: unknown) {
-      setError(driveError(reason))
+      logError(driveError(reason))
       return
     }
     const status = await Wardrive.getStatus()
@@ -828,6 +854,9 @@ export function App() {
     }
     setSites((list) => list.map((item) => item.id === saved.id ? saved : item))
   }
+
+  const logBeside = wide && !embed
+  const logInMap = !wide && !embed && !gateOpen && !headless && tab === 'map'
 
   return (
     <UnitSystemProvider system={units}>
@@ -880,7 +909,9 @@ export function App() {
                       keep,
                       apiUrl,
                       token,
-                    })).catch(() => undefined)
+                    })).catch((reason: unknown) => {
+                      logError(errorText(reason, 'Sensing preference could not be saved.'))
+                    })
                   }}
                 />
                 Keep sensing when the app opens
@@ -945,11 +976,10 @@ export function App() {
             void refresh('pull')
             if (next.status !== 'placed' || !site) return
             setNote('The joined access point is saved.')
-            void claimJoinedRadio(site, next).catch(() => setError('The access point was saved. The network could not be added to this site.'))
+            void claimJoinedRadio(site, next).catch(() => logError('The access point was saved. The network could not be added to this site.'))
           }}
         />
       )}
-      {error && <p className="warn">{error}</p>}
       {!embed && !headless && <SearchBar
         query={searchQuery}
         groups={groups}
@@ -1010,6 +1040,7 @@ export function App() {
           <button type="button" onClick={() => setArrivals([])}>Dismiss</button>
         </div>
       )}
+      <div className="workspace-split">
       <div className="stage">
       {gateOpen && account ? (
         <SiteLaunch account={account} onConfirmed={confirmSite} />
@@ -1054,6 +1085,7 @@ export function App() {
           building={building}
           sites={viewSites}
           siteId={preferredSiteId}
+          showOutputLog={logInMap}
         />
       )}
       {tab === 'open' && (
@@ -1161,6 +1193,9 @@ export function App() {
         />
       )}
       </>}
+      {!embed && !logBeside && !logInMap && <OutputLog />}
+      </div>
+      {logBeside && <OutputLog />}
       </div>
       </div>
     </main>

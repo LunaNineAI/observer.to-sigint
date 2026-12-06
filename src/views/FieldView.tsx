@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { errorText, logError } from '../../shared/outputLog'
 import cytoscape, { type Core } from 'cytoscape'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
@@ -1471,14 +1472,19 @@ export const FieldView = memo(function FieldView({
     if (siteId) {
       void api.track(siteId).then((fixes) => {
         if (!stop) setTrack(fixes)
-      }).catch(() => undefined)
+      }).catch((reason: unknown) => {
+        if (!stop) logError(errorText(reason, 'The track could not be loaded'))
+      })
     } else {
       setTrack([])
     }
     void api.score().then((next) => {
       if (!stop) setScore(next)
-    }).catch(() => {
-      if (!stop) setScoreNote('Score unavailable')
+    }).catch((reason: unknown) => {
+      if (!stop) {
+        setScoreNote('Score unavailable')
+        logError(errorText(reason, 'Score unavailable'))
+      }
     })
     return () => {
       stop = true

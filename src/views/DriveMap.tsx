@@ -23,7 +23,9 @@ import { channelLoadText } from '../../shared/qbss'
 import type { CompactScan } from '../../shared/replay'
 import { SELECTED_COLOR, SIGNAL_COLORS, type SignalKind } from '../../shared/sources'
 import type { SecurityLabel } from '../../shared/types'
+import { errorText, logError, logOutput } from '../../shared/outputLog'
 import { api, type WifiPlace } from '../api'
+import { OutputLog } from '../OutputLog'
 import { AskBox } from '../AskBox'
 import { isDemoMode } from '../demo'
 import { onMacApp } from '../native/drive'
@@ -494,6 +496,7 @@ export const DriveMap = memo(function DriveMap({
   building = null,
   sites = [],
   siteId = null,
+  showOutputLog = false,
 }: {
   map: MapState | null
   focus: { lat: number; lon: number; label: string } | null
@@ -509,6 +512,7 @@ export const DriveMap = memo(function DriveMap({
   nameForGroup: (ids: string[], fallback: string) => string
   draftFor: (id: string, fallback: string) => string
   rename: (id: string, value: string) => void
+  showOutputLog?: boolean
 }) {
   const demo = isDemoMode()
   const areas = useMemo(() => radioAreas(sites), [sites])
@@ -1346,10 +1350,14 @@ export const DriveMap = memo(function DriveMap({
     try {
       const networks = await api.wifiSearch({ country, region, locality, postal })
       setResults(networks)
-      setSearchNote(networks.length === 0 ? 'No networks in this account match that place.' : `${networks.length} network${networks.length === 1 ? '' : 's'} in this account.`)
+      const note = networks.length === 0 ? 'No networks in this account match that place.' : `${networks.length} network${networks.length === 1 ? '' : 's'} in this account.`
+      setSearchNote(note)
+      logOutput(note)
     } catch (reason: unknown) {
       setResults([])
-      setSearchNote(reason instanceof Error ? reason.message : 'The search failed')
+      const note = errorText(reason, 'The search failed')
+      setSearchNote(note)
+      logError(note)
     }
   }
 
@@ -1408,10 +1416,14 @@ export const DriveMap = memo(function DriveMap({
       setReplay(scans)
       setReplayFrame(0)
       setReplayPlaying(scans.length > 1)
-      setReplayNote(scans.length === 0 ? 'No scans in that range.' : `${scans.length} scan${scans.length === 1 ? '' : 's'}.`)
+      const note = scans.length === 0 ? 'No scans in that range.' : `${scans.length} scan${scans.length === 1 ? '' : 's'}.`
+      setReplayNote(note)
+      logOutput(note)
     } catch (reason: unknown) {
       setReplay([])
-      setReplayNote(reason instanceof Error ? reason.message : 'Replay failed')
+      const note = errorText(reason, 'Replay failed')
+      setReplayNote(note)
+      logError(note)
     }
   }
 
@@ -1559,6 +1571,7 @@ export const DriveMap = memo(function DriveMap({
       <div className="map-frame">
         <div ref={host} className="map" />
       </div>
+      {showOutputLog && <OutputLog />}
       <RadioDetail
         map={map}
         pinKey={pickedKey}

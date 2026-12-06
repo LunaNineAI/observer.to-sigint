@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react'
+import { useLoggedError } from './OutputLog'
 import { Capacitor } from '@capacitor/core'
 import { api } from './api'
 import { observerClient, page, track } from './analytics'
@@ -58,7 +59,7 @@ export function Verify() {
   const [otpauth, setOtpauth] = useState('')
   const [code, setCode] = useState('')
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const [error, setError] = useLoggedError()
   const [step, setStep] = useState<'wait' | 'enroll' | 'code' | 'backup'>('wait')
   const [challenge, setChallenge] = useState('')
   const [codes, setCodes] = useState<string[]>([])

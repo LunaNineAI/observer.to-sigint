@@ -1,4 +1,6 @@
 import { FormEvent, useEffect, useRef, useState } from 'react'
+import { errorText, logError } from '../shared/outputLog'
+import { useLoggedError } from './OutputLog'
 import type { AccountScore } from '../shared/score'
 import { api, type Account } from './api'
 import { AccountProfileForm } from './AccountProfileForm'
@@ -25,7 +27,7 @@ export function paidAccount(account: Account | null): boolean {
 export function UpgradeBanner({ account }: { account: Account | null }) {
   const [dismissed, setDismissed] = useState(() => localStorage.getItem(UPGRADE_DISMISSED) === '1')
   const [emailOpen, setEmailOpen] = useState(false)
-  const [error, setError] = useState('')
+  const [error, setError] = useLoggedError()
   const [busy, setBusy] = useState(false)
 
   const visible = !dismissed && Boolean(account && account.alerts.status !== 'active')
@@ -94,7 +96,7 @@ export function AccountBar({
   onUnits: (units: UnitSystem) => void
 }) {
   const [account, setAccount] = useState(incoming)
-  const [error, setError] = useState('')
+  const [error, setError] = useLoggedError()
   const [busy, setBusy] = useState(false)
   const [score, setScore] = useState<AccountScore | null>(null)
   const [sessions, setSessions] = useState<{ id: string; client: string; label: string; createdAt: string; lastSeenAt: string }[]>([])
@@ -115,7 +117,9 @@ export function AccountBar({
     let stop = false
     void api.score().then((next) => {
       if (!stop) setScore(next)
-    }).catch(() => undefined)
+    }).catch((reason: unknown) => {
+      if (!stop) logError(errorText(reason, 'The score could not be loaded'))
+    })
     return () => {
       stop = true
     }
@@ -128,7 +132,9 @@ export function AccountBar({
       setSessions(listed.sessions)
       setCurrent(listed.current)
       setObservationDays(retention.observationDays)
-    }).catch(() => undefined)
+    }).catch((reason: unknown) => {
+      if (!stop) logError(errorText(reason, 'Sessions could not be loaded'))
+    })
     return () => {
       stop = true
     }
@@ -280,7 +286,7 @@ export function AccountBar({
 function BackupCodes() {
   const [code, setCode] = useState('')
   const [codes, setCodes] = useState<string[] | null>(null)
-  const [error, setError] = useState('')
+  const [error, setError] = useLoggedError()
   const [busy, setBusy] = useState(false)
 
   async function submit(event: FormEvent) {
@@ -342,7 +348,7 @@ function WorkspaceControls({ account }: { account: Account }) {
   const [secret, setSecret] = useState('')
   const [token, setToken] = useState('')
   const [label, setLabel] = useState('Read API')
-  const [error, setError] = useState('')
+  const [error, setError] = useLoggedError()
   const [destinations, setDestinations] = useState<{ id: string; kind: string; lastError: string | null }[]>([])
   const [tokens, setTokens] = useState<{ label: string; createdAt: string }[]>([])
 
@@ -351,16 +357,22 @@ function WorkspaceControls({ account }: { account: Account }) {
     let stop = false
     void api.destinations().then((rows) => {
       if (!stop) setDestinations(rows)
-    }).catch(() => undefined)
+    }).catch((reason: unknown) => {
+      if (!stop) logError(errorText(reason, 'Destinations could not be loaded'))
+    })
     if (owner) {
       void api.apiTokens().then((rows) => {
         if (!stop) setTokens(rows)
-      }).catch(() => undefined)
+      }).catch((reason: unknown) => {
+        if (!stop) logError(errorText(reason, 'Read tokens could not be loaded'))
+      })
       void api.roster().then((roster) => {
         if (stop) return
         setMembers(roster.members)
         setInvites(roster.invites)
-      }).catch(() => undefined)
+      }).catch((reason: unknown) => {
+        if (!stop) logError(errorText(reason, 'The roster could not be loaded'))
+      })
     }
     return () => {
       stop = true
@@ -589,7 +601,9 @@ export function useAccount(): Account | null {
     let stop = false
     void api.me().then((next) => {
       if (!stop) setAccount(next)
-    }).catch(() => undefined)
+    }).catch((reason: unknown) => {
+      if (!stop) logError(errorText(reason, 'The account could not be loaded.'))
+    })
     return () => {
       stop = true
     }

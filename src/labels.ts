@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { errorText, logError } from '../shared/outputLog'
 import { api } from './api'
 import { isDemoMode } from './demo'
 import { sessionToken } from './session'
@@ -49,7 +50,9 @@ export function useLabels() {
       const next = Object.fromEntries(remote.map((row) => [row.id, row.name]))
       writeLabels(next)
       setLabels(next)
-    })().catch(() => undefined)
+    })().catch((reason: unknown) => {
+      logError(errorText(reason, 'Names could not be loaded.'))
+    })
     return () => {
       stop = true
     }
@@ -61,7 +64,9 @@ export function useLabels() {
       if (isDemoMode()) return next
       writeLabels(next)
       if (sessionToken()) {
-        void api.saveLabels([{ id, name: value }]).catch(() => undefined)
+        void api.saveLabels([{ id, name: value }]).catch((reason: unknown) => {
+          logError(errorText(reason, 'The name could not be saved.'))
+        })
       }
       return next
     })

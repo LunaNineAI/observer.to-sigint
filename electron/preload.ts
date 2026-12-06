@@ -66,6 +66,26 @@ contextBridge.exposeInMainWorld('wifiMapping', {
     discardPending: () => ipcRenderer.invoke('camera:discard'),
     localIds: (workspaceId: string) => ipcRenderer.invoke('camera:local-ids', workspaceId),
   },
+  log: {
+    recent: () => ipcRenderer.invoke('app:log-recent'),
+    addListener: (listener: (event: { id: number; level: 'error' | 'output'; message: string }) => void) => {
+      const wrapped = (_event: IpcRendererEvent, payload: { id?: unknown; level?: unknown; message?: unknown }) => {
+        if (!payload || typeof payload !== 'object') return
+        listener({
+          id: typeof payload.id === 'number' ? payload.id : Number.NaN,
+          level: payload.level === 'output' ? 'output' : 'error',
+          message: typeof payload.message === 'string' ? payload.message : '',
+        })
+      }
+      ipcRenderer.on('app:log', wrapped)
+      return Promise.resolve({
+        remove: () => {
+          ipcRenderer.removeListener('app:log', wrapped)
+          return Promise.resolve()
+        },
+      })
+    },
+  },
   occupancy: {
     start: (options: { allow: string[] }) => ipcRenderer.invoke('occupancy:start', options),
     stop: () => ipcRenderer.invoke('occupancy:stop'),

@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
+import { errorText, logError } from '../../shared/outputLog'
+import { useLoggedError } from '../OutputLog'
 import { accessPointByBssid } from '../../shared/accessPoints'
 import { siteEventId, type Disposition, type DispositionKind, type DispositionStatus } from '../../shared/disposition'
 import { claimSearchId, eventSearchId, parseSiteSearchId, siteSearchId } from '../../shared/search'
@@ -77,7 +79,7 @@ export function SitesView({
   const system = useUnitSystem()
   const [sites, setSites] = useState<SiteRecord[]>(() => (demo ? [demoSite()] : []))
   const [selected, setSelected] = useState<string | null>(() => (demo ? demoSite().id : null))
-  const [error, setError] = useState('')
+  const [error, setError] = useLoggedError()
   const [busy, setBusy] = useState(false)
   const [name, setName] = useState('')
   const [floorText, setFloorText] = useState('')
@@ -310,7 +312,7 @@ function SiteDetail({
   const [walks, setWalks] = useState<SiteWalk[]>(() => (readOnly && site.lastWalk ? [site.lastWalk] : []))
   const [everyDays, setEveryDays] = useState(String(walkIntervalDays(site)))
   const [floorText, setFloorText] = useState(site.floor == null ? '' : String(site.floor))
-  const [error, setError] = useState('')
+  const [error, setError] = useLoggedError()
   const [busy, setBusy] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [deleting, setDeleting] = useState(false)
@@ -335,7 +337,9 @@ function SiteDetail({
     let stop = false
     void api.walks(site.id).then((next) => {
       if (!stop) setWalks(next ?? [])
-    }).catch(() => undefined)
+    }).catch((reason: unknown) => {
+      if (!stop) logError(errorText(reason, 'Walks could not be loaded'))
+    })
     return () => {
       stop = true
     }
@@ -906,7 +910,9 @@ function OccupantNotes({ siteId, skip }: { siteId: string; skip: boolean }) {
     let stop = false
     void api.occupantAlerts(siteId).then((alerts) => {
       if (!stop) setRows(alerts.map((alert) => ({ detail: alert.detail, observedAt: alert.observedAt })))
-    }).catch(() => undefined)
+    }).catch((reason: unknown) => {
+      if (!stop) logError(errorText(reason, 'Occupant alerts could not be loaded'))
+    })
     return () => {
       stop = true
     }

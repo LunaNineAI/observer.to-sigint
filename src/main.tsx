@@ -5,11 +5,13 @@ import { App } from './App'
 import { captureDemoQuery } from './demo'
 import { installTracker } from './analytics'
 import { LegalGate } from './LegalGate'
+import { installOutputLog } from './sessionLog'
 import { publishSession } from './session'
 import { Verify } from './Verify'
 import './styles.css'
 
 publishSession()
+installOutputLog()
 
 captureDemoQuery()
 installTracker()

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useLoggedError } from '../OutputLog'
 import L from 'leaflet'
 import { promptLocation } from '../native/drive'
 import { streetTiles } from '../tiles'
@@ -46,7 +47,7 @@ export function useFreshSitePin(active: boolean): {
 } {
   const [pin, setPin] = useState<SitePin | null>(null)
   const [locating, setLocating] = useState(false)
-  const [error, setError] = useState('')
+  const [error, setError] = useLoggedError()
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {

@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { reportAppError } from './appLog'
 import { appendFile, chmod, mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
@@ -294,9 +295,9 @@ export class CatalogStore {
       try {
         await this.flushDisk()
         this.diskFailed = false
-      } catch (error: unknown) {
+      } catch {
         this.diskFailed = true
-        console.error(error instanceof Error ? error.message : 'journal write failed')
+        reportAppError('The journal could not be written.')
       }
       if (this.needsWrite() && !this.diskFailed) this.kick()
     })
