@@ -29,7 +29,7 @@ export interface NearbyBusinessList {
 }
 
 export interface PublicAddress {
-  street: string
+  street?: string
   city: string
   region: string
   postal: string
@@ -108,7 +108,9 @@ const NAME = /^[\p{L}\p{N}][\p{L}\p{N} .,'&+/-]{0,79}$/u
 const CATEGORY = /^[a-z0-9_]{1,24}$/
 
 export function addressSearchLine(address: PublicAddress): string {
-  return `${address.street}, ${address.city}, ${address.region} ${address.postal}`
+  const place = `${address.city}, ${address.region} ${address.postal}`
+  const street = address.street?.replace(/\s+/g, ' ').trim()
+  return street ? `${street}, ${place}` : place
 }
 
 export function businessQueries(address: PublicAddress): [string, string] {
@@ -119,7 +121,7 @@ export function businessQueries(address: PublicAddress): [string, string] {
 export function assertAddressQueries(address: PublicAddress, queries: readonly string[]): void {
   const expected = businessQueries(address)
   if (queries.length !== expected.length || queries.some((query, index) => query !== expected[index])) {
-    throw new Error('address query was not the public street line')
+    throw new Error('address query was not the public place line')
   }
   if (queries.some((query) => /apartment/i.test(query))) throw new Error('address query included an apartment')
   const unit = address.unit?.trim().toLowerCase()

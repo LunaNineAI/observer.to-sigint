@@ -26,7 +26,7 @@ export default function Page() {
             <img src="/brand/lockup.png" alt="Observer.to" width={180} height={180} />
           </a>
           <p className="eyebrow">Home defense</p>
-          <h1>Watch the house you are responsible for.</h1>
+          <h1>Home defense with public wireless signals.</h1>
         </div>
         <div className="header-actions">
           <a className="button" href="/app">Sign in</a>
@@ -73,10 +73,7 @@ export default function Page() {
       <section id="decoys" aria-labelledby="decoys-heading">
         <h2 id="decoys-heading">Decoy ports</h2>
         <p>
-          On a network you own and have claimed for the site, you can turn on a decoy watch. The Mac announces a changing set of ordinary device names and listens on their ports. Every port is above 1024. It logs the time, the private address, the decoy, and the port. It does not reply, and it does not store what was sent.
-        </p>
-        <p>
-          A sweep across four or more decoy ports within 60 seconds, or eight or more connections to one decoy port within 60 seconds, files a critical finding. While the app is open, this Mac can notify you, unless you turned those alerts off. The finding is still filed. On Pro, a critical finding is also emailed, and you get a weekly review.
+          On a network you own and have claimed for the site, you can turn on a decoy watch. A serious scan is filed. While the app is open, this Mac can notify you. On Pro, a critical finding is also emailed, and you get a weekly review.
         </p>
         <p>
           The notice and the log are what you hand to someone who can help. Observer.to does not investigate a person and does not clean the machine.
@@ -139,7 +136,7 @@ export default function Page() {
         </ul>
         <h3>Decoy ports</h3>
         <ul>
-          <li>Decoys run only on a claimed network you own. They listen on ports above 1024. They do not reply, and they do not store what was sent.</li>
+          <li>Decoys run only on a claimed network you own.</li>
         </ul>
         <h3>This Mac</h3>
         <ul>

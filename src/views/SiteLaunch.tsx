@@ -2,8 +2,6 @@ import { useEffect, useState } from 'react'
 import { useLoggedError } from '../OutputLog'
 import {
   DEFAULT_SITE_RADIUS_M,
-  MAX_SITE_RADIUS_M,
-  MIN_SITE_RADIUS_M,
   asSiteDraft,
   boundaryLabel,
   parseSiteFloor,
@@ -15,7 +13,6 @@ import { track } from '../analytics'
 import { operableWorkspaces, storedWorkspaceId, writeWorkspace } from '../workspace'
 import { emptySiteAddressInput, siteAddressFromInput, SiteAddressFields, type SiteAddressInput } from './SiteAddressFields'
 import { LOCATION_UNAVAILABLE, SitePinEditor, useFreshSitePin } from './SitePinMap'
-import { RadiusField } from '../RadiusField'
 import { useUnitSystem } from '../unitSystem'
 
 export function SiteLaunch({
@@ -37,7 +34,6 @@ export function SiteLaunch({
   const [name, setName] = useState('')
   const [floorText, setFloorText] = useState('')
   const [address, setAddress] = useState<SiteAddressInput>(emptySiteAddressInput)
-  const [radiusM, setRadiusM] = useState(DEFAULT_SITE_RADIUS_M)
   const [notice, setNotice] = useState(false)
   const [error, setError] = useLoggedError()
   const [busy, setBusy] = useState(false)
@@ -94,12 +90,12 @@ export function SiteLaunch({
         if (!pin) throw new Error(LOCATION_UNAVAILABLE)
         const draft = asSiteDraft({
           name,
-          boundary: { kind: 'radius', lat: pin.lat, lon: pin.lon, radiusM },
+          boundary: { kind: 'radius', lat: pin.lat, lon: pin.lon, radiusM: DEFAULT_SITE_RADIUS_M },
           claims: [],
           floor,
           address: enteredAddress,
         }, { requireFloor: true, requireAddress: true })
-        if (!draft) throw new Error('Name the site, choose a floor from 1 to 200, and enter the address')
+        if (!draft) throw new Error('Name the site, choose a floor from 1 to 200, and enter the city, state, and ZIP')
         saved = await api.createSite(draft)
         track('site_created')
       } else if (saved.floor == null || (floor != null && floor !== saved.floor) || saved.address == null) {
@@ -112,7 +108,7 @@ export function SiteLaunch({
           floor,
           ...(saved.address == null ? { address: enteredAddress } : {}),
         }, { requireFloor: true, requireAddress: saved.address == null })
-        if (!draft) throw new Error(saved.address == null ? 'Enter the address' : 'Choose a floor from 1 to 200')
+        if (!draft) throw new Error(saved.address == null ? 'Enter the city, state, and ZIP' : 'Choose a floor from 1 to 200')
         saved = await api.updateSite(saved.id, draft)
       }
       if (notice !== Boolean(saved.recordingSignConfirmedAt)) {
@@ -128,7 +124,7 @@ export function SiteLaunch({
   }
 
   const ready = creating
-    ? name.trim().length > 0 && floor != null && enteredAddress != null && pin != null && radiusM >= MIN_SITE_RADIUS_M && radiusM <= MAX_SITE_RADIUS_M
+    ? name.trim().length > 0 && floor != null && enteredAddress != null && pin != null
     : site != null && (!needsFloor || floor != null) && (!needsAddress || enteredAddress != null)
   const shownError = error || locationError
 
@@ -196,10 +192,9 @@ export function SiteLaunch({
             />
           </label>
           <SiteAddressFields value={address} onChange={setAddress} />
-          <RadiusField meters={radiusM} onMeters={setRadiusM} />
           <SitePinEditor
             pin={pin}
-            radiusM={radiusM}
+            radiusM={DEFAULT_SITE_RADIUS_M}
             onPin={setPin}
             locating={locating}
             failed={Boolean(locationError)}

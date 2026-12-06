@@ -4,7 +4,6 @@ import { asSiteAddress, type SiteAddress, type SitePlaceKind } from '../../share
 
 export interface SiteAddressInput {
   kind: '' | SitePlaceKind
-  street: string
   unit: string
   city: string
   region: string
@@ -18,13 +17,12 @@ const KINDS: { kind: SitePlaceKind; label: string }[] = [
 ]
 
 export function emptySiteAddressInput(): SiteAddressInput {
-  return { kind: '', street: '', unit: '', city: '', region: '', postal: '' }
+  return { kind: '', unit: '', city: '', region: '', postal: '' }
 }
 
 export function siteAddressFromInput(input: SiteAddressInput): SiteAddress | null {
   return asSiteAddress({
     kind: input.kind,
-    street: input.street,
     city: input.city,
     region: input.region,
     postal: input.postal,
@@ -58,16 +56,6 @@ export function SiteAddressFields({
           </label>
         ))}
       </div>
-      <label>
-        Street address
-        <input
-          aria-label="Street address"
-          autoComplete="street-address"
-          value={value.street}
-          maxLength={120}
-          onChange={(event) => onChange({ ...value, street: event.target.value })}
-        />
-      </label>
       {value.kind === 'apartment' && (
         <label>
           Apartment number

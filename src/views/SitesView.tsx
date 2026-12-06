@@ -7,6 +7,7 @@ import { claimSearchId, eventSearchId, parseSiteSearchId, siteSearchId } from '.
 import { currentBusinesses } from '../../shared/nearbyBusiness'
 import {
   SECURITY_LABELS,
+  DEFAULT_SITE_RADIUS_M,
   asSiteDraft,
   baselineFor,
   boundaryLabel,
@@ -32,7 +33,6 @@ import {
   type SiteRecord,
 } from '../../shared/sites'
 import { ActivityRow, shortWhen } from '../ActivityRow'
-import { RadiusField } from '../RadiusField'
 import { useUnitSystem } from '../unitSystem'
 import { formatSpan } from '../../shared/units'
 import { CameraPanel } from './CameraPanel'
@@ -88,7 +88,6 @@ export function SitesView({
   const [name, setName] = useState('')
   const [floorText, setFloorText] = useState('')
   const [address, setAddress] = useState(emptySiteAddressInput)
-  const [radiusM, setRadiusM] = useState(150)
   const [boundary, setBoundary] = useState<SiteBoundary | null>(null)
   const [creating, setCreating] = useState(false)
   const signedIn = Boolean(sessionToken())
@@ -140,11 +139,11 @@ export function SitesView({
       const nextBoundary = boundary?.kind === 'walk'
         ? boundary
         : pin
-          ? { kind: 'radius' as const, lat: pin.lat, lon: pin.lon, radiusM }
+          ? { kind: 'radius' as const, lat: pin.lat, lon: pin.lon, radiusM: DEFAULT_SITE_RADIUS_M }
           : null
       const level = parseSiteFloor(floorText)
       const draft = asSiteDraft({ name, boundary: nextBoundary, claims: [], floor: level, address: enteredAddress }, { requireFloor: true, requireAddress: true })
-      if (!draft) throw new Error('Name the site, choose a floor from 1 to 200, enter the address, and choose a radius or a walk')
+      if (!draft) throw new Error('Name the site, choose a floor from 1 to 200, enter the city, state, and ZIP, and place the pin or use this drive')
       const created = await api.createSite(draft)
       track('site_created')
       setName('')
@@ -205,7 +204,6 @@ export function SitesView({
                 onChange={(event) => setFloorText(event.target.value)}
               />
             </label>
-            <RadiusField meters={radiusM} onMeters={(next) => { setRadiusM(next); setBoundary(null) }} />
             <SiteAddressFields value={address} onChange={setAddress} />
             <button type="button" onClick={() => void useDrive()}>Use this drive</button>
             <button type="button" onClick={() => void createSite()} disabled={busy || parseSiteFloor(floorText) == null || enteredAddress == null || (boundary?.kind !== 'walk' && pin == null)}>{busy ? 'Saving…' : 'Save site'}</button>
@@ -214,7 +212,7 @@ export function SitesView({
             {boundary?.kind !== 'walk' && (
               <SitePinEditor
                 pin={pin}
-                radiusM={radiusM}
+                radiusM={DEFAULT_SITE_RADIUS_M}
                 onPin={setPin}
                 locating={locating}
                 failed={Boolean(locationError)}
@@ -267,7 +265,7 @@ function BusinessList({ site }: { site: SiteRecord }) {
   return (
     <div>
       <h3>Nearby businesses</h3>
-      <p className="owned-help">Public names from the street address, without the apartment number, and from places near the pin. A match to a radio is an assumption, not a claim.</p>
+      <p className="owned-help">Public names from the city, state, and ZIP, and from a stored street when the site already has one. The apartment number is left out. Names near the pin are included. A match to a radio is an assumption, not a claim.</p>
       {businesses.length === 0 && <p>No public business names are stored for this address yet.</p>}
       {businesses.length > 0 && (
         <ul>

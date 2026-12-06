@@ -33,7 +33,7 @@ export type SitePostalProblem = 'zip' | 'state' | 'country' | 'unavailable'
 
 export interface SiteAddress {
   kind: SitePlaceKind
-  street: string
+  street?: string
   city: string
   region: string
   postal: string
@@ -1890,24 +1890,25 @@ export function asSiteAddress(value: unknown): SiteAddress | null {
   const record = value as { kind?: unknown; street?: unknown; city?: unknown; region?: unknown; postal?: unknown; unit?: unknown }
   if (typeof record.kind !== 'string' || !PLACE_KINDS.has(record.kind as SitePlaceKind)) return null
   const kind = record.kind as SitePlaceKind
-  const street = cleanSiteLine(record.street, MAX_SITE_STREET, SITE_LINE)
+  const street = optionalSiteStreet(record.street)
   const city = cleanSiteLine(record.city, MAX_SITE_CITY, SITE_LINE)
   const region = stateCode(typeof record.region === 'string' ? record.region : null)
   const postal = zipCode(typeof record.postal === 'string' ? record.postal : null)
-  if (!street || !city || !region || !postal) return null
+  if (street === null || !city || !region || !postal) return null
   if (kind === 'apartment') {
     const unit = cleanSiteLine(record.unit, MAX_SITE_UNIT, SITE_UNIT)
     if (!unit) return null
-    return { kind, street, city, region, postal, unit }
+    return street ? { kind, street, city, region, postal, unit } : { kind, city, region, postal, unit }
   }
   if (record.unit != null && record.unit !== '') return null
-  return { kind, street, city, region, postal }
+  return street ? { kind, street, city, region, postal } : { kind, city, region, postal }
 }
 
 export function siteAddressLabel(address: SiteAddress): string {
   const place = address.kind === 'house' ? 'House' : address.kind === 'business' ? 'Business' : 'Apartment'
-  const street = address.unit ? `${address.street}, ${address.unit}` : address.street
-  return `${place}. ${street}, ${address.city}, ${address.region} ${address.postal}`
+  const line = [address.street, address.unit].filter((part): part is string => Boolean(part)).join(', ')
+  const where = `${address.city}, ${address.region} ${address.postal}`
+  return line ? `${place}. ${line}, ${where}` : `${place}. ${where}`
 }
 
 export function sitePostalProblem(
@@ -1934,6 +1935,13 @@ export function sitePostalProblemMessage(problem: SitePostalProblem): string {
   if (problem === 'state') return 'That state is not the state at this pin.'
   if (problem === 'country') return 'That pin is not in the United States.'
   return 'The ZIP could not be checked against this pin. Try again.'
+}
+
+function optionalSiteStreet(value: unknown): string | undefined | null {
+  if (value == null || value === '') return undefined
+  if (typeof value !== 'string') return null
+  if (!value.replace(/\s+/g, ' ').trim()) return undefined
+  return cleanSiteLine(value, MAX_SITE_STREET, SITE_LINE)
 }
 
 function cleanSiteLine(value: unknown, max: number, pattern: RegExp): string | null {

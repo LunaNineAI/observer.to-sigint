@@ -7,6 +7,7 @@ import {
   arrivalNotice,
   asSiteAddress,
   asSiteDraft,
+  siteAddressLabel,
   sitePostalProblem,
   bssidMayTakePlace,
   asClaims,
@@ -31,6 +32,7 @@ import {
   type SiteWalk,
 } from '../../shared/sites.js'
 import { latLonFromEastNorth } from '../../shared/height.js'
+import { addressSearchLine, assertAddressQueries, businessQueries } from '../../shared/nearbyBusiness.js'
 
 const office: SiteRecord = {
   id: 'site-1',
@@ -686,6 +688,33 @@ assert.equal(parsedAddress?.postal, '74103')
 assert.equal(parsedAddress?.region, 'OK')
 assert.equal(parsedAddress?.unit, '4B')
 assert.equal(parsedAddress?.street, '15 South Ulster')
+const locality = asSiteAddress({ kind: 'house', city: ' Tulsa ', region: 'Oklahoma', postal: '74103-1234' })
+assert.equal(locality?.street, undefined)
+assert.equal(locality?.city, 'Tulsa')
+assert.equal(locality?.region, 'OK')
+assert.equal(locality?.postal, '74103')
+if (!locality) throw new Error('city address was rejected')
+assert.equal(siteAddressLabel(locality), 'House. Tulsa, OK 74103')
+assert.equal(asSiteDraft({
+  name: 'Lab',
+  boundary: office.boundary,
+  claims: [],
+  address: { kind: 'house', city: 'Tulsa', region: 'OK', postal: '74103' },
+}, { requireAddress: true })?.address?.street, undefined)
+assert.equal(asSiteAddress({ kind: 'house', street: '   ', city: 'Tulsa', region: 'OK', postal: '74103' })?.street, undefined)
+assert.equal(asSiteAddress({ kind: 'house', street: '=1 Main', city: 'Tulsa', region: 'OK', postal: '74103' }), null)
+assert.equal(asSiteAddress({ kind: 'apartment', unit: '4B', city: 'Tulsa', region: 'OK', postal: '74103' })?.unit, '4B')
+assert.equal(siteAddressLabel({ kind: 'apartment', unit: '4B', city: 'Tulsa', region: 'OK', postal: '74103' }), 'Apartment. 4B, Tulsa, OK 74103')
+const place = { city: 'Tulsa', region: 'OK', postal: '74103', unit: '4B' }
+const localityQueries = businessQueries(place)
+assert.deepEqual(localityQueries, [
+  'Tulsa, OK 74103 businesses',
+  'Tulsa, OK 74103 nearby businesses',
+])
+assert.equal(localityQueries.join(' ').includes('4B'), false)
+assert.equal(addressSearchLine({ city: 'Tulsa', region: 'OK', postal: '74103', street: '   ' }), 'Tulsa, OK 74103')
+assert.doesNotThrow(() => assertAddressQueries(place, localityQueries))
+assert.equal(addressSearchLine({ street: '15 South Ulster', city: 'Tulsa', region: 'OK', postal: '74103' }), '15 South Ulster, Tulsa, OK 74103')
 assert.equal(asSiteDraft({
   name: 'Lab',
   boundary: office.boundary,
