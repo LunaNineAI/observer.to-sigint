@@ -11,9 +11,11 @@ import { heardRadios, sweepFromNative } from '../shared/channel.js'
 import { keepSweep, scanPeriodFor } from '../shared/dwell.js'
 import { locationIsFresh } from '../shared/siteScope.js'
 import { accountIdFromToken, afterUpload, groupScansByOrg, scansForToken } from '../shared/driveSync.js'
+import { errorText } from '../shared/outputLog.js'
 import { packScanBatches } from '../shared/scanBatch.js'
 import { partitionSweeps, type UploadPicture } from '../shared/sweepDiff.js'
 import { recentAppLog, reportAppError, setAppLogSink } from './appLog'
+import { destroyedObject, livePage, useLive } from './liveWindow.js'
 import { CatalogStore, type StoredScan } from './catalog'
 import { scanThisMac } from './hostScan'
 import { CsiListener, validAllow } from './occupancy'
@@ -125,6 +127,14 @@ let viewerPass = false
 let armChain = Promise.resolve()
 const SITE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
+function sendToWindow(channel: string, payload?: unknown): void {
+  useLive(window, (page) => {
+    const contents = page.webContents
+    if (contents.isDestroyed()) return
+    contents.send(channel, payload)
+  })
+}
+
 function queueArm(fn: () => Promise<void>): Promise<void> {
   const run = armChain.then(fn, fn)
   armChain = run.then(() => undefined, () => undefined)
@@ -233,7 +243,7 @@ async function acceptRendererToken(next: string): Promise<void> {
     const waiting = await exclusive(() => store.unuploaded().length).catch(() => 0)
     if (waiting > 0 && !permissionNotice(message)) {
       message = pendingStatus(waiting)
-      window?.webContents.send('wardrive:queued', {})
+      sendToWindow('wardrive:queued', {})
     }
     return
   }
@@ -296,9 +306,14 @@ function scheduleDrain(delayMs = 0, replace = false): void {
 async function clearRendererSession(): Promise<void> {
   rendererToken = ''
   clearDrain()
-  const page = window
-  if (!page || page.isDestroyed()) return
-  await page.webContents.executeJavaScript('localStorage.removeItem("observer.session")').catch(() => undefined)
+  const page = livePage(window)
+  if (!page) return
+  try {
+    if (page.webContents.isDestroyed()) return
+    await page.webContents.executeJavaScript('localStorage.removeItem("observer.session")').catch(() => undefined)
+  } catch (error) {
+    if (!destroyedObject(error)) throw error
+  }
 }
 
 async function finishQuit(tokens: string[]): Promise<void> {
@@ -437,7 +452,7 @@ function detachScanner(): void {
 }
 
 function publishSweep(payload: unknown): void {
-  window?.webContents.send('occupancy:sweep', {
+  sendToWindow('occupancy:sweep', {
     sweep: sweepFromNative(payload),
     radios: heardRadios(payload),
   })
@@ -477,7 +492,7 @@ function writeOccupancyPrefs(prefs: OccupancyPrefs): void {
 
 const csi = new CsiListener(
   (frame) => {
-    window?.webContents.send('occupancy:node', frame)
+    sendToWindow('occupancy:node', frame)
   },
   (nodeId, baseline) => {
     const prefs = readOccupancyPrefs()
@@ -531,7 +546,7 @@ function notifyNewAdvertisers(rows: ScanReply['newAdvertisers']): void {
     } catch {
       // A desktop notification is local and optional.
     }
-    if (window && !window.isDestroyed()) window.webContents.send('wardrive:new-advertiser', { site, name: body })
+    sendToWindow('wardrive:new-advertiser', { site, name: body })
   }
 }
 
@@ -686,12 +701,16 @@ function holdAwake(active: boolean): void {
 function holdProbeAwake(active: boolean): void {
   if (active) {
     if (!powerSaveBlocker.isStarted(probeBlocker)) probeBlocker = powerSaveBlocker.start('prevent-app-suspension')
-    window?.webContents.setBackgroundThrottling(false)
+    useLive(window, (page) => {
+      if (!page.webContents.isDestroyed()) page.webContents.setBackgroundThrottling(false)
+    })
     return
   }
   if (powerSaveBlocker.isStarted(probeBlocker)) powerSaveBlocker.stop(probeBlocker)
   probeBlocker = -1
-  window?.webContents.setBackgroundThrottling(true)
+  useLive(window, (page) => {
+    if (!page.webContents.isDestroyed()) page.webContents.setBackgroundThrottling(true)
+  })
 }
 
 function pendingStatus(count: number): string {
@@ -715,8 +734,10 @@ function permissionNotice(text: string | undefined): boolean {
 }
 
 function focusObserver(): void {
-  window?.show()
-  window?.focus()
+  useLive(window, (page) => {
+    page.show()
+    page.focus()
+  })
   app.focus({ steal: true })
 }
 
@@ -891,7 +912,7 @@ async function deliverBatches(batches: StoredScan[][], revision: number, orgId: 
       const left = await exclusive(() => store.unuploaded().length)
       if (left > 0) {
         message = syncingStatus(left)
-        window?.webContents.send('wardrive:queued', {})
+        sendToWindow('wardrive:queued', {})
       }
     }
   }
@@ -908,7 +929,7 @@ async function flush(): Promise<void> {
     const waiting = await exclusive(() => store.unuploaded().length)
     if (waiting > 0 && !permissionNotice(message)) {
       message = pendingStatus(waiting)
-      window?.webContents.send('wardrive:queued', {})
+      sendToWindow('wardrive:queued', {})
     }
     return
   }
@@ -938,7 +959,7 @@ async function flush(): Promise<void> {
       })
       if (pending.waiting > 0 && !permissionNotice(message)) {
         message = pending.items.length > 0 ? syncingStatus(pending.items.length) : pendingStatus(pending.waiting)
-        window?.webContents.send('wardrive:queued', {})
+        sendToWindow('wardrive:queued', {})
       }
       if (pending.items.length === 0) break
       let failed = false
@@ -969,10 +990,10 @@ async function flush(): Promise<void> {
   if (accepted > 0) {
     const noun = accepted === 1 ? 'scan' : 'scans'
     message = `Synced ${accepted} ${noun}.`
-    window?.webContents.send('wardrive:synced', { count: accepted })
+    sendToWindow('wardrive:synced', { count: accepted })
   } else if (pending > 0) {
     message = pendingStatus(pending)
-    window?.webContents.send('wardrive:queued', {})
+    sendToWindow('wardrive:queued', {})
   }
   applyPeriod()
   const mine = await ownedPending()
@@ -1007,7 +1028,7 @@ async function endDrive(): Promise<void> {
     await flush()
     const pending = await exclusive(() => store.unuploaded().length)
     if (driving && pending === 0 && !message.startsWith('Synced')) message = 'Drive is stopped.'
-    window?.webContents.send('wardrive:queued', {})
+    sendToWindow('wardrive:queued', {})
   } finally {
     acceptingFinal = false
     if (!quitting) holdAwake(false)
@@ -1056,7 +1077,7 @@ async function onNativeScan(payload: NativeScan): Promise<void> {
   const fix = freshCoordinates(payload)
   if (!keepSweep({ networks, devices, lat: fix.lat, lon: fix.lon })) {
     maybePromptLocation(message)
-    window?.webContents.send('wardrive:queued', {})
+    sendToWindow('wardrive:queued', {})
     return
   }
   const pending = await exclusive(() => {
@@ -1070,7 +1091,7 @@ async function onNativeScan(payload: NativeScan): Promise<void> {
     return count
   })
   maybePromptLocation(message)
-  window?.webContents.send('wardrive:queued', {})
+  sendToWindow('wardrive:queued', {})
   if (pending > 0) scheduleDrain(UPLOAD_WINDOW_MS)
 }
 
@@ -1095,15 +1116,25 @@ function authToken(raw: string): string | null {
 }
 
 function deliverAuth(raw: string): void {
-  const token = authToken(raw)
-  if (!token) return
-  if (!window || !uiPort) {
+  const next = authToken(raw)
+  if (!next) return
+  const page = livePage(window)
+  if (!page || !uiPort) {
     pendingAuth = raw
     return
   }
   pendingAuth = null
-  window.show()
-  void window.loadURL(`http://127.0.0.1:${uiPort}/auth/verify?token=${encodeURIComponent(token)}`)
+  useLive(page, (live) => live.show())
+  const url = `http://127.0.0.1:${uiPort}/auth/verify?token=${encodeURIComponent(next)}`
+  try {
+    void page.loadURL(url).catch((error: unknown) => {
+      if (destroyedObject(error)) return
+      console.error(errorText(error, 'auth page failed to load'))
+    })
+  } catch (error) {
+    if (destroyedObject(error)) return
+    console.error(errorText(error, 'auth page failed to load'))
+  }
 }
 
 function registerIpc(): void {
@@ -1299,7 +1330,7 @@ function registerIpc(): void {
     const scans = JSON.parse(options?.scans || '[]') as StoredScan[]
     await exclusive(() => store.enqueue(Array.isArray(scans) ? scans : []))
     await store.persist()
-    window?.webContents.send('wardrive:queued', {})
+    sendToWindow('wardrive:queued', {})
     scheduleDrain(0, true)
   })
   ipcMain.handle('wardrive:replace', async (_event, options: { catalog?: string; journal?: string }) => {
@@ -1427,20 +1458,22 @@ async function openWindow(): Promise<void> {
     },
   })
   setAppLogSink((entry) => {
-    const page = window
-    if (!page || page.isDestroyed()) return
-    page.webContents.send('app:log', entry)
+    sendToWindow('app:log', entry)
   })
-  window.on('close', (event) => {
+  const page = window
+  page.on('closed', () => {
+    if (window === page) window = null
+  })
+  page.on('close', (event) => {
     if (running && !quitting) {
       event.preventDefault()
-      window?.hide()
+      useLive(page, (live) => live.hide())
     }
   })
   const opening = pendingAuth
   pendingAuth = null
   const token = opening ? authToken(opening) : null
-  await window.loadURL(token
+  await page.loadURL(token
     ? `http://127.0.0.1:${ui.port}/auth/verify?token=${encodeURIComponent(token)}`
     : `http://127.0.0.1:${ui.port}/`)
 }
@@ -1456,12 +1489,12 @@ app.whenReady().then(() => {
   registerIpc()
   return openWindow()
 }).catch((error: unknown) => {
-  console.error(error instanceof Error ? error.message : error)
+  console.error(errorText(error, 'The app could not open.'))
   app.quit()
 })
 
 app.on('activate', () => {
-  window?.show()
+  useLive(window, (page) => page.show())
 })
 
 app.on('window-all-closed', () => {

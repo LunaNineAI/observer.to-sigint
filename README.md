@@ -199,7 +199,7 @@ npm test
 npm run build
 ```
 
-`npm test` runs the server checks. `npm run build` typechecks the observer and writes `dist/`. The Render build also builds the site.
+`npm test` runs the Mac window check and the server checks. `npm run build` typechecks the observer and writes `dist/`. The Render build also builds the site.
 
 ## Android
 

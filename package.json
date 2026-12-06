@@ -1,13 +1,13 @@
 {
   "name": "wifi-mapping",
   "private": true,
-  "version": "0.1.76",
+  "version": "0.1.77",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "server": "npm run dev --prefix server",
-    "test": "npm test --prefix server",
+    "test": "server/node_modules/.bin/tsx electron/liveWindow.test.ts && npm test --prefix server",
     "setup": "bash scripts/dev-certs.sh",
     "cap:sync": "npm run build && npx cap sync android",
     "start": "node scripts/render-start.mjs",
