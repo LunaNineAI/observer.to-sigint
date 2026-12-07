@@ -5,3 +5,7 @@ Update the @CAPABILITY-MAP.md file to keep the codebase and file in sync.
 Update the @spec.md file to keep the codebase and the file in sync.
 
 Do an in-depth security audit every time new code is written; after running tests. Patch and upgrade any new findings while keeping functionality.
+
+Comb the codebase for prompt injection based on saved files. Also, check the security posture overall and improve it.
+
+See sec-instructions.md under the docs directory for more details.

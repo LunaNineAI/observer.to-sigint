@@ -158,12 +158,23 @@ export function enrichmentTags(input: {
   return [...tags]
 }
 
-function oneLine(value: string | null | undefined): string {
-  return (value ?? '').replace(/\s+/g, ' ').trim().slice(0, 500)
+const EXPLOIT_TEXT = /```|shellcode|reverse shell|msfconsole|meterpreter|payload\s*=|(?:bash|powershell|python)\s+-c\b/i
+
+/** True when free text matches exploit-shaped content that must not be stored or sent. */
+export function exploitShaped(value: string): boolean {
+  return EXPLOIT_TEXT.test(value)
 }
 
-function quoted(value: string | null | undefined): string {
-  const safe = oneLine(value)
+function oneLine(value: string | null | undefined, limit = 500): string {
+  return (value ?? '')
+    .replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, limit)
+}
+
+function quoted(value: string | null | undefined, limit = 500): string {
+  const safe = oneLine(value, limit)
   return safe ? JSON.stringify(safe) : 'unknown'
 }
 
@@ -183,8 +194,15 @@ export function buildRemediationPrompt(input: Pick<
   const vulnerabilities = input.vulnerabilities.slice(0, 12)
   const vulnerabilityLines = vulnerabilities.length > 0
     ? vulnerabilities.map((item) => {
-      const links = item.links.map((link) => link.url).join(', ')
-      return `- ${oneLine(item.id)}: ${oneLine(item.title)}; severity ${item.severity}; affected versions ${oneLine(item.affectedVersions) || 'unknown'}; fixed version ${oneLine(item.fixedVersion) || 'unknown'}; known exploited ${item.knownExploited || item.cisaKev ? 'yes' : 'no'}; references ${links || 'none'}`
+      const links = item.links.map((link) => quoted(link.url, 2048))
+      return [
+        `- ${quoted(item.id)}: ${quoted(item.title)}`,
+        `severity ${quoted(item.severity)}`,
+        `affected versions ${quoted(item.affectedVersions)}`,
+        `fixed version ${quoted(item.fixedVersion)}`,
+        `known exploited ${quoted(item.knownExploited || item.cisaKev ? 'yes' : 'no')}`,
+        `references ${links.length > 0 ? links.join(', ') : 'unknown'}`,
+      ].join('; ')
     })
     : ['- No exact, source-backed vulnerability was identified.']
   const sourceUrls = [...new Set([
@@ -203,16 +221,16 @@ export function buildRemediationPrompt(input: Pick<
     `Observed broadcast title: ${quoted(input.queryTitle)}`,
     `Inferred manufacturer: ${quoted(input.manufacturer)}`,
     `Inferred model: ${quoted(input.model)}`,
-    `Category: ${input.category}`,
-    `Identification confidence: ${input.confidence}`,
-    `Support status: ${input.supportStatus}`,
+    `Category: ${quoted(input.category)}`,
+    `Identification confidence: ${quoted(input.confidence)}`,
+    `Support status: ${quoted(input.supportStatus)}`,
     'Installed firmware or driver version: unknown',
-    `Official support page: ${input.officialSupportUrl ?? 'unknown'}`,
-    `Newest public release: ${input.newestRelease ? `${input.newestRelease.kind} ${oneLine(input.newestRelease.version) || 'version unknown'}, published ${input.newestRelease.publishedAt}` : 'unknown'}`,
+    `Official support page: ${quoted(input.officialSupportUrl, 2048)}`,
+    `Newest public release: ${input.newestRelease ? `${quoted(input.newestRelease.kind)} ${quoted(input.newestRelease.version)}, published ${quoted(input.newestRelease.publishedAt)}` : 'unknown'}`,
     'Potentially applicable vulnerability references:',
     ...vulnerabilityLines,
     'Validated source URLs:',
-    ...(sourceUrls.length > 0 ? sourceUrls.map((url) => `- ${url}`) : ['- none']),
+    ...(sourceUrls.length > 0 ? sourceUrls.map((url) => `- ${quoted(url, 2048)}`) : ['- none']),
     'END DATA',
     '',
     'Produce a vendor-supported remediation plan that:',

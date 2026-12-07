@@ -4,6 +4,7 @@ import {
   buildRemediationPrompt,
   conservativeRisk,
   enrichmentTags,
+  exploitShaped,
   isDeviceCategory,
   newestOfficialRelease,
   releaseAge,
@@ -250,14 +251,13 @@ const RESPONSE_SCHEMA = {
 
 function compact(value: unknown, limit = 500): string | null {
   if (typeof value !== 'string') return null
-  const text = value.replace(/\s+/g, ' ').trim()
+  const text = value.replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, ' ').replace(/\s+/g, ' ').trim()
   return text ? text.slice(0, limit) : null
 }
 
 function defensiveText(value: unknown, limit: number): string | null {
   const text = compact(value, limit)
-  if (!text) return null
-  if (/```|shellcode|reverse shell|msfconsole|meterpreter|payload\s*=|(?:bash|powershell|python)\s+-c\b/i.test(text)) return null
+  if (!text || exploitShaped(text)) return null
   return text
 }
 
@@ -288,6 +288,10 @@ function isExploitHost(value: string): boolean {
   }
 }
 
+function promptPageContent(value: string): string | null {
+  return defensiveText(value, 8000)
+}
+
 function looksLikeExploitResult(hit: ResearchHit): boolean {
   return isExploitHost(hit.url)
     || /\bexploit\b|\bproof[\s-]of[\s-]concept\b|\bPoC\b|\bweaponized\b|\bmetasploit\b/i.test(`${hit.title} ${hit.snippet}`)
@@ -314,8 +318,8 @@ function parseRawEnrichment(value: unknown): RawEnrichment {
     ? raw.supportStatus
     : 'unknown'
   return {
-    manufacturer: compact(raw.manufacturer),
-    model: compact(raw.model),
+    manufacturer: defensiveText(raw.manufacturer, 500),
+    model: defensiveText(raw.model, 500),
     category: raw.category,
     tags: Array.isArray(raw.tags) ? raw.tags : [],
     summary: defensiveText(raw.summary, 1200),
@@ -384,7 +388,7 @@ function validatedVulnerability(
   productNames: string[],
 ): VulnerabilityArtifact | null {
   const id = compact(raw.id, 80)
-  const title = compact(raw.title, 500)
+  const title = defensiveText(raw.title, 500)
   if (!id || !title || raw.productMatch !== 'exact' || !/^[a-z0-9_.:+-]{3,80}$/i.test(id)) return null
   const links = (Array.isArray(raw.links) ? raw.links : [])
     .map((link) => evidenceSource(link, allowed, hits, pages, accessedAt))
@@ -418,8 +422,8 @@ function validatedVulnerability(
     title,
     severity,
     cvss,
-    affectedVersions: compact(raw.affectedVersions),
-    fixedVersion: compact(raw.fixedVersion),
+    affectedVersions: defensiveText(raw.affectedVersions, 500),
+    fixedVersion: defensiveText(raw.fixedVersion, 500),
     publishedAt: validDate(raw.publishedAt),
     updatedAt: validDate(raw.updatedAt),
     mitigation: defensiveText(raw.mitigation, 1000),
@@ -474,10 +478,10 @@ export function validateEnrichment(
     const official = Boolean(release.official) && claimedOfficial.has(sourceUrl)
     releases.push({
       kind: release.kind === 'driver' || release.kind === 'software' ? release.kind : 'firmware',
-      version: compact(release.version, 200),
+      version: defensiveText(release.version, 200),
       publishedAt,
       ...age,
-      notes: compact(release.notes, 800),
+      notes: defensiveText(release.notes, 800),
       sourceUrl,
       official,
     })
@@ -607,14 +611,14 @@ export class DeepSeekEnrichmentClient {
         queryKind: hit.queryKind,
         title: compact(hit.title, 300),
         url: hit.url,
-        snippet: hit.queryKind === 'exploit' ? null : compact(hit.snippet, 300),
-        summary: hit.queryKind === 'exploit' ? null : compact(hit.summary, 300),
+        snippet: hit.queryKind === 'exploit' ? null : defensiveText(hit.snippet, 300),
+        summary: hit.queryKind === 'exploit' ? null : defensiveText(hit.summary, 300),
         date: validDate(hit.date),
       })),
       fetchedPages: pages.map((page) => ({
         title: compact(page.title, 300),
         url: page.url,
-        content: page.content.slice(0, 8000),
+        content: promptPageContent(page.content),
       })),
     }
     const responseBody = {

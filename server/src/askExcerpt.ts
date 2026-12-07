@@ -28,6 +28,18 @@ export interface AskBluetoothRow {
 
 const SECTION_CAP = 20
 const WIFI_CAP = 40
+const FIELD_CAP = 200
+
+/** One line, control characters removed, capped. Saved names are data, not instructions. */
+export function askField(value: unknown, limit = FIELD_CAP): string {
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value).slice(0, limit)
+  if (typeof value !== 'string') return ''
+  return value.replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, limit)
+}
+
+function joinFields(values: unknown[]): string {
+  return values.map((value) => askField(value)).filter(Boolean).join(' ')
+}
 
 function tokensOf(question: string): string[] {
   return question.toLowerCase().split(/[^a-z0-9.-]+/).filter((token) => token.length > 2).slice(0, 8)
@@ -50,14 +62,14 @@ export function buildAskExcerpt(input: {
   owned: SubnetHost[]
 }): string {
   const tokens = tokensOf(input.question)
-  const wifi = input.wifi.map((row) => [row.ssid, row.country, row.region ?? row.state, row.locality ?? row.city, row.postal ?? row.zip, row.security, row.channel].filter(Boolean).join(' '))
-  const bluetooth = input.bluetooth.map((row) => [row.name, row.country, row.region ?? row.state, row.locality ?? row.city, row.postal ?? row.zip].filter(Boolean).join(' '))
-  const towers = input.cells.map((cell) => [cell.radio, cell.role, cell.mcc, cell.mnc, cell.area, cell.cellId].filter(Boolean).join(' '))
+  const wifi = input.wifi.map((row) => joinFields([row.ssid, row.country, row.region ?? row.state, row.locality ?? row.city, row.postal ?? row.zip, row.security, row.channel]))
+  const bluetooth = input.bluetooth.map((row) => joinFields([row.name, row.country, row.region ?? row.state, row.locality ?? row.city, row.postal ?? row.zip]))
+  const towers = input.cells.map((cell) => joinFields([cell.radio, cell.role, cell.mcc, cell.mnc, cell.area, cell.cellId]))
   const enrichment = uniqueLines(input.networks.flatMap((network) => enrichmentLine(network.ssid || network.enrichment?.queryTitle, network.enrichment))
     .concat(input.devices.flatMap((device) => enrichmentLine(device.name || device.enrichment?.queryTitle, device.enrichment))))
   const owned = input.owned.filter((host) => host.present && host.role === 'host').map((host) => {
     const flag = classifyRecorder(host)
-    return [host.ip, host.name, flag ? `${flag.kind} ${flag.reasons.join(' ')}` : null].filter(Boolean).join(' ')
+    return joinFields([host.ip, host.name, flag ? `${flag.kind} ${flag.reasons.join(' ')}` : null])
   })
   const sections: [string, string[], number][] = [
     ['Wi-Fi', wifi, WIFI_CAP],
@@ -79,9 +91,9 @@ export function buildAskExcerpt(input: {
 
 function enrichmentLine(name: string | null | undefined, enrichment: NetworkRecord['enrichment']): string[] {
   if (!enrichment) return []
-  const title = (name || enrichment.queryTitle || 'Unnamed').trim()
-  const reason = enrichment.risk.reasons.find((item) => item.trim()) ?? enrichment.risk.level
-  return [`${title} ${enrichment.risk.level} ${reason}`]
+  const title = askField(name || enrichment.queryTitle || '') || 'Unnamed'
+  const reason = askField(enrichment.risk.reasons.find((item) => askField(item)) ?? enrichment.risk.level)
+  return [joinFields([title, enrichment.risk.level, reason])]
 }
 
 function uniqueLines(rows: string[]): string[] {

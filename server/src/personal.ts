@@ -349,29 +349,6 @@ export async function searchWifi(
   }).slice(0, 200)
 }
 
-export async function askExcerpt(
-  db: Db,
-  userId: string,
-  _dataset: 'wifi',
-  question: string,
-): Promise<string> {
-  const tokens = question.toLowerCase().split(/[^a-z0-9.-]+/).filter((token) => token.length > 2).slice(0, 8)
-  const result = await db.query<{ payload: Buffer; nonce: Buffer }>(
-    `SELECT payload, nonce FROM wifi_places
-     WHERE user_id = $1
-     ORDER BY last_seen DESC
-     LIMIT 80`,
-    [userId],
-  )
-  const rows = result.rows.map((row) => decryptJson<StoredWifiPlace>(row.payload, row.nonce))
-  const matched = rows.filter((row) => {
-    const blob = [row.ssid, row.country, row.region, row.locality, row.city, row.state, row.postal, row.zip, row.security].join(' ').toLowerCase()
-    return tokens.some((token) => blob.includes(token))
-  })
-  const chosen = (matched.length > 0 ? matched : rows).slice(0, 40)
-  return lines(chosen.map((row) => [row.ssid, row.country, row.region ?? row.state, row.locality ?? row.city, row.postal ?? row.zip, row.security, row.channel].filter(Boolean).join(' ')))
-}
-
 export async function wipePersonal(db: Db, userId: string, held: ReadonlySet<string> = new Set()): Promise<void> {
   if (!held.has('radios')) {
     await db.query(
@@ -433,11 +410,6 @@ function numberOrNull(value: unknown): number | null {
     return Number.isFinite(parsed) ? parsed : null
   }
   return null
-}
-
-function lines(rows: string[]): string {
-  if (rows.length === 0) return 'No records.'
-  return rows.join('\n')
 }
 
 export interface StoredProfile {
