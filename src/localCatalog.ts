@@ -62,16 +62,40 @@ export function parseCatalog(text: string): LocalCatalog {
 }
 
 export function parseJournal(text: string): JournalScan[] {
-  if (!text.trim()) return []
-  const value = JSON.parse(text) as JournalScan[]
-  if (!Array.isArray(value)) return []
-  return value.filter((scan) => scan && typeof scan.scanId === 'string').map((scan) => ({
+  const trimmed = text.trim()
+  if (!trimmed) return []
+  const rows = trimmed.startsWith('[') ? parseJournalArray(trimmed) : parseJournalLines(trimmed)
+  return rows.filter((scan) => scan && typeof scan.scanId === 'string').map((scan) => ({
     ...scan,
     networks: Array.isArray(scan.networks) ? scan.networks : [],
     devices: Array.isArray(scan.devices) ? scan.devices : [],
     cells: Array.isArray(scan.cells) ? scan.cells : [],
     uploaded: Boolean(scan.uploaded),
   }))
+}
+
+function parseJournalArray(text: string): JournalScan[] {
+  try {
+    const value = JSON.parse(text) as unknown
+    return Array.isArray(value) ? value as JournalScan[] : []
+  } catch {
+    return []
+  }
+}
+
+function parseJournalLines(text: string): JournalScan[] {
+  const scans: JournalScan[] = []
+  for (const line of text.split('\n')) {
+    const item = line.trim()
+    if (!item || item.length > 8_000_000) continue
+    try {
+      const value = JSON.parse(item) as unknown
+      if (value && typeof value === 'object' && !Array.isArray(value)) scans.push(value as JournalScan)
+    } catch {
+      // A torn journal line is ignored. The writer replaces the file when it compacts.
+    }
+  }
+  return scans
 }
 
 function roomsOf(value: unknown): Room[] {
@@ -418,7 +442,7 @@ export async function loadView(
   if (!sessionToken() || !siteId) cachedOverlay = emptyAnchorOverlay()
   const accountId = accountIdFromToken(sessionToken())
   let nextMode = mode
-  if (nextMode === 'sync' && (await Wardrive.getStatus()).running) nextMode = 'local'
+  if ((nextMode === 'sync' || nextMode === 'pull') && (await Wardrive.getStatus()).running) nextMode = 'local'
   const forceSave = nextMode !== 'local'
   let snapshot: CatalogSnapshot | null = null
   if (nextMode === 'local' && memoryFits(accountId, siteId, boundary) && foldMemory) {

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { CatalogStore, testInterruptNextDiskWrite, type StoredScan } from '../../electron/catalog.js'
+import { CatalogStore, RESIDENT_SWEEPS, testInterruptNextDiskWrite, type StoredScan } from '../../electron/catalog.js'
 import { parseSensor, serializeSensor } from '../../electron/sensorFile.js'
 import { accountIdFromToken, afterUpload, groupScansByOrg, scansForToken } from '../../shared/driveSync.js'
 
@@ -171,6 +171,41 @@ try {
   assert.equal(heldAgain.unuploaded().length, 0)
   const heldSeen = JSON.parse(heldAgain.readJournal()) as { scanId: string; uploaded?: boolean }[]
   assert.equal(heldSeen[0]?.uploaded, true)
+
+  const fatJournal = join(catalogDir, 'fat-journal.json')
+  const fatCatalog = join(catalogDir, 'fat-catalog.json')
+  const fat = new CatalogStore(fatCatalog, fatJournal)
+  const fatScans = Array.from({ length: RESIDENT_SWEEPS + 8 }, (_, index) => {
+    const scan = queuedScan(`fat-${index}`)
+    scan.networks = [{ bssid: 'aa:bb:cc:dd:ee:ff' }]
+    return scan
+  })
+  fat.enqueue(fatScans)
+  await fat.persist()
+  const oldest = fat.uploadBodies(1)
+  assert.equal(oldest[0]?.scanId, 'fat-0')
+  assert.equal(oldest[0]?.networks[0]?.bssid, 'aa:bb:cc:dd:ee:ff')
+  assert.equal(fat.pendingCount(), RESIDENT_SWEEPS + 8)
+  assert.match(readFileSync(fatJournal, 'utf8'), /aa:bb:cc:dd:ee:ff/)
+  const fatHead = fat.head()
+  const fatPage = fat.journalSince(fatHead.epoch, 0)
+  assert.equal(fatPage.reset, false)
+  assert.equal(fatPage.scans.length, RESIDENT_SWEEPS)
+  assert.equal(fatPage.scans[0]?.networks[0]?.bssid, 'aa:bb:cc:dd:ee:ff')
+  assert.ok(fatPage.cursor < fat.head().cursor)
+  const fatRest = fat.journalSince(fatPage.epoch, fatPage.cursor)
+  assert.equal(fatRest.scans.at(-1)?.scanId, `fat-${RESIDENT_SWEEPS + 7}`)
+  const fatText = fat.readJournal()
+  assert.equal(fatText.trimStart().startsWith('['), false)
+  assert.match(fatText, /aa:bb:cc:dd:ee:ff/)
+  fat.markUploaded(['fat-0'])
+  fat.saveCatalog(JSON.stringify({ foldedScanIds: ['fat-0'], networks: [] }))
+  await fat.persist()
+  const kept = readFileSync(fatJournal, 'utf8')
+  assert.equal(kept.includes('"scanId":"fat-0"'), false)
+  assert.match(kept, /aa:bb:cc:dd:ee:ff/)
+  assert.equal(fat.uploadBodies(1)[0]?.networks[0]?.bssid, 'aa:bb:cc:dd:ee:ff')
+  assert.equal(fat.pendingCount(), RESIDENT_SWEEPS + 7)
 
   await quiet.persist()
 

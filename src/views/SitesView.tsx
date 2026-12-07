@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { parseJournal } from '../localCatalog'
 import { errorText, logError } from '../../shared/outputLog'
 import { useLoggedError } from '../OutputLog'
 import { accessPointByBssid } from '../../shared/accessPoints'
@@ -184,7 +185,7 @@ export function SitesView({
     setError('')
     try {
       const local = await Wardrive.getLocalCatalog()
-      const scans = JSON.parse(local.journal || '[]') as { lat?: number | null; lon?: number | null; siteId?: string | null }[]
+      const scans = parseJournal(local.journal || '')
       const mine = launchSiteId ? scans.filter((scan) => scan.siteId === launchSiteId) : []
       const next = walkBoundary(mine.flatMap((scan) => (
         scan.lat != null && scan.lon != null ? [{ lat: scan.lat, lon: scan.lon }] : []

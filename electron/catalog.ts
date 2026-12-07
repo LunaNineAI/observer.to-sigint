@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { closeSync, existsSync, openSync, readFileSync, readSync, statSync, writeSync } from 'node:fs'
 import { reportAppError } from './appLog'
 import { appendFile, chmod, mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
@@ -43,6 +43,12 @@ export interface JournalDelta {
 
 type JournalMode = 'empty' | 'array' | 'lines'
 
+/** Newest sweep bodies kept in the main process. Older bodies stay in the journal file. */
+export const RESIDENT_SWEEPS = 32
+const LARGE_JOURNAL_BYTES = 1_000_000
+const MAX_JOURNAL_LINE = 8_000_000
+const SCAN_ID_IN_LINE = /"scanId":"([A-Za-z0-9._:-]{1,80})"/
+
 let interruptNextDiskWrite: (() => void) | null = null
 
 export function testInterruptNextDiskWrite(hook: () => void): void {
@@ -76,6 +82,7 @@ export class CatalogStore {
   private sidecarDirtyIds: string[] = []
   private sidecarLoaded = false
   private sidecarReset = false
+  private spilled = new Set<string>()
 
   constructor(
     private readonly catalogFile: string,
@@ -89,6 +96,7 @@ export class CatalogStore {
     this.writtenCursor = 0
     this.journalItems = []
     this.catalogObject = {}
+    this.spilled.clear()
     this.journalMode = 'empty'
     this.journalRewrite = true
     this.touchJournal()
@@ -104,6 +112,7 @@ export class CatalogStore {
     this.writtenCursor = 0
     this.catalogObject = parseObject(catalog)
     this.journalItems = parseJournal(journal)
+    this.spilled.clear()
     this.journalMode = 'array'
     this.journalRewrite = true
     this.indexJournal()
@@ -120,8 +129,9 @@ export class CatalogStore {
 
   journalSince(epoch: number, cursor: number): JournalDelta {
     this.indexJournal()
-    const waiting = this.unuploaded().length
-    if (!Number.isFinite(epoch) || epoch !== this.revision) {
+    const knownEpoch = Number.isFinite(epoch) && epoch === this.revision
+    const waiting = this.pendingCount()
+    if (!knownEpoch) {
       return {
         reset: true,
         epoch: this.revision,
@@ -133,11 +143,20 @@ export class CatalogStore {
       }
     }
     const scans: StoredScan[] = []
+    let end = this.nextCursor
+    let truncated = false
     for (const scan of this.journal()) {
       const seq = scan.scanId ? this.cursorOf.get(scan.scanId) ?? 0 : 0
-      if (seq > cursor) scans.push(scan)
+      if (!Number.isFinite(cursor) || seq <= cursor) continue
+      scans.push(scan)
+      end = seq
+      if (scans.length >= RESIDENT_SWEEPS) {
+        truncated = true
+        break
+      }
     }
-    return { reset: false, epoch: this.revision, cursor: this.nextCursor, waiting, scans }
+    if (!truncated) end = this.nextCursor
+    return { reset: false, epoch: this.revision, cursor: end, waiting, scans: this.withBodies(scans) }
   }
 
   readCatalog(): string {
@@ -148,7 +167,12 @@ export class CatalogStore {
   }
 
   readJournal(): string {
-    return JSON.stringify(this.journal())
+    // A long journal is already one file. Copying it through JSON.stringify builds a second
+    // two-byte string in the main process and is what ran the process out of memory.
+    if (!this.journalItems && journalFileIsLarge(this.journalFile)) return readText(this.journalFile)
+    const items = this.journal()
+    if (this.journalFileIsCurrent()) return readText(this.journalFile)
+    return JSON.stringify(items)
   }
 
   saveCatalog(text: string): void {
@@ -236,8 +260,26 @@ export class CatalogStore {
     return asStrings(this.catalog().syncedBssids).map((bssid) => bssid.toLowerCase())
   }
 
+  pendingCount(): number {
+    let count = 0
+    for (const item of this.journal()) if (!item.uploaded) count += 1
+    return count
+  }
+
   unuploaded(): StoredScan[] {
     return this.journal().filter((item) => !item.uploaded).map((item) => ({ ...item }))
+  }
+
+  uploadBodies(limit: number): StoredScan[] {
+    const picked: StoredScan[] = []
+    const cap = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : 0
+    if (cap === 0) return picked
+    for (const item of this.journal()) {
+      if (item.uploaded) continue
+      picked.push(item)
+      if (picked.length >= cap) break
+    }
+    return this.withBodies(picked)
   }
 
   async persist(): Promise<void> {
@@ -352,6 +394,7 @@ export class CatalogStore {
       this.journalMode = 'lines'
     }
     if (!this.journalRewrite && this.writtenCursor >= this.nextCursor) this.journalDirty = false
+    this.spillOverflow()
     await this.flushSidecar()
   }
 
@@ -365,8 +408,9 @@ export class CatalogStore {
     const epoch = this.journalEpoch
     const cursor = this.nextCursor
     const dirtyAtStart = new Set(this.sidecarDirtyIds)
-    const text = journalLines(this.journalItems ?? [])
-    await writeAtomic(this.journalFile, text)
+    const items = this.journalItems ?? []
+    const spilled = items.some((item) => item.scanId && this.spilled.has(item.scanId))
+    const bytes = spilled ? await this.rewriteFromFile(items) : await writeMemoryJournal(this.journalFile, items)
     if (this.revision !== revision) return
     const arrived = this.sidecarDirtyIds.filter((id) => !dirtyAtStart.has(id))
     if (this.journalEpoch !== epoch) {
@@ -375,13 +419,14 @@ export class CatalogStore {
       return
     }
     this.writtenCursor = cursor
-    this.journalMode = text.length === 0 ? 'empty' : 'lines'
+    this.journalMode = bytes === 0 ? 'empty' : 'lines'
     this.journalRewrite = false
     this.journalDirty = false
     this.sidecarDirtyIds = arrived
     this.uploadedSidecar = new Set(arrived)
     await this.writeSidecar(arrived)
     this.sidecarReset = false
+    this.spillOverflow()
   }
 
   private async flushCatalog(): Promise<void> {
@@ -397,6 +442,10 @@ export class CatalogStore {
     const queued = this.journal()
     const kept = queued.filter((item) => !(item.uploaded && item.scanId && folded.has(item.scanId)))
     if (kept.length !== queued.length) {
+      const stay = new Set(kept.flatMap((item) => item.scanId ? [item.scanId] : []))
+      for (const item of queued) {
+        if (item.scanId && !stay.has(item.scanId)) this.spilled.delete(item.scanId)
+      }
       this.journalItems = kept
       this.journalRewrite = true
       this.touchJournal()
@@ -424,8 +473,87 @@ export class CatalogStore {
       this.indexJournal()
       this.writtenCursor = this.nextCursor
       this.applySidecar(this.journalItems)
+      this.spillOverflow()
     }
     return this.journalItems
+  }
+
+  private journalFileIsCurrent(): boolean {
+    return this.spilled.size > 0
+      && this.journalMode === 'lines'
+      && !this.journalDirty
+      && !this.journalRewrite
+      && this.writtenCursor >= this.nextCursor
+  }
+
+  private spillOverflow(): void {
+    if (this.journalRewrite || this.journalMode === 'array') return
+    const items = this.journalItems
+    if (!items || items.length <= RESIDENT_SWEEPS) return
+    const limit = items.length - RESIDENT_SWEEPS
+    for (let index = 0; index < limit; index += 1) {
+      const scan = items[index]
+      if (!scan?.scanId || this.spilled.has(scan.scanId)) continue
+      const seq = this.cursorOf.get(scan.scanId) ?? 0
+      if (seq <= 0 || seq > this.writtenCursor) continue
+      this.spilled.add(scan.scanId)
+      scan.networks = []
+      scan.devices = []
+      scan.cells = []
+    }
+  }
+
+  private withBodies(scans: StoredScan[]): StoredScan[] {
+    const need = new Set<string>()
+    for (const scan of scans) {
+      if (scan.scanId && this.spilled.has(scan.scanId)) need.add(scan.scanId)
+    }
+    const loaded = need.size > 0 ? loadJournalBodies(this.journalFile, need) : null
+    return scans.map((scan) => {
+      const full = scan.scanId && loaded ? loaded.get(scan.scanId) : undefined
+      if (!full) return { ...scan, networks: [...(scan.networks ?? [])], devices: [...(scan.devices ?? [])], cells: [...(scan.cells ?? [])] }
+      return { ...full, uploaded: Boolean(scan.uploaded), accountId: scan.accountId ?? full.accountId }
+    })
+  }
+
+  private async rewriteFromFile(items: StoredScan[]): Promise<number> {
+    consumeDiskInterrupt()
+    const keep = new Set<string>()
+    const fresh: StoredScan[] = []
+    for (const item of items) {
+      if (!item.scanId) {
+        fresh.push(item)
+        continue
+      }
+      keep.add(item.scanId)
+      const seq = this.cursorOf.get(item.scanId) ?? 0
+      if (seq > this.writtenCursor && !this.spilled.has(item.scanId)) fresh.push(item)
+    }
+    const temp = `${this.journalFile}.${process.pid}.tmp`
+    let out = -1
+    let written = 0
+    try {
+      out = openSync(temp, 'w', 0o600)
+      if (existsSync(this.journalFile)) {
+        readJournalLines(this.journalFile, (line) => {
+          const id = scanIdFromLine(line)
+          if (!id || !keep.has(id)) return true
+          written += writeSync(out, `${line}\n`)
+          return true
+        })
+      }
+      for (const scan of fresh) written += writeSync(out, `${JSON.stringify(scan)}\n`)
+      closeSync(out)
+      out = -1
+      await chmod(temp, 0o600)
+      await rename(temp, this.journalFile)
+      await chmod(this.journalFile, 0o600)
+      return written
+    } catch (error) {
+      if (out >= 0) closeSync(out)
+      await rm(temp, { force: true }).catch(() => undefined)
+      throw error
+    }
   }
 
   private sidecarFile(): string {
@@ -544,6 +672,73 @@ function isScan(value: unknown): value is StoredScan {
 function journalLines(items: StoredScan[]): string {
   if (!items.length) return ''
   return `${items.map((scan) => JSON.stringify(scan)).join('\n')}\n`
+}
+
+async function writeMemoryJournal(file: string, items: StoredScan[]): Promise<number> {
+  const text = journalLines(items)
+  await writeAtomic(file, text)
+  return text.length
+}
+
+function journalFileIsLarge(file: string): boolean {
+  try {
+    return statSync(file).size > LARGE_JOURNAL_BYTES
+  } catch {
+    return false
+  }
+}
+
+function scanIdFromLine(line: string): string | null {
+  if (!line || line.length > MAX_JOURNAL_LINE) return null
+  const match = SCAN_ID_IN_LINE.exec(line)
+  return match?.[1] ?? null
+}
+
+function readJournalLines(file: string, onLine: (line: string) => boolean): void {
+  let fd = -1
+  try {
+    fd = openSync(file, 'r')
+    const buffer = Buffer.alloc(64 * 1024)
+    let pending = Buffer.alloc(0)
+    while (true) {
+      const count = readSync(fd, buffer, 0, buffer.length, null)
+      if (count <= 0) break
+      pending = Buffer.concat([pending, buffer.subarray(0, count)])
+      let start = 0
+      for (let index = 0; index < pending.length; index += 1) {
+        if (pending[index] !== 10) continue
+        const line = pending.toString('utf8', start, index).trim()
+        start = index + 1
+        if (line && !onLine(line)) return
+      }
+      pending = Buffer.from(pending.subarray(start))
+    }
+    const tail = pending.toString('utf8').trim()
+    if (tail) onLine(tail)
+  } finally {
+    if (fd >= 0) closeSync(fd)
+  }
+}
+
+function loadJournalBodies(file: string, need: Set<string>): Map<string, StoredScan> {
+  const found = new Map<string, StoredScan>()
+  if (need.size === 0 || !existsSync(file)) return found
+  try {
+    readJournalLines(file, (line) => {
+      const id = scanIdFromLine(line)
+      if (!id || !need.has(id) || line.length > MAX_JOURNAL_LINE) return found.size < need.size
+      try {
+        const value = JSON.parse(line) as unknown
+        if (isScan(value) && value.scanId === id) found.set(id, value)
+      } catch {
+        // A torn line stays a stub until the next rewrite.
+      }
+      return found.size < need.size
+    })
+  } catch {
+    return found
+  }
+  return found
 }
 
 function cleanSidecarId(value: string): string | null {

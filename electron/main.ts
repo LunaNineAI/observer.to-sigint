@@ -12,7 +12,7 @@ import { keepSweep, scanPeriodFor } from '../shared/dwell.js'
 import { locationIsFresh } from '../shared/siteScope.js'
 import { accountIdFromToken, afterUpload, groupScansByOrg, scansForToken } from '../shared/driveSync.js'
 import { errorText } from '../shared/outputLog.js'
-import { packScanBatches } from '../shared/scanBatch.js'
+import { SCAN_BATCH_COUNT, packScanBatches } from '../shared/scanBatch.js'
 import { partitionSweeps, type UploadPicture } from '../shared/sweepDiff.js'
 import { recentAppLog, reportAppError, setAppLogSink } from './appLog'
 import { destroyedObject, livePage, useLive } from './liveWindow.js'
@@ -243,7 +243,7 @@ async function acceptRendererToken(next: string): Promise<void> {
   if (!rendererToken) {
     authParked = true
     clearDrain()
-    const waiting = await exclusive(() => store.unuploaded().length).catch(() => 0)
+    const waiting = await exclusive(() => store.pendingCount()).catch(() => 0)
     if (waiting > 0 && !permissionNotice(message)) {
       message = pendingStatus(waiting)
       sendToWindow('wardrive:queued', {})
@@ -913,7 +913,7 @@ async function deliverBatches(batches: StoredScan[][], revision: number, orgId: 
     notifyEvilTwins(result.reply.evilTwins)
     notifyNewAdvertisers(result.reply.newAdvertisers)
     if (!permissionNotice(message)) {
-      const left = await exclusive(() => store.unuploaded().length)
+      const left = await exclusive(() => store.pendingCount())
       if (left > 0) {
         message = syncingStatus(left)
         sendToWindow('wardrive:queued', {})
@@ -930,7 +930,7 @@ async function flush(): Promise<void> {
     // The journal writer already recorded the disk error. Scans held in memory can still upload.
   }
   if (authParked) {
-    const waiting = await exclusive(() => store.unuploaded().length)
+    const waiting = await exclusive(() => store.pendingCount())
     if (waiting > 0 && !permissionNotice(message)) {
       message = pendingStatus(waiting)
       sendToWindow('wardrive:queued', {})
@@ -946,26 +946,34 @@ async function flush(): Promise<void> {
   let uploadFailed = false
   try {
     let again = true
+    let stalled = ''
     while (again && !forceQuit && !authParked) {
       flushAgain = false
       const pending = await exclusive(() => {
-        const waiting = store.unuploaded()
+        const batch = store.uploadBodies(SCAN_BATCH_COUNT)
         const auth = uploadToken()
-        const chosen = partitionSweeps(scansForToken(waiting, accountIdFromToken(auth), store.accountId()), uploadedPicture)
+        const chosen = partitionSweeps(scansForToken(batch, accountIdFromToken(auth), store.accountId()), uploadedPicture)
         const skipIds = chosen.skip.map((scan) => scan.scanId).filter(Boolean)
         if (skipIds.length > 0) store.markUploaded(skipIds)
         return {
           items: chosen.upload,
           picture: chosen.picture,
           revision: store.revision,
-          waiting: store.unuploaded().length,
+          waiting: store.pendingCount(),
+          more: batch.length === SCAN_BATCH_COUNT,
+          head: batch[0]?.scanId ?? '',
         }
       })
       if (pending.waiting > 0 && !permissionNotice(message)) {
         message = pending.items.length > 0 ? syncingStatus(pending.items.length) : pendingStatus(pending.waiting)
         sendToWindow('wardrive:queued', {})
       }
-      if (pending.items.length === 0) break
+      if (pending.items.length === 0) {
+        if (!pending.more || pending.head === stalled) break
+        stalled = pending.head
+        again = true
+        continue
+      }
       let failed = false
       for (const group of groupScansByOrg(pending.items)) {
         const batches = packScanBatches(group.scans, (batch) => JSON.stringify({ scans: batch.map(scanBody) }))
@@ -981,7 +989,8 @@ async function flush(): Promise<void> {
         break
       }
       uploadedPicture = pending.picture
-      again = flushAgain
+      stalled = ''
+      again = flushAgain || pending.more
     }
   } finally {
     try {
@@ -990,7 +999,7 @@ async function flush(): Promise<void> {
       flushing = false
     }
   }
-  const pending = await exclusive(() => store.unuploaded().length)
+  const pending = await exclusive(() => store.pendingCount())
   if (accepted > 0) {
     const noun = accepted === 1 ? 'scan' : 'scans'
     message = `Synced ${accepted} ${noun}.`
@@ -1030,7 +1039,7 @@ async function endDrive(): Promise<void> {
     await store.persist()
     clearDrain()
     await flush()
-    const pending = await exclusive(() => store.unuploaded().length)
+    const pending = await exclusive(() => store.pendingCount())
     if (driving && pending === 0 && !message.startsWith('Synced')) message = 'Drive is stopped.'
     sendToWindow('wardrive:queued', {})
   } finally {
@@ -1090,7 +1099,7 @@ async function onNativeScan(payload: NativeScan): Promise<void> {
     const recorder = store.recorderAccount()
     if (recorder) scan.accountId = recorder
     store.append(scan)
-    const count = store.unuploaded().length
+    const count = store.pendingCount()
     if (!permissionNotice(message)) message = syncingStatus(count)
     return count
   })
