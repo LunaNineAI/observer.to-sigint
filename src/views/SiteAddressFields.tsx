@@ -1,10 +1,9 @@
 import { useId } from 'react'
-import { unitedStateOptions } from '../../shared/places'
+import { stateCode, unitedStateOptions, zipCode } from '../../shared/places'
 import { asSiteAddress, type SiteAddress, type SitePlaceKind } from '../../shared/sites'
 
 export interface SiteAddressInput {
   kind: '' | SitePlaceKind
-  unit: string
   city: string
   region: string
   postal: string
@@ -17,7 +16,7 @@ const KINDS: { kind: SitePlaceKind; label: string }[] = [
 ]
 
 export function emptySiteAddressInput(): SiteAddressInput {
-  return { kind: '', unit: '', city: '', region: '', postal: '' }
+  return { kind: '', city: '', region: '', postal: '' }
 }
 
 export function siteAddressFromInput(input: SiteAddressInput): SiteAddress | null {
@@ -26,8 +25,19 @@ export function siteAddressFromInput(input: SiteAddressInput): SiteAddress | nul
     city: input.city,
     region: input.region,
     postal: input.postal,
-    ...(input.kind === 'apartment' ? { unit: input.unit } : {}),
   })
+}
+
+export function siteAddressGap(input: SiteAddressInput): string | null {
+  if (siteAddressFromInput(input)) return null
+  if (input.kind !== 'house' && input.kind !== 'business' && input.kind !== 'apartment') {
+    return 'Say whether this is a house, a business, or an apartment'
+  }
+  if (!siteAddressFromInput({ ...input, region: 'CO', postal: '80202' })) return 'Enter the city'
+  if (!stateCode(input.region)) return 'Choose a state'
+  if (!input.postal.trim()) return 'Enter the ZIP'
+  if (!zipCode(input.postal)) return 'Enter a 5-digit ZIP'
+  return 'Enter the city, state, and ZIP'
 }
 
 export function SitePlaceCorrection({
@@ -76,18 +86,6 @@ export function SiteAddressFields({
           </label>
         ))}
       </div>
-      {value.kind === 'apartment' && (
-        <label>
-          Apartment number
-          <input
-            aria-label="Apartment number"
-            autoComplete="address-line2"
-            value={value.unit}
-            maxLength={16}
-            onChange={(event) => onChange({ ...value, unit: event.target.value })}
-          />
-        </label>
-      )}
       <label>
         City
         <input

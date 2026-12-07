@@ -11,7 +11,7 @@ import {
 import { api, placeCorrection, type Account, type Workspace } from '../api'
 import { track } from '../analytics'
 import { operableWorkspaces, storedWorkspaceId, writeWorkspace } from '../workspace'
-import { emptySiteAddressInput, siteAddressFromInput, SiteAddressFields, SitePlaceCorrection, type SiteAddressInput } from './SiteAddressFields'
+import { emptySiteAddressInput, siteAddressFromInput, siteAddressGap, SiteAddressFields, SitePlaceCorrection, type SiteAddressInput } from './SiteAddressFields'
 import { LOCATION_UNAVAILABLE, SitePinEditor, useFreshSitePin } from './SitePinMap'
 import { useUnitSystem } from '../unitSystem'
 
@@ -144,6 +144,19 @@ export function SiteLaunch({
   const ready = creating
     ? name.trim().length > 0 && floor != null && enteredAddress != null && pin != null
     : site != null && (!needsFloor || floor != null) && (!needsAddress || enteredAddress != null)
+  const gap = launchSiteGap({
+    creating,
+    hasSite: site != null,
+    name,
+    floor,
+    needsFloor,
+    needsAddress,
+    address,
+    hasPin: pin != null,
+    locating,
+  })
+  const typed = launchFieldsTouched(creating, name, floorText, address, site?.floor)
+  const showGap = !ready && typed && gap != null && gap !== error && gap !== locationError
   const shownError = error || locationError
 
   return (
@@ -235,9 +248,51 @@ export function SiteLaunch({
         A recording notice is posted at this site
       </label>
       <p className="owned-help">A beacon drive can start once the site is saved. Silent video stays off until the notice is confirmed.</p>
-      <button type="button" disabled={busy || !ready} onClick={() => void confirm()}>{busy ? 'Saving…' : 'Use this site'}</button>
+      {showGap && <p className="warn" id="site-launch-gap">{gap}</p>}
+      <button type="button" disabled={busy || !ready} aria-describedby={showGap ? 'site-launch-gap' : undefined} onClick={() => void confirm()}>{busy ? 'Saving…' : 'Use this site'}</button>
     </section>
   )
+}
+
+function launchSiteGap(input: {
+  creating: boolean
+  hasSite: boolean
+  name: string
+  floor: number | null
+  needsFloor: boolean
+  needsAddress: boolean
+  address: SiteAddressInput
+  hasPin: boolean
+  locating: boolean
+}): string | null {
+  if (input.creating) {
+    if (!input.name.trim()) return 'Name the site'
+    if (input.floor == null) return 'Choose a floor from 1 to 200'
+    const addressGap = siteAddressGap(input.address)
+    if (addressGap) return addressGap
+    if (!input.hasPin && !input.locating) return LOCATION_UNAVAILABLE
+    return null
+  }
+  if (!input.hasSite) return null
+  if (input.needsFloor && input.floor == null) return 'Choose a floor from 1 to 200'
+  if (input.needsAddress) return siteAddressGap(input.address)
+  return null
+}
+
+function launchFieldsTouched(
+  creating: boolean,
+  name: string,
+  floorText: string,
+  address: SiteAddressInput,
+  siteFloor: number | null | undefined,
+): boolean {
+  const addressTyped = address.kind !== '' || address.city.trim() !== '' || address.region.trim() !== '' || address.postal.trim() !== ''
+  if (addressTyped) return true
+  if (!creating) {
+    const storedFloor = siteFloor == null ? '' : String(siteFloor)
+    return floorText.trim() !== storedFloor
+  }
+  return name.trim() !== '' || floorText.trim() !== ''
 }
 
 function initialWorkspace(accountId: string, workspaces: Workspace[]): string {

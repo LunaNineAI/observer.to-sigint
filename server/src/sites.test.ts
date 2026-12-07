@@ -662,12 +662,15 @@ const typedAddress = {
   region: 'Oklahoma',
   postal: '74103-1234',
 }
-assert.equal(asSiteDraft({
+const apartmentWithoutUnit = asSiteDraft({
   name: 'Lab',
   boundary: office.boundary,
   claims: [],
   address: { ...typedAddress, unit: undefined },
-}), null)
+})
+assert.equal(apartmentWithoutUnit?.address?.kind, 'apartment')
+assert.equal(apartmentWithoutUnit?.address?.unit, undefined)
+assert.equal(apartmentWithoutUnit?.address?.city, 'Tulsa')
 assert.equal(asSiteDraft({
   name: 'Lab',
   boundary: office.boundary,
@@ -706,7 +709,9 @@ assert.equal(asSiteDraft({
 assert.equal(asSiteAddress({ kind: 'house', street: '   ', city: 'Tulsa', region: 'OK', postal: '74103' })?.street, undefined)
 assert.equal(asSiteAddress({ kind: 'house', street: '=1 Main', city: 'Tulsa', region: 'OK', postal: '74103' }), null)
 assert.equal(asSiteAddress({ kind: 'apartment', unit: '4B', city: 'Tulsa', region: 'OK', postal: '74103' })?.unit, '4B')
+assert.equal(asSiteAddress({ kind: 'apartment', unit: '=4B', city: 'Tulsa', region: 'OK', postal: '74103' }), null)
 assert.equal(siteAddressLabel({ kind: 'apartment', unit: '4B', city: 'Tulsa', region: 'OK', postal: '74103' }), 'Apartment. 4B, Tulsa, OK 74103')
+assert.equal(siteAddressLabel({ kind: 'apartment', city: 'Tulsa', region: 'OK', postal: '74103' }), 'Apartment. Tulsa, OK 74103')
 const place = { city: 'Tulsa', region: 'OK', postal: '74103', unit: '4B' }
 const localityQueries = businessQueries(place)
 assert.deepEqual(localityQueries, [

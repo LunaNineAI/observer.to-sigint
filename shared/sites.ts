@@ -1895,13 +1895,15 @@ export function asSiteAddress(value: unknown): SiteAddress | null {
   const region = stateCode(typeof record.region === 'string' ? record.region : null)
   const postal = zipCode(typeof record.postal === 'string' ? record.postal : null)
   if (street === null || !city || !region || !postal) return null
-  if (kind === 'apartment') {
-    const unit = cleanSiteLine(record.unit, MAX_SITE_UNIT, SITE_UNIT)
-    if (!unit) return null
-    return street ? { kind, street, city, region, postal, unit } : { kind, city, region, postal, unit }
+  if (kind !== 'apartment') {
+    if (record.unit != null && record.unit !== '') return null
+    return street ? { kind, street, city, region, postal } : { kind, city, region, postal }
   }
-  if (record.unit != null && record.unit !== '') return null
-  return street ? { kind, street, city, region, postal } : { kind, city, region, postal }
+  const unit = optionalSiteUnit(record.unit)
+  if (unit === null) return null
+  const address: SiteAddress = street ? { kind, street, city, region, postal } : { kind, city, region, postal }
+  if (unit) address.unit = unit
+  return address
 }
 
 export function siteAddressLabel(address: SiteAddress): string {
@@ -1967,6 +1969,13 @@ function optionalSiteStreet(value: unknown): string | undefined | null {
   if (typeof value !== 'string') return null
   if (!value.replace(/\s+/g, ' ').trim()) return undefined
   return cleanSiteLine(value, MAX_SITE_STREET, SITE_LINE)
+}
+
+function optionalSiteUnit(value: unknown): string | undefined | null {
+  if (value == null || value === '') return undefined
+  if (typeof value !== 'string') return null
+  if (!value.replace(/\s+/g, ' ').trim()) return undefined
+  return cleanSiteLine(value, MAX_SITE_UNIT, SITE_UNIT)
 }
 
 function cleanSiteLine(value: unknown, max: number, pattern: RegExp): string | null {

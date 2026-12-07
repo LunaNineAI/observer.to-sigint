@@ -59,7 +59,7 @@ export function OpenList({
               />
               <p>{row.security === 'owe' ? 'Enhanced Open' : 'Open'} · channels {row.channels.join(', ') || 'unknown'}</p>
               <p>{row.address ?? 'Open a place card on the map to save an address.'}</p>
-              {row.elevationM != null && <p>Ground elevation {formatFixedLength(row.elevationM, system)} (Open-Meteo)</p>}
+              {row.elevationM != null && <p>Ground elevation {formatFixedLength(row.elevationM, system)} (USGS)</p>}
               {postalLabel(row.postalCodes) && <p>{postalLabel(row.postalCodes)}</p>}
               {row.floor != null && <p>Floor {row.floor}</p>}
               {row.lat != null && row.lon != null && (

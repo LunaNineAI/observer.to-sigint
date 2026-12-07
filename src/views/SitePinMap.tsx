@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useLoggedError } from '../OutputLog'
 import L from 'leaflet'
-import { promptLocation } from '../native/drive'
+import { onDevice, promptLocation, Wardrive } from '../native/drive'
 import { streetTiles } from '../tiles'
 import { SITE_FILTER_COLOR } from '../ViewFilterBar'
 
@@ -13,28 +13,17 @@ export interface SitePin {
 }
 
 export function freshFix(): Promise<SitePin> {
-  return new Promise((resolve, reject) => {
-    if (!navigator.geolocation) {
+  if (!onDevice()) return Promise.reject(new Error(LOCATION_UNAVAILABLE))
+  return Wardrive.freshFix().then((fix) => {
+    const pin = { lat: Number(fix?.lat), lon: Number(fix?.lon) }
+    if (!usablePin(pin.lat, pin.lon)) {
       promptLocation()
-      reject(new Error(LOCATION_UNAVAILABLE))
-      return
+      throw new Error(LOCATION_UNAVAILABLE)
     }
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        const pin = { lat: position.coords.latitude, lon: position.coords.longitude }
-        if (!usablePin(pin.lat, pin.lon)) {
-          promptLocation()
-          reject(new Error(LOCATION_UNAVAILABLE))
-          return
-        }
-        resolve(pin)
-      },
-      () => {
-        promptLocation()
-        reject(new Error(LOCATION_UNAVAILABLE))
-      },
-      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
-    )
+    return pin
+  }, () => {
+    promptLocation()
+    throw new Error(LOCATION_UNAVAILABLE)
   })
 }
 

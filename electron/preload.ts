@@ -42,6 +42,7 @@ contextBridge.exposeInMainWorld('wifiMapping', {
     apiOrigin: () => ipcRenderer.invoke('wardrive:api-origin'),
     joinedNetwork: () => ipcRenderer.invoke('wardrive:joined'),
     promptLocation: () => ipcRenderer.invoke('wardrive:prompt-location'),
+    freshFix: () => ipcRenderer.invoke('wardrive:fresh-fix'),
     addListener: (eventName: 'scanQueued' | 'scansSynced' | 'newAdvertiser', listener: (event?: { count?: number; site?: string; name?: string }) => void) => {
       const channel = eventName === 'scansSynced'
         ? 'wardrive:synced'

@@ -58,6 +58,8 @@ export interface LinuxScanner {
   forgetLocation(): void
   locationStatus(): string
   joinedNetwork(): Promise<{ ssid?: string; bssid?: string } | null>
+  requestLocation(): void
+  freshFix(): { lat: number; lon: number; accuracy: number; locationAgeMs: number } | null
 }
 
 interface WifiNetwork {
@@ -604,6 +606,8 @@ export function fixFromTpv(line: string, nowMs: number, referenceAltitude: numbe
   if (!parsed || typeof parsed !== 'object') return empty
   const row = parsed as Record<string, unknown>
   if (row.class !== 'TPV') return empty
+  const mode = numberOrNull(row.mode)
+  if (mode !== 3) return { sawTpv: true, fresh: false, fix: null, referenceAltitude }
   const lat = numberOrNull(row.lat)
   const lon = numberOrNull(row.lon)
   const time = typeof row.time === 'string' ? Date.parse(row.time) : Number.NaN
@@ -871,6 +875,15 @@ export function createLinuxScanner(options: {
     },
     promptLocation() {
       gps.start()
+    },
+    requestLocation() {
+      gps.start()
+    },
+    freshFix() {
+      gps.start()
+      const fix = gps.fix(Date.now())
+      if (!fix) return null
+      return { lat: fix.lat, lon: fix.lon, accuracy: fix.accuracy, locationAgeMs: fix.locationAgeMs }
     },
     forgetLocation() {
       gps.forget()

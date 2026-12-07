@@ -1,8 +1,6 @@
 import { zipCode } from '../../shared/places.js'
-import { cleanPostalCode } from '../../shared/postal.js'
 import { buildingFromOverpass, type BuildingFootprint } from '../../shared/building.js'
-import { publicPhone, publicPlaceCategory, publicPlaceName, publicStreet } from '../../shared/nearbyBusiness.js'
-import { haversineMeters } from './geo.js'
+import { publicStreet } from '../../shared/nearbyBusiness.js'
 
 export interface PlaceLookup {
   address: string
@@ -15,21 +13,13 @@ export interface PlaceLookup {
 }
 
 const USER_AGENT = 'Observer.to/0.1 (local observer)'
-
-interface NominatimResponse {
-  display_name?: string
-  address?: {
-    house_number?: string
-    road?: string
-    city?: string
-    town?: string
-    village?: string
-    hamlet?: string
-    state?: string
-    postcode?: string
-    country_code?: string
-  }
-}
+const CENSUS_HOSTS = new Set(['geocoding.geo.census.gov', 'tigerweb.geo.census.gov'])
+const USGS_HOSTS = new Set(['epqs.nationalmap.gov'])
+const STRUCTURE_HOSTS = new Set(['services2.arcgis.com'])
+const STRUCTURE_PATH = '/FiaPA4ga0iQKduv3/arcgis/rest/services/USA_Structures_View/FeatureServer/0/query'
+const TIGER_MAP = 'https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/tigerWMS_Current/MapServer'
+const TIGER_ROADS = 'https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Transportation/MapServer'
+const FEET_TO_METERS = 0.3048
 
 export interface PlaceParts {
   postalCode: string | null
@@ -38,212 +28,13 @@ export interface PlaceParts {
   countryCode: string | null
 }
 
-export function placePartsFrom(body: unknown): PlaceParts {
-  const empty = { postalCode: null, city: null, state: null, countryCode: null }
-  if (!body || typeof body !== 'object') return empty
-  const address = (body as NominatimResponse).address
-  if (!address) return { ...empty, postalCode: postalCodeFrom(body) }
-  const city = address.city || address.town || address.village || address.hamlet || null
-  const country = typeof address.country_code === 'string' ? address.country_code.trim().toUpperCase() : null
-  return {
-    postalCode: postalCodeFrom(body),
-    city: city?.trim() || null,
-    state: address.state?.trim() || null,
-    countryCode: country || null,
-  }
+export interface CensusPlace {
+  state: string | null
+  stateName: string | null
+  locality: string | null
 }
-
-export function elevationFrom(body: unknown): number | null {
-  if (!body || typeof body !== 'object') return null
-  const listed = (body as { elevation?: unknown }).elevation
-  const value = Array.isArray(listed) ? listed[0] : null
-  if (typeof value !== 'number' || !Number.isFinite(value)) return null
-  return Math.round(value * 10) / 10
-}
-
-export function postalCodeFrom(body: unknown): string | null {
-  if (!body || typeof body !== 'object') return null
-  const address = (body as { address?: { postcode?: unknown } }).address
-  if (!address || typeof address !== 'object') return null
-  return cleanPostalCode(address.postcode)
-}
-
-interface OverpassElement {
-  tags?: { name?: string; [key: string]: string | undefined }
-  center?: { lat: number; lon: number }
-  geometry?: { lat: number; lon: number }[]
-}
-
-export async function lookupPlace(lat: number, lon: number): Promise<PlaceLookup> {
-  const [located, crossStreets, elevationM] = await Promise.all([
-    reverseAddress(lat, lon),
-    nearestRoads(lat, lon).catch(() => [] as string[]),
-    groundElevation(lat, lon),
-  ])
-  return {
-    address: located.address,
-    crossStreets,
-    elevationM,
-    postalCode: located.postalCode,
-    country: located.country,
-    region: located.region,
-    locality: located.locality,
-  }
-}
-
-export async function lookupBuilding(lat: number, lon: number): Promise<BuildingFootprint | null> {
-  const query = `[out:json][timeout:8];way(around:40,${lat},${lon})["building"];out geom;`
-  try {
-    const settled = await Promise.allSettled(OVERPASS_ENDPOINTS.map((endpoint) => overpass(endpoint, query)))
-    const valid = settled.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []))
-    for (const body of valid) {
-      const building = buildingFromOverpass(lat, lon, body)
-      if (building) return building
-    }
-    return null
-  } catch {
-    return null
-  }
-}
-
-export async function lookupPostalCode(lat: number, lon: number): Promise<{ code: string | null; lookedUp: boolean }> {
-  try {
-    const body = await fetchNominatim(lat, lon)
-    return { code: postalCodeFrom(body), lookedUp: true }
-  } catch {
-    return { code: null, lookedUp: false }
-  }
-}
-
-export async function lookupPlaceParts(lat: number, lon: number): Promise<PlaceParts | null> {
-  const body = await fetchNominatim(lat, lon)
-  return placePartsFrom(body)
-}
-
-export interface SitePlaceParts extends PlaceParts {
-  areaPostalCode: string | null
-}
-
-export function postalAreaQuery(lat: number, lon: number): string {
-  const point = coordinatePair(lat, lon)
-  if (!point) throw new Error('postal area lookup needs a coordinate')
-  return `[out:json][timeout:8];is_in(${point})->.a;relation(pivot.a)["boundary"="postal_code"];out tags;`
-}
-
-export function postalAreaCode(body: unknown): string | null {
-  const elements = body && typeof body === 'object' && Array.isArray((body as { elements?: unknown }).elements)
-    ? (body as { elements: unknown[] }).elements
-    : []
-  const zips = new Set<string>()
-  for (const element of elements) {
-    if (!element || typeof element !== 'object') continue
-    const tags = (element as { tags?: unknown }).tags
-    if (!tags || typeof tags !== 'object') continue
-    const record = tags as Record<string, unknown>
-    if (record.boundary !== 'postal_code') continue
-    const code = oneZip(record.postal_code ?? record['addr:postcode'])
-    if (code) zips.add(code)
-  }
-  if (zips.size !== 1) return null
-  return [...zips][0] ?? null
-}
-
-export async function lookupSitePlace(lat: number, lon: number): Promise<SitePlaceParts | null> {
-  const body = await fetchNominatim(lat, lon)
-  const parts = placePartsFrom(body)
-  return { ...parts, areaPostalCode: await lookupPostalArea(lat, lon) }
-}
-
-function oneZip(value: unknown): string | null {
-  if (typeof value !== 'string') return null
-  const zips = new Set(value.split(/[;,\s]+/).flatMap((part) => {
-    const code = zipCode(part)
-    return code ? [code] : []
-  }))
-  if (zips.size !== 1) return null
-  return [...zips][0] ?? null
-}
-
-function coordinatePair(lat: number, lon: number): string | null {
-  if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return null
-  const pair = `${trimCoord(lat)},${trimCoord(lon)}`
-  return /^-?\d+\.\d{6},-?\d+\.\d{6}$/.test(pair) ? pair : null
-}
-
-async function lookupPostalArea(lat: number, lon: number): Promise<string | null> {
-  let query: string
-  try {
-    query = postalAreaQuery(lat, lon)
-  } catch {
-    return null
-  }
-  try {
-    const settled = await Promise.allSettled(OVERPASS_ENDPOINTS.map((endpoint) => overpass(endpoint, query)))
-    const valid = settled.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []))
-    const codes = new Set(valid.flatMap((body) => {
-      const code = postalAreaCode(body)
-      return code ? [code] : []
-    }))
-    if (codes.size !== 1) return null
-    return [...codes][0] ?? null
-  } catch {
-    return null
-  }
-}
-
-async function groundElevation(lat: number, lon: number): Promise<number | null> {
-  try {
-    const url = new URL('https://api.open-meteo.com/v1/elevation')
-    url.searchParams.set('latitude', String(lat))
-    url.searchParams.set('longitude', String(lon))
-    const response = await fetch(url, {
-      headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' },
-      signal: AbortSignal.timeout(8000),
-    })
-    if (!response.ok) return null
-    return elevationFrom(await response.json())
-  } catch {
-    return null
-  }
-}
-
-async function reverseAddress(lat: number, lon: number): Promise<{ address: string; postalCode: string | null; country: string | null; region: string | null; locality: string | null }> {
-  const body = await fetchNominatim(lat, lon)
-  const located = placePartsFrom(body)
-  const city = body.address?.city || body.address?.town || body.address?.village || body.address?.hamlet
-  const parts = [body.address?.house_number, body.address?.road, city].filter(Boolean)
-  const address = parts.length > 0 ? parts.join(' ') : body.display_name
-  if (!address) throw new Error('address lookup returned no place')
-  return {
-    address,
-    postalCode: located.postalCode,
-    country: located.countryCode,
-    region: located.state,
-    locality: located.city,
-  }
-}
-
-async function fetchNominatim(lat: number, lon: number): Promise<NominatimResponse> {
-  const url = new URL('https://nominatim.openstreetmap.org/reverse')
-  url.searchParams.set('format', 'jsonv2')
-  url.searchParams.set('lat', String(lat))
-  url.searchParams.set('lon', String(lon))
-  url.searchParams.set('addressdetails', '1')
-  const response = await fetch(url, {
-    headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' },
-    signal: AbortSignal.timeout(8000),
-  })
-  if (!response.ok) throw new Error(`address lookup failed (${response.status})`)
-  return (await response.json()) as NominatimResponse
-}
-
-const OVERPASS_ENDPOINTS = [
-  'https://overpass.openstreetmap.fr/api/interpreter',
-  'https://overpass-api.de/api/interpreter',
-]
 
 export const PLACE_RADIUS_M = 800
-const PLACE_LIMIT = 80
 
 export interface NearbyPlace {
   name: string
@@ -254,132 +45,355 @@ export interface NearbyPlace {
   phone: string | null
 }
 
-export function nearbyPlaceQuery(lat: number, lon: number, radiusM: number): string {
-  if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
-    throw new Error('nearby place lookup needs a coordinate')
+let zctaLayerCache: number | null = null
+let roadLayerCache: number | null = null
+
+export function censusPlaceFrom(body: unknown): CensusPlace {
+  const empty = { state: null, stateName: null, locality: null }
+  const stateRow = oneGeography(body, 'States')
+  if (!stateRow) return empty
+  const stusab = textOf(stateRow.STUSAB)
+  const state = /^[A-Z]{2}$/.test(stusab) ? stusab : null
+  const rawName = textOf(stateRow.NAME)
+  const stateName = /^[\p{L}][\p{L} .'-]{0,40}$/u.test(rawName) ? rawName : null
+  const place = oneGeography(body, 'Incorporated Places') ?? oneGeography(body, 'Census Designated Places')
+  const base = textOf(place?.BASENAME)
+  const locality = /^[\p{L}\p{N}][\p{L}\p{N} .'-]{0,79}$/u.test(base) ? base : null
+  return { state, stateName, locality }
+}
+
+export function zctaFromQuery(body: unknown): string | null {
+  const codes = new Set<string>()
+  for (const feature of featuresOf(body)) {
+    const code = zipCode(textOf(feature.ZCTA5) || textOf(feature.GEOID) || textOf(feature.BASENAME))
+    if (code) codes.add(code)
   }
-  const radius = Math.max(20, Math.min(PLACE_RADIUS_M, Math.round(radiusM)))
-  const point = `${radius},${trimCoord(lat)},${trimCoord(lon)}`
-  const amenity = '["name"]["amenity"~"^(cafe|restaurant|bar|fast_food|bank|pharmacy|fuel|clinic|dentist)$"]'
-  return `[out:json][timeout:8];(node(around:${point})["name"]["shop"];node(around:${point})${amenity};node(around:${point})["name"]["office"];way(around:${point})["name"]["shop"];way(around:${point})${amenity};way(around:${point})["name"]["office"];);out center;`
+  if (codes.size !== 1) return null
+  return [...codes][0] ?? null
+}
+
+export function tigerLayerId(body: unknown, kind: 'zcta' | 'roads'): number | null {
+  if (!body || typeof body !== 'object' || 'error' in body) return null
+  const layers = (body as { layers?: unknown }).layers
+  if (!Array.isArray(layers)) return null
+  const matches = layers.flatMap((layer) => {
+    if (!layer || typeof layer !== 'object') return []
+    const name = (layer as { name?: unknown }).name
+    const id = (layer as { id?: unknown }).id
+    if (typeof name !== 'string' || !layerNumber(id)) return []
+    if (kind === 'zcta') {
+      if (!/ZIP Code Tabulation Areas$/i.test(name) || /label/i.test(name)) return []
+      return [id]
+    }
+    return name === 'Local Roads' ? [id] : []
+  })
+  if (matches.length !== 1) return null
+  return matches[0] ?? null
+}
+
+export function roadNamesFrom(body: unknown): string[] {
+  const names: string[] = []
+  for (const feature of featuresOf(body)) {
+    const name = publicStreet(textOf(feature.NAME) || textOf(feature.BASENAME))
+    if (!name || names.includes(name)) continue
+    names.push(name)
+    if (names.length === 2) break
+  }
+  return names
+}
+
+export function elevationFrom(body: unknown): number | null {
+  if (!body || typeof body !== 'object') return null
+  const raw = (body as { value?: unknown }).value
+  const value = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw) : Number.NaN
+  if (!Number.isFinite(value) || value <= -1000 || value > 9000) return null
+  return Math.round(value * 10) / 10
+}
+
+export function buildingFromStructures(lat: number, lon: number, body: unknown): BuildingFootprint | null {
+  const features = structureFeatures(body)
+  if (features.length === 0) return null
+  const elements = features.flatMap((feature) => {
+    const ring = ringFrom(feature.geometry)
+    if (!ring) return []
+    const height = heightMeters(feature.attributes?.HEIGHT)
+    const address = publicStreet(textOf(feature.attributes?.PROP_ADDR))
+    return [{
+      geometry: ring,
+      tags: {
+        ...(address ? { 'addr:street': address } : {}),
+        ...(height != null ? { height: String(height) } : {}),
+      },
+    }]
+  })
+  if (elements.length === 0) return null
+  return buildingFromOverpass(lat, lon, { elements })
+}
+
+export async function lookupPlace(lat: number, lon: number): Promise<PlaceLookup> {
+  const point = coordinate(lat, lon)
+  if (!point) throw new Error('address lookup needs a coordinate')
+  const [located, crossStreets, elevationM] = await Promise.all([
+    censusPlace(point),
+    nearestRoads(point).catch(() => [] as string[]),
+    groundElevation(point),
+  ])
+  const address = [located.locality, located.stateName].filter((part): part is string => Boolean(part)).join(', ')
+  if (!address) throw new Error('address lookup returned no place')
+  return {
+    address,
+    crossStreets,
+    elevationM,
+    postalCode: located.postalCode,
+    country: located.countryCode,
+    region: located.state,
+    locality: located.locality,
+  }
+}
+
+export async function lookupBuilding(lat: number, lon: number): Promise<BuildingFootprint | null> {
+  const point = coordinate(lat, lon)
+  if (!point) return null
+  try {
+    const url = new URL(`https://services2.arcgis.com${STRUCTURE_PATH}`)
+    url.searchParams.set('geometry', `${point.lon},${point.lat}`)
+    url.searchParams.set('geometryType', 'esriGeometryPoint')
+    url.searchParams.set('inSR', '4326')
+    url.searchParams.set('spatialRel', 'esriSpatialRelIntersects')
+    url.searchParams.set('outFields', 'PROP_ADDR,HEIGHT')
+    url.searchParams.set('returnGeometry', 'true')
+    url.searchParams.set('outSR', '4326')
+    url.searchParams.set('resultRecordCount', '4')
+    url.searchParams.set('f', 'json')
+    const body = await readJson(url, STRUCTURE_HOSTS, STRUCTURE_PATH)
+    return buildingFromStructures(lat, lon, body)
+  } catch {
+    return null
+  }
+}
+
+export async function lookupPostalCode(lat: number, lon: number): Promise<{ code: string | null; lookedUp: boolean }> {
+  try {
+    return { code: await fetchZcta(lat, lon), lookedUp: true }
+  } catch {
+    return { code: null, lookedUp: false }
+  }
+}
+
+export async function lookupPlaceParts(lat: number, lon: number): Promise<PlaceParts | null> {
+  const point = coordinate(lat, lon)
+  if (!point) return null
+  return censusPlace(point)
+}
+
+export interface SitePlaceParts extends PlaceParts {
+  areaPostalCode: string | null
+}
+
+export async function lookupSitePlace(lat: number, lon: number): Promise<SitePlaceParts | null> {
+  const parts = await lookupPlaceParts(lat, lon)
+  if (!parts?.state && !parts?.postalCode) return null
+  return { ...parts, countryCode: 'US', areaPostalCode: parts?.postalCode ?? null }
+}
+
+export async function lookupNearbyPlaces(lat: number, lon: number, radiusM: number): Promise<NearbyPlace[]> {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || !Number.isFinite(radiusM)) return []
+  return []
+}
+
+async function censusPlace(point: Coordinate): Promise<PlaceParts & { stateName: string | null }> {
+  const [census, postalCode] = await Promise.all([
+    fetchCensus(point),
+    fetchZcta(point.lat, point.lon).catch(() => null),
+  ])
+  const place = censusPlaceFrom(census)
+  return {
+    postalCode,
+    city: place.locality,
+    state: place.state,
+    stateName: place.stateName,
+    countryCode: place.state || postalCode ? 'US' : null,
+  }
+}
+
+async function fetchCensus(point: Coordinate): Promise<unknown> {
+  const url = new URL('https://geocoding.geo.census.gov/geocoder/geographies/coordinates')
+  url.searchParams.set('x', String(point.lon))
+  url.searchParams.set('y', String(point.lat))
+  url.searchParams.set('benchmark', 'Public_AR_Current')
+  url.searchParams.set('vintage', 'Current_Current')
+  url.searchParams.set('format', 'json')
+  return readJson(url, CENSUS_HOSTS)
+}
+
+async function fetchZcta(lat: number, lon: number): Promise<string | null> {
+  const point = coordinate(lat, lon)
+  if (!point) return null
+  const layer = await layerId(TIGER_MAP, 'zcta')
+  const url = new URL(`${TIGER_MAP}/${layer}/query`)
+  url.searchParams.set('geometry', `${point.lon},${point.lat}`)
+  url.searchParams.set('geometryType', 'esriGeometryPoint')
+  url.searchParams.set('inSR', '4326')
+  url.searchParams.set('spatialRel', 'esriSpatialRelIntersects')
+  url.searchParams.set('outFields', 'ZCTA5,GEOID,BASENAME')
+  url.searchParams.set('returnGeometry', 'false')
+  url.searchParams.set('f', 'json')
+  return zctaFromQuery(await readJson(url, CENSUS_HOSTS))
+}
+
+async function nearestRoads(point: Coordinate): Promise<string[]> {
+  const layer = await layerId(TIGER_ROADS, 'roads')
+  const box = envelope(point, 40)
+  if (!box) return []
+  const url = new URL(`${TIGER_ROADS}/${layer}/query`)
+  url.searchParams.set('where', '1=1')
+  url.searchParams.set('geometry', box)
+  url.searchParams.set('geometryType', 'esriGeometryEnvelope')
+  url.searchParams.set('inSR', '4326')
+  url.searchParams.set('spatialRel', 'esriSpatialRelIntersects')
+  url.searchParams.set('outFields', 'NAME,BASENAME')
+  url.searchParams.set('returnGeometry', 'false')
+  url.searchParams.set('f', 'json')
+  return roadNamesFrom(await readJson(url, CENSUS_HOSTS))
+}
+
+async function groundElevation(point: Coordinate): Promise<number | null> {
+  try {
+    const url = new URL('https://epqs.nationalmap.gov/v1/json')
+    url.searchParams.set('x', String(point.lon))
+    url.searchParams.set('y', String(point.lat))
+    url.searchParams.set('wkid', '4326')
+    url.searchParams.set('units', 'Meters')
+    return elevationFrom(await readJson(url, USGS_HOSTS))
+  } catch {
+    return null
+  }
+}
+
+async function layerId(catalog: string, kind: 'zcta' | 'roads'): Promise<number> {
+  const cached = kind === 'zcta' ? zctaLayerCache : roadLayerCache
+  if (cached != null) return cached
+  const id = tigerLayerId(await readJson(new URL(`${catalog}?f=json`), CENSUS_HOSTS), kind)
+  if (id == null) throw new Error('map layer missing')
+  if (kind === 'zcta') zctaLayerCache = id
+  else roadLayerCache = id
+  return id
+}
+
+async function readJson(url: URL, hosts: ReadonlySet<string>, pathPrefix?: string): Promise<unknown> {
+  assertCensusUrl(url, hosts, pathPrefix)
+  const response = await fetch(url, {
+    headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' },
+    signal: AbortSignal.timeout(8000),
+    redirect: 'error',
+  })
+  if (!response.ok) throw new Error(`lookup failed (${response.status})`)
+  const landed = new URL(response.url)
+  assertCensusUrl(landed, hosts, pathPrefix)
+  return response.json()
+}
+
+function assertCensusUrl(url: URL, hosts: ReadonlySet<string>, pathPrefix?: string): void {
+  if (url.protocol !== 'https:' || !hosts.has(url.hostname)) throw new Error('lookup host refused')
+  if (url.username || url.password) throw new Error('lookup host refused')
+  if (pathPrefix && !url.pathname.startsWith(pathPrefix)) throw new Error('lookup host refused')
+}
+
+interface Coordinate {
+  lat: number
+  lon: number
+}
+
+function coordinate(lat: number, lon: number): Coordinate | null {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return null
+  const next = { lat: Number(trimCoord(lat)), lon: Number(trimCoord(lon)) }
+  if (!Number.isFinite(next.lat) || !Number.isFinite(next.lon)) return null
+  return next
+}
+
+function envelope(point: Coordinate, meters: number): string | null {
+  const cos = Math.cos((point.lat * Math.PI) / 180)
+  const dLat = meters / 111_320
+  const dLon = meters / (111_320 * Math.max(0.2, Math.abs(cos)))
+  const west = point.lon - dLon
+  const east = point.lon + dLon
+  const south = point.lat - dLat
+  const north = point.lat + dLat
+  if ([west, east, south, north].some((value) => !Number.isFinite(value) || Math.abs(value) > 180)) return null
+  return `${west},${south},${east},${north}`
 }
 
 function trimCoord(value: number): string {
   return (Math.round(value * 1e6) / 1e6).toFixed(6)
 }
 
-function tagText(value: unknown): string {
+function oneGeography(body: unknown, name: string): Record<string, unknown> | null {
+  if (!body || typeof body !== 'object') return null
+  const result = (body as { result?: unknown }).result
+  if (!result || typeof result !== 'object') return null
+  const geographies = (result as { geographies?: unknown }).geographies
+  if (!geographies || typeof geographies !== 'object') return null
+  const list = (geographies as Record<string, unknown>)[name]
+  if (!Array.isArray(list) || list.length !== 1) return null
+  const row = list[0]
+  if (!row || typeof row !== 'object') return null
+  return row as Record<string, unknown>
+}
+
+function featuresOf(body: unknown): Record<string, unknown>[] {
+  if (!body || typeof body !== 'object' || 'error' in body) return []
+  const features = (body as { features?: unknown }).features
+  if (!Array.isArray(features)) return []
+  return features.flatMap((feature) => {
+    if (!feature || typeof feature !== 'object') return []
+    const attributes = (feature as { attributes?: unknown }).attributes
+    if (!attributes || typeof attributes !== 'object') return []
+    return [attributes as Record<string, unknown>]
+  })
+}
+
+function structureFeatures(body: unknown): { attributes?: Record<string, unknown>; geometry?: unknown }[] {
+  if (!body || typeof body !== 'object' || 'error' in body) return []
+  const features = (body as { features?: unknown }).features
+  if (!Array.isArray(features)) return []
+  return features.slice(0, 4).flatMap((feature) => {
+    if (!feature || typeof feature !== 'object') return []
+    const record = feature as { attributes?: unknown; geometry?: unknown }
+    const attributes = record.attributes && typeof record.attributes === 'object'
+      ? record.attributes as Record<string, unknown>
+      : undefined
+    return [{ attributes, geometry: record.geometry }]
+  })
+}
+
+function ringFrom(geometry: unknown): { lat: number; lon: number }[] | null {
+  if (!geometry || typeof geometry !== 'object') return null
+  const rings = (geometry as { rings?: unknown }).rings
+  if (!Array.isArray(rings) || !Array.isArray(rings[0])) return null
+  const ring = rings[0]
+  if (ring.length < 4 || ring.length > 400) return null
+  const points = ring.flatMap((pair) => {
+    if (!Array.isArray(pair) || pair.length < 2) return []
+    const lon = pair[0]
+    const lat = pair[1]
+    if (typeof lat !== 'number' || typeof lon !== 'number') return []
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return []
+    return [{ lat, lon }]
+  })
+  return points.length >= 4 ? points : null
+}
+
+function heightMeters(value: unknown): number | null {
+  const feet = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : Number.NaN
+  if (!Number.isFinite(feet) || feet < 3 || feet > 1500) return null
+  return Math.round(feet * FEET_TO_METERS * 10) / 10
+}
+
+function textOf(value: unknown): string {
+  if (typeof value === 'number' && Number.isInteger(value)) return String(value)
   return typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim() : ''
 }
 
-function streetFromTags(tags: Record<string, unknown>): string | null {
-  const house = tagText(tags['addr:housenumber'])
-  const street = tagText(tags['addr:street'])
-  const unit = tagText(tags['addr:unit'])
-  const city = tagText(tags['addr:city'])
-  const region = tagText(tags['addr:state'])
-  const postal = tagText(tags['addr:postcode'])
-  const number = [house, street].filter(Boolean).join(' ')
-  const withUnit = unit && number ? `${number} ${unit}` : number
-  const tail = [city, [region, postal].filter(Boolean).join(' ')].filter(Boolean).join(', ')
-  return publicStreet([withUnit, tail].filter(Boolean).join(', ')) ?? publicStreet([number, tail].filter(Boolean).join(', '))
-}
-
-function elementPoint(element: { lat?: unknown; lon?: unknown; center?: { lat?: unknown; lon?: unknown } }): { lat: number; lon: number } | null {
-  const lat = typeof element.lat === 'number' ? element.lat : element.center?.lat
-  const lon = typeof element.lon === 'number' ? element.lon : element.center?.lon
-  if (typeof lat !== 'number' || typeof lon !== 'number') return null
-  if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return null
-  return { lat, lon }
-}
-
-export function placesFromOverpass(body: unknown, origin?: { lat: number; lon: number } | null): NearbyPlace[] {
-  const elements = body && typeof body === 'object' && Array.isArray((body as { elements?: unknown }).elements)
-    ? (body as { elements: unknown[] }).elements
-    : []
-  const places: NearbyPlace[] = []
-  const seen = new Set<string>()
-  for (const element of elements) {
-    if (!element || typeof element !== 'object') continue
-    const record = element as { lat?: unknown; lon?: unknown; center?: { lat?: unknown; lon?: unknown }; tags?: unknown }
-    const tags = record.tags
-    if (!tags || typeof tags !== 'object') continue
-    const rawName = (tags as { name?: unknown }).name
-    const name = typeof rawName === 'string' ? publicPlaceName(rawName) : null
-    if (!name) continue
-    const key = name.toLowerCase()
-    if (seen.has(key)) continue
-    seen.add(key)
-    const tagRecord = tags as Record<string, unknown>
-    const point = elementPoint(record)
-    places.push({
-      name,
-      category: publicPlaceCategory(tagRecord.amenity) ?? publicPlaceCategory(tagRecord.shop) ?? publicPlaceCategory(tagRecord.office),
-      lat: point?.lat ?? null,
-      lon: point?.lon ?? null,
-      street: streetFromTags(tagRecord),
-      phone: publicPhone(tagRecord.phone) ?? publicPhone(tagRecord['contact:phone']),
-    })
-  }
-  if (origin && Number.isFinite(origin.lat) && Number.isFinite(origin.lon)) {
-    places.sort((left, right) => {
-      const leftDistance = left.lat == null || left.lon == null ? Number.POSITIVE_INFINITY : haversineMeters(origin.lat, origin.lon, left.lat, left.lon)
-      const rightDistance = right.lat == null || right.lon == null ? Number.POSITIVE_INFINITY : haversineMeters(origin.lat, origin.lon, right.lat, right.lon)
-      return leftDistance - rightDistance || left.name.localeCompare(right.name)
-    })
-  }
-  return places.slice(0, PLACE_LIMIT)
-}
-
-export async function lookupNearbyPlaces(lat: number, lon: number, radiusM: number): Promise<NearbyPlace[]> {
-  const query = nearbyPlaceQuery(lat, lon, radiusM)
-  const settled = await Promise.allSettled(OVERPASS_ENDPOINTS.map((endpoint) => overpass(endpoint, query)))
-  const valid = settled.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []))
-  if (valid.length === 0) throw new Error('nearby place lookup failed')
-  const withNames = valid.find((body) => placesFromOverpass(body).length > 0)
-  return placesFromOverpass(withNames ?? valid[0], { lat, lon })
-}
-
-async function nearestRoads(lat: number, lon: number): Promise<string[]> {
-  const query = `[out:json][timeout:6];way(around:40,${lat},${lon})["highway"]["name"];out tags center;`
-  const settled = await Promise.allSettled(OVERPASS_ENDPOINTS.map((endpoint) => overpass(endpoint, query)))
-  const valid = settled.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []))
-  const withNames = valid.find((body) => (body.elements ?? []).some((element) => element.tags?.name && element.center))
-  if (!withNames && valid.length === 0) throw new Error('cross street lookup failed')
-  return rankRoads(lat, lon, withNames ?? valid[0])
-}
-
-async function overpass(endpoint: string, query: string): Promise<{ elements?: OverpassElement[]; osm3s?: { timestamp_osm_base?: string } }> {
-  const response = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'User-Agent': USER_AGENT, 'Content-Type': 'text/plain' },
-    body: query,
-    signal: AbortSignal.timeout(7000),
-  })
-  if (!response.ok) throw new Error(`cross street lookup failed (${response.status})`)
-  const body = (await response.json()) as { elements?: OverpassElement[]; osm3s?: { timestamp_osm_base?: string } }
-  if (!/^\d{4}-\d{2}-\d{2}/.test(body.osm3s?.timestamp_osm_base ?? '')) {
-    throw new Error('cross street lookup returned an unusable result')
-  }
-  return body
-}
-
-function rankRoads(lat: number, lon: number, body: { elements?: OverpassElement[] }): string[] {
-  const ranked = (body.elements ?? [])
-    .map((element) => {
-      const name = element.tags?.name?.trim()
-      if (!name || !element.center) return null
-      return {
-        name,
-        distance: haversineMeters(lat, lon, element.center.lat, element.center.lon),
-      }
-    })
-    .filter((item): item is { name: string; distance: number } => item !== null)
-    .sort((a, b) => a.distance - b.distance)
-  const names: string[] = []
-  for (const item of ranked) {
-    if (!names.includes(item.name)) names.push(item.name)
-    if (names.length === 2) break
-  }
-  return names
+function layerNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 500
 }

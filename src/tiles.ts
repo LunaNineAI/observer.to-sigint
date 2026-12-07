@@ -55,8 +55,8 @@ const CachingTiles = L.TileLayer.extend({
 }) as { new (url: string, options?: L.TileLayerOptions): L.TileLayer }
 
 export function streetTiles(): L.TileLayer {
-  return new CachingTiles('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    attribution: '&copy; OpenStreetMap',
+  return new CachingTiles('https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}', {
+    attribution: 'U.S. Geological Survey',
     maxZoom: 19,
   })
 }

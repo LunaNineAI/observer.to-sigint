@@ -164,7 +164,7 @@ That server previews the homepage. Use the Vite observer on port 5173 to sign in
 
 Create a Stripe Product for Pro at $35 per month, a Product for an operator at $25 per month, and a Product for an extra viewer at $10 per month. Set `STRIPE_PRO_PRICE_ID`, `STRIPE_OPERATOR_PRICE_ID`, `STRIPE_VIEWER_PRICE_ID`, and a restricted key. Point `STRIPE_PRO_LEGACY_PRICE_ID` at the earlier $49 price and keep `STRIPE_PRICE_ID` on the legacy $5 price so those subscribers stay on Pro. Keep `STRIPE_TEAM_PRICE_ID` on the earlier Team price so that seat count still applies. Forward webhooks to the local HTTPS API with the Stripe CLI. The dev certificate is self-signed, so the CLI has to accept it. Checkout does not turn the subscription on by itself. The webhook does, and only an `active` subscription receives the weekly email, the immediate critical email, and can ask questions. Stripe Tax stays off until you have a tax registration.
 
-Place lookup calls the public Nominatim and Overpass services, so the machine running the API needs outbound HTTPS.
+Place lookup calls the US Census Bureau, USGS, and the federal USA Structures service, so the machine running the API needs outbound HTTPS.
 
 ## Production
 

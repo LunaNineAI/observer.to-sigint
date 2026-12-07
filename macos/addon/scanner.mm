@@ -167,9 +167,25 @@ static BOOL AsksFor(NSString *status, NSString *permission) {
 - (void)stop;
 - (void)setPeriod:(int)ms;
 - (void)promptLocation;
+- (void)requestFreshLocation;
+- (NSDictionary *)freshFix;
 - (NSString *)locationStatus;
 - (NSDictionary *)joinedNetwork;
 @end
+
+static BOOL SimulatedFix(CLLocation *fix) {
+  if (@available(macOS 12.0, *)) {
+    CLLocationSourceInformation *info = fix.sourceInformation;
+    return info != nil && info.isSimulatedBySoftware;
+  }
+  return NO;
+}
+
+static BOOL UsableFix(CLLocation *fix) {
+  if (!fix || SimulatedFix(fix)) return NO;
+  NSTimeInterval age = -[fix.timestamp timeIntervalSinceNow];
+  return age >= 0 && age <= 5.0 && fix.horizontalAccuracy >= 0 && fix.horizontalAccuracy <= 50.0;
+}
 
 @implementation RadioScanner
 
@@ -547,14 +563,28 @@ static BOOL AsksFor(NSString *status, NSString *permission) {
   [self requestFreshLocation];
 }
 
+- (NSDictionary *)freshFix {
+  CLLocation *fix = nil;
+  @synchronized (self) {
+    fix = self.location;
+  }
+  if (!UsableFix(fix)) return nil;
+  NSTimeInterval age = -[fix.timestamp timeIntervalSinceNow];
+  return @{
+    @"lat": @(fix.coordinate.latitude),
+    @"lon": @(fix.coordinate.longitude),
+    @"accuracy": @(fix.horizontalAccuracy),
+    @"locationAgeMs": @(age * 1000.0),
+  };
+}
+
 - (void)addLocation:(NSMutableDictionary *)payload {
   CLLocation *fix = nil;
   @synchronized (self) {
     fix = self.location;
   }
-  if (!fix) return;
+  if (!UsableFix(fix)) return;
   NSTimeInterval age = -[fix.timestamp timeIntervalSinceNow];
-  if (age < 0 || age > 5.0 || fix.horizontalAccuracy < 0 || fix.horizontalAccuracy > 50.0) return;
   payload[@"lat"] = @(fix.coordinate.latitude);
   payload[@"lon"] = @(fix.coordinate.longitude);
   payload[@"locationAgeMs"] = @(age * 1000.0);
@@ -641,7 +671,14 @@ static BOOL AsksFor(NSString *status, NSString *permission) {
   (void)manager;
   self.locationRequestOpen = NO;
   CLLocation *latest = locations.lastObject;
-  if (!latest) return;
+  if (!latest || SimulatedFix(latest)) {
+    if (latest && SimulatedFix(latest)) {
+      @synchronized (self) {
+        self.location = nil;
+      }
+    }
+    return;
+  }
   @synchronized (self) {
     self.location = latest;
   }
@@ -829,6 +866,21 @@ static void PromptLocation(const Napi::CallbackInfo &) {
   [SharedScanner() promptLocation];
 }
 
+static void RequestLocation(const Napi::CallbackInfo &) {
+  [SharedScanner() requestFreshLocation];
+}
+
+static Napi::Value FreshFix(const Napi::CallbackInfo &info) {
+  NSDictionary *fix = [SharedScanner() freshFix];
+  if (!fix) return info.Env().Null();
+  Napi::Object result = Napi::Object::New(info.Env());
+  result.Set("lat", Napi::Number::New(info.Env(), [fix[@"lat"] doubleValue]));
+  result.Set("lon", Napi::Number::New(info.Env(), [fix[@"lon"] doubleValue]));
+  result.Set("accuracy", Napi::Number::New(info.Env(), [fix[@"accuracy"] doubleValue]));
+  result.Set("locationAgeMs", Napi::Number::New(info.Env(), [fix[@"locationAgeMs"] doubleValue]));
+  return result;
+}
+
 static void ForgetLocation(const Napi::CallbackInfo &) {
   [SharedScanner() forgetLocation];
 }
@@ -857,6 +909,8 @@ Napi::Object Init(Napi::Env env, Napi::Object exports) {
   exports.Set("setPeriod", Napi::Function::New(env, SetPeriod));
   exports.Set("setBacklog", Napi::Function::New(env, SetBacklog));
   exports.Set("promptLocation", Napi::Function::New(env, PromptLocation));
+  exports.Set("requestLocation", Napi::Function::New(env, RequestLocation));
+  exports.Set("freshFix", Napi::Function::New(env, FreshFix));
   exports.Set("forgetLocation", Napi::Function::New(env, ForgetLocation));
   exports.Set("locationStatus", Napi::Function::New(env, LocationStatus));
   exports.Set("joinedNetwork", Napi::Function::New(env, JoinedNetwork));

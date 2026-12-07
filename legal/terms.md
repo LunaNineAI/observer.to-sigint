@@ -1,7 +1,7 @@
 # Terms of Service
 
 Last updated: 6 December 2026
-Version: 2026-12-06.2
+Version: 2026-12-06.3
 
 These terms are a contract between you and Observer.to. They cover the Mac app, the Android app, the website, and the account API. If you do not agree, do not create an account, do not use the apps, and do not view stored data.
 
@@ -39,7 +39,7 @@ You may record silent video from this Mac or this Android device while it is at 
 
 Before a camera runs, you accept these terms, including the promise that you will not use Observer.to to stalk any person off the site. That promise covers other Observer users and every other person. You also confirm that a "recording in progress" notice is posted at the site. A one-page temporary sheet from Observer.to is enough until you post a permanent sign. Homeowners and other site owners follow the same rule. Cameras stay off until that acceptance is on the account and the notice is confirmed for the site.
 
-Country, region, locality, and postal-code search on the map uses networks your account heard anywhere Nominatim can name. An empty result means your account has no match. A United States ZIP and state still match.
+Country, region, locality, and postal-code search on the map uses networks your account heard anywhere the Census Bureau can name. An empty result means your account has no match. A United States ZIP and state still match.
 
 ## 4. Your records stay on your account
 

@@ -199,6 +199,25 @@ const loose = fixFromTpv(JSON.stringify({
   epy: 60,
 }), now, 12)
 assert.equal(loose.fresh, false)
+const flat = fixFromTpv(JSON.stringify({
+  class: 'TPV',
+  mode: 2,
+  time: '2026-12-06T22:00:04.000Z',
+  lat: 47.6,
+  lon: -122.3,
+  eph: 8,
+}), now, null)
+assert.equal(flat.fresh, false)
+assert.equal(flat.sawTpv, true)
+const unmoded = fixFromTpv(JSON.stringify({
+  class: 'TPV',
+  mode: 3,
+  time: '2026-12-06T22:00:04.000Z',
+  lat: 47.6,
+  lon: -122.3,
+  eph: 8,
+}), now, null)
+assert.equal(unmoded.fresh, true)
 
 assert.equal(commandAllowed('iw', ['dev', 'wlan0', 'scan', 'passive']), true)
 assert.equal(commandAllowed('iw', ['dev', 'wlan0', 'scan']), false)

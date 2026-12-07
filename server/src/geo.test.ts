@@ -1,48 +1,89 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { addPostalCode, placeCovers, postalLabel, samePostalCell } from '../../shared/postal.js'
-import { elevationFrom, postalAreaCode, postalAreaQuery, postalCodeFrom } from './geocode.js'
+import { buildingFromStructures, censusPlaceFrom, elevationFrom, roadNamesFrom, tigerLayerId, zctaFromQuery } from './geocode.js'
 import { buildingFromOverpass, ringContains, shellStoryM } from '../../shared/building.js'
 import { latLonFromEastNorth, STORY_M } from '../../shared/height.js'
 
-assert.equal(elevationFrom({ elevation: [56.04] }), 56)
-assert.equal(elevationFrom({ elevation: [56.05] }), 56.1)
-assert.equal(elevationFrom({ elevation: [-10.04] }), -10)
-assert.equal(elevationFrom({ elevation: [] }), null)
-assert.equal(elevationFrom({ elevation: ['56'] }), null)
-assert.equal(elevationFrom({ elevation: [Number.NaN] }), null)
+assert.equal(elevationFrom({ value: '1630.126464844' }), 1630.1)
+assert.equal(elevationFrom({ value: 56.05 }), 56.1)
+assert.equal(elevationFrom({ value: -10.04 }), -10)
+assert.equal(elevationFrom({ value: -1000000 }), null)
+assert.equal(elevationFrom({ value: 'nope' }), null)
+assert.equal(elevationFrom({ elevation: [56] }), null)
 assert.equal(elevationFrom({}), null)
 assert.equal(elevationFrom(null), null)
 
-assert.equal(postalCodeFrom({ address: { postcode: '98109' } }), '98109')
-assert.equal(postalCodeFrom({ address: { postcode: '  SW1A  1AA ' } }), 'SW1A 1AA')
-assert.equal(postalCodeFrom({ address: {} }), null)
-assert.equal(postalCodeFrom({ address: { postcode: '   ' } }), null)
-assert.equal(postalCodeFrom({}), null)
-assert.equal(postalCodeFrom(null), null)
+assert.deepEqual(censusPlaceFrom({
+  result: {
+    geographies: {
+      States: [{ STUSAB: 'CO', NAME: 'Colorado' }],
+      'Incorporated Places': [{ BASENAME: 'Englewood' }],
+    },
+  },
+}), { state: 'CO', stateName: 'Colorado', locality: 'Englewood' })
+assert.equal(censusPlaceFrom({ result: { geographies: { States: [{ STUSAB: 'CO' }, { STUSAB: 'TX' }] } } }).state, null)
+assert.equal(censusPlaceFrom(null).locality, null)
 
-assert.equal(postalAreaQuery(36.15, -95.99), '[out:json][timeout:8];is_in(36.150000,-95.990000)->.a;relation(pivot.a)["boundary"="postal_code"];out tags;')
-assert.equal(postalAreaQuery(39.6478, -104.9878).includes('80113'), false)
-assert.equal(postalAreaQuery(39.6478, -104.9878).includes('Englewood'), false)
-assert.throws(() => postalAreaQuery(Number.NaN, -95.99), /coordinate/)
-assert.throws(() => postalAreaQuery(91, 0), /coordinate/)
-assert.equal(postalAreaCode({
-  elements: [{ tags: { boundary: 'postal_code', postal_code: '80113' } }],
+assert.equal(zctaFromQuery({
+  features: [{ attributes: { ZCTA5: '80113', GEOID: '80113', BASENAME: '80113' } }],
 }), '80113')
-assert.equal(postalAreaCode({
-  elements: [
-    { tags: { boundary: 'postal_code', postal_code: '80113-1234' } },
-    { tags: { boundary: 'postal_code', postal_code: '80113' } },
-  ],
-}), '80113')
-assert.equal(postalAreaCode({
-  elements: [
-    { tags: { boundary: 'postal_code', postal_code: '80113' } },
-    { tags: { boundary: 'postal_code', postal_code: '80110' } },
-  ],
+assert.equal(zctaFromQuery({
+  features: [{ attributes: { ZCTA5: '80113' } }, { attributes: { ZCTA5: '80110' } }],
 }), null)
-assert.equal(postalAreaCode({ elements: [{ tags: { boundary: 'postal_code', postal_code: '80113;80110' } }] }), null)
-assert.equal(postalAreaCode({ elements: [{ tags: { boundary: 'administrative', postal_code: '80113' } }] }), null)
-assert.equal(postalAreaCode(null), null)
+assert.equal(zctaFromQuery({ error: { code: 400 }, features: [{ attributes: { ZCTA5: '80113' } }] }), null)
+assert.equal(zctaFromQuery(null), null)
+
+assert.equal(tigerLayerId({
+  layers: [
+    { id: 2, name: '2020 Census ZIP Code Tabulation Areas' },
+    { id: 3, name: '2020 Census ZIP Code Tabulation Areas Labels' },
+    { id: 8, name: 'Local Roads' },
+  ],
+}, 'zcta'), 2)
+assert.equal(tigerLayerId({
+  layers: [
+    { id: 7, name: 'Local Roads 72k scale' },
+    { id: 8, name: 'Local Roads' },
+  ],
+}, 'roads'), 8)
+assert.equal(tigerLayerId({
+  layers: [
+    { id: 2, name: '2020 Census ZIP Code Tabulation Areas' },
+    { id: 4, name: '2010 Census ZIP Code Tabulation Areas' },
+  ],
+}, 'zcta'), null)
+assert.equal(tigerLayerId({ error: true, layers: [{ id: 2, name: '2020 Census ZIP Code Tabulation Areas' }] }, 'zcta'), null)
+
+assert.deepEqual(roadNamesFrom({
+  features: [
+    { attributes: { NAME: 'S Broadway' } },
+    { attributes: { NAME: 'E Kenyon Ave' } },
+    { attributes: { NAME: '<b>Nope</b>' } },
+    { attributes: { NAME: 'S Broadway' } },
+  ],
+}), ['S Broadway', 'E Kenyon Ave'])
+
+const structure = buildingFromStructures(39.6503, -104.9861, {
+  features: [{
+    attributes: { PROP_ADDR: '3760 S Lincoln St', HEIGHT: 40 },
+    geometry: {
+      rings: [[
+        [-104.9862, 39.6502],
+        [-104.986, 39.6502],
+        [-104.986, 39.6504],
+        [-104.9862, 39.6504],
+        [-104.9862, 39.6502],
+      ]],
+    },
+  }],
+})
+assert.equal(structure?.address, '3760 S Lincoln St')
+assert.equal(structure?.heightM, 12.2)
+assert.equal(buildingFromStructures(39.6503, -104.9861, { features: [] }), null)
+
+const geocodeSource = readFileSync(new URL('./geocode.ts', import.meta.url), 'utf8')
+assert.equal(/overpass-api|nominatim|open-meteo|openstreetmap\.org|\[out:json\]/i.test(geocodeSource), false)
 
 assert.deepEqual(addPostalCode(['98109'], '98109'), ['98109'])
 assert.deepEqual(addPostalCode(['98109'], ' 98107 '), ['98109', '98107'])

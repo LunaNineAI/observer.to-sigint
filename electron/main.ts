@@ -50,6 +50,8 @@ interface ScannerModule {
   setPeriod(ms: number): void
   setBacklog?(count: number): void
   promptLocation(): void
+  requestLocation?: () => void
+  freshFix?: () => { lat?: number; lon?: number; accuracy?: number; locationAgeMs?: number } | null
   forgetLocation?: () => void
   locationStatus(): string
   joinedNetwork?: () => { ssid?: string; bssid?: string } | null | Promise<{ ssid?: string; bssid?: string } | null>
@@ -1312,6 +1314,29 @@ function registerIpc(): void {
   ipcMain.handle('wardrive:prompt-location', () => {
     focusObserver()
     scanner?.promptLocation()
+  })
+  ipcMain.handle('wardrive:fresh-fix', async () => {
+    if (!scanner?.freshFix) return null
+    if (scanner.locationStatus() !== 'granted') {
+      focusObserver()
+      scanner.promptLocation()
+    }
+    scanner.requestLocation?.()
+    const deadline = Date.now() + 15_000
+    while (Date.now() < deadline) {
+      const fix = scanner.freshFix()
+      const lat = numberOrNull(fix?.lat)
+      const lon = numberOrNull(fix?.lon)
+      if (
+        lat != null && lon != null
+        && Math.abs(lat) <= 90 && Math.abs(lon) <= 180
+        && locationIsFresh({ ageMs: numberOrNull(fix?.locationAgeMs), accuracyM: numberOrNull(fix?.accuracy) })
+      ) {
+        return { lat, lon }
+      }
+      await new Promise((resolve) => setTimeout(resolve, 250))
+    }
+    return null
   })
   ipcMain.handle('wardrive:status', async () => ({ running, message }))
   ipcMain.handle('wardrive:catalog', async () => exclusive(() => {

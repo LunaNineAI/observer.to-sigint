@@ -1,5 +1,5 @@
-export const TOS_VERSION = '2026-12-06.2'
-export const PRIVACY_VERSION = '2026-12-06.3'
+export const TOS_VERSION = '2026-12-06.3'
+export const PRIVACY_VERSION = '2026-12-06.4'
 
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/
 

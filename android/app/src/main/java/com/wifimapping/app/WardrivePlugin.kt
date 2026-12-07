@@ -4,10 +4,15 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.wifi.WifiManager
+import android.annotation.SuppressLint
+import android.location.Location
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.core.content.ContextCompat
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
+import com.google.android.gms.tasks.CancellationTokenSource
 import com.getcapacitor.JSObject
 import com.getcapacitor.PermissionState
 import com.getcapacitor.Plugin
@@ -373,6 +378,59 @@ class WardrivePlugin : Plugin() {
         }
         Outbox(context).markUploaded(saved)
         call.resolve()
+    }
+
+    @PluginMethod
+    fun freshFix(call: PluginCall) {
+        if (getPermissionState("location") != PermissionState.GRANTED) {
+            requestPermissionForAlias("location", call, "freshFixPermitted")
+            return
+        }
+        readFreshFix(call)
+    }
+
+    @PermissionCallback
+    private fun freshFixPermitted(call: PluginCall) {
+        if (getPermissionState("location") != PermissionState.GRANTED) {
+            call.reject("Location is unavailable. Allow location, then save the site.")
+            return
+        }
+        readFreshFix(call)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun readFreshFix(call: PluginCall) {
+        val client = LocationServices.getFusedLocationProviderClient(context)
+        val token = CancellationTokenSource()
+        client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, token.token)
+            .addOnSuccessListener { location ->
+                val pin = acceptedFix(location)
+                if (pin == null) {
+                    call.reject("Location is unavailable. Allow location, then save the site.")
+                    return@addOnSuccessListener
+                }
+                val result = JSObject()
+                result.put("lat", pin.first)
+                result.put("lon", pin.second)
+                call.resolve(result)
+            }
+            .addOnFailureListener {
+                call.reject("Location is unavailable. Allow location, then save the site.")
+            }
+    }
+
+    private fun acceptedFix(location: Location?): Pair<Double, Double>? {
+        if (location == null || mockLocation(location)) return null
+        val age = System.currentTimeMillis() - location.time
+        val accuracy = if (location.hasAccuracy()) location.accuracy.toDouble() else -1.0
+        if (age < 0 || age > 5_000 || accuracy < 0.0 || accuracy > 50.0) return null
+        if (location.latitude < -90.0 || location.latitude > 90.0 || location.longitude < -180.0 || location.longitude > 180.0) return null
+        return location.latitude to location.longitude
+    }
+
+    @Suppress("DEPRECATION")
+    private fun mockLocation(location: Location): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) location.isMock else location.isFromMockProvider
     }
 
     companion object {

@@ -32,6 +32,7 @@ interface MacWardriveBridge {
   apiOrigin(): Promise<string>
   joinedNetwork(): Promise<{ ssid?: string; bssid?: string } | null>
   promptLocation(): Promise<void>
+  freshFix(): Promise<{ lat?: number; lon?: number } | null>
   addListener(eventName: 'scanQueued' | 'scansSynced' | 'newAdvertiser', listener: (event?: { count?: number; site?: string; name?: string }) => void): Promise<{ remove: () => Promise<void> }>
 }
 

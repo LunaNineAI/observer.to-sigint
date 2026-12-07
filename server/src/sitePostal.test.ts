@@ -116,7 +116,7 @@ assert.equal(route.includes('lookupPlaceParts'), false)
 
 await assert.rejects(
   () => assertSitePostal(draft, null, async () => {
-    throw new Error('https://nominatim.example/reverse?lat=36.15&street=1+Main')
+    throw new Error('https://geocoding.geo.census.gov/geocoder?lat=36.15&street=1+Main')
   }),
   (error: unknown) => error instanceof ApiError && error.status === 400 && error.message === 'The ZIP could not be checked against this pin. Try again.',
 )

@@ -471,7 +471,7 @@ export function RadioDetail({
               {placeLine && <p>{placeLine}</p>}
               <p>{card.place.address}</p>
               <p>Cross streets: {card.place.crossStreets.length > 0 ? card.place.crossStreets.join(' and ') : 'None found'}</p>
-              {card.place.elevationM != null && <p>Ground elevation {formatFixedLength(card.place.elevationM, system)} (Open-Meteo)</p>}
+              {card.place.elevationM != null && <p>Ground elevation {formatFixedLength(card.place.elevationM, system)} (USGS)</p>}
             </>
           )}
           {postalLabel(card.postalCodes) && <p>{postalLabel(card.postalCodes)}</p>}

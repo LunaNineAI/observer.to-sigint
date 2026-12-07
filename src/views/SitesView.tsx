@@ -36,7 +36,7 @@ import { ActivityRow, shortWhen } from '../ActivityRow'
 import { useUnitSystem } from '../unitSystem'
 import { formatSpan } from '../../shared/units'
 import { CameraPanel } from './CameraPanel'
-import { emptySiteAddressInput, siteAddressFromInput, SiteAddressFields, SitePlaceCorrection } from './SiteAddressFields'
+import { emptySiteAddressInput, siteAddressFromInput, siteAddressGap, SiteAddressFields, SitePlaceCorrection } from './SiteAddressFields'
 import { api, placeCorrection } from '../api'
 import { track } from '../analytics'
 import { isDemoMode } from '../demo'
@@ -99,6 +99,9 @@ export function SitesView({
   const { pin, setPin, locating, error: locationError, retry } = useFreshSitePin(creating && !demo && signedIn, pinSession)
   const site = sites.find((item) => item.id === selected) ?? null
   const enteredAddress = siteAddressFromInput(address)
+  const addressGap = siteAddressGap(address)
+  const addressTouched = address.kind !== '' || address.city.trim() !== '' || address.region.trim() !== '' || address.postal.trim() !== ''
+  const showAddressGap = creating && addressTouched && addressGap != null
   const points = useMemo(() => new Map(accessPointByBssid(accessPoints)), [accessPoints])
 
   useEffect(() => {
@@ -230,7 +233,8 @@ export function SitesView({
             </label>
             <SiteAddressFields value={address} onChange={setAddress} />
             <button type="button" onClick={() => void useDrive()}>Use this drive</button>
-            <button type="button" onClick={() => void createSite()} disabled={busy || parseSiteFloor(floorText) == null || enteredAddress == null || (boundary?.kind !== 'walk' && pin == null)}>{busy ? 'Saving…' : 'Save site'}</button>
+            {showAddressGap && <p className="warn site-form-gap" id="site-save-gap">{addressGap}</p>}
+            <button type="button" onClick={() => void createSite()} aria-describedby={showAddressGap ? 'site-save-gap' : undefined} disabled={busy || parseSiteFloor(floorText) == null || enteredAddress == null || (boundary?.kind !== 'walk' && pin == null)}>{busy ? 'Saving…' : 'Save site'}</button>
             <button type="button" onClick={() => { setCreating(false); setBoundary(null); setAddress(emptySiteAddressInput()); setCorrection(null) }}>Cancel</button>
             {boundary?.kind === 'walk' && <p className="owned-help">{boundaryLabel(boundary, system)} selected.</p>}
             {boundary?.kind !== 'walk' && (

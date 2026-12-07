@@ -49,6 +49,7 @@ interface WardrivePlugin {
   replaceLocal(options: { catalog: string; journal: string }): Promise<void>
   apiOrigin(): Promise<string>
   joinedNetwork(): Promise<{ ssid?: string; bssid?: string } | null>
+  freshFix(): Promise<{ lat?: number; lon?: number } | null>
   captureSilent(options: { seconds: number }): Promise<SilentClip>
   watchSilent(options: { seconds: number }): Promise<SilentClip>
   stopWatch(): Promise<void>
@@ -214,6 +215,10 @@ class WardriveWeb extends WebPlugin implements WardrivePlugin {
     return null
   }
 
+  async freshFix(): Promise<{ lat?: number; lon?: number } | null> {
+    return null
+  }
+
   private indexJournal(): void {
     for (const scan of parseJournal(this.journal)) {
       this.cursor = noteScan(this.cursorOf, scan.scanId, this.cursor)
@@ -258,6 +263,7 @@ interface MacBridge {
   apiOrigin(): Promise<string>
   joinedNetwork(): Promise<{ ssid?: string; bssid?: string } | null>
   promptLocation(): Promise<void>
+  freshFix(): Promise<{ lat?: number; lon?: number } | null>
   addListener(eventName: 'scanQueued' | 'scansSynced', listener: (event?: { count?: number }) => void): Promise<PluginListenerHandle>
 }
 
@@ -332,6 +338,10 @@ class WardriveMac extends WebPlugin {
 
   joinedNetwork(): Promise<{ ssid?: string; bssid?: string } | null> {
     return this.bridge.joinedNetwork()
+  }
+
+  freshFix(): Promise<{ lat?: number; lon?: number } | null> {
+    return this.bridge.freshFix()
   }
 
   captureSilent(options: { seconds: number }): Promise<SilentClip> {
