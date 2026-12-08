@@ -25,6 +25,7 @@ import { subscribeSearchMemory } from './searchMemory'
 import { onDesktopApp, onDevice, onMacApp, promptLocation, Wardrive } from './native/drive'
 import type { EnrichmentQueueStatus, MapState, OpenRow, RangeSnapshot } from './types'
 import { OutputLog, useWideLayout } from './OutputLog'
+import { forgetSiteTiles, retainSiteTiles } from './tileCache'
 import { DriveMap } from './views/DriveMap'
 import { MotionAlarm } from './MotionAlarm'
 import { FieldView } from './views/FieldView'
@@ -391,6 +392,7 @@ export function App() {
       setSites(next)
       setWalksBySite(new Map())
       setSitesReady(true)
+      void retainSiteTiles(next.map((site) => site.id))
     }).catch((reason: unknown) => {
       if (!stopped) {
         setSitesReady(true)
@@ -1144,6 +1146,7 @@ export function App() {
           onCreated={(site) => confirmSite(site, storedWorkspaceId() || account?.id || '')}
           onDeleted={async (siteId) => {
             setSites((list) => list.filter((item) => item.id !== siteId))
+            void forgetSiteTiles(siteId)
             if (sessionSiteRef.current?.id === siteId) await changeSite()
           }}
         />

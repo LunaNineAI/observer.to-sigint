@@ -126,7 +126,9 @@ export function AnchorPrompt({
     const start = pinRef.current
     if (!node || !start) return
     const view = L.map(node, { zoomControl: true })
-    streetTiles().addTo(view)
+    const base = streetTiles()
+    base.setSite(siteId)
+    base.addTo(view)
     view.setView([start.lat, start.lon], 18)
     const marker = L.circleMarker([start.lat, start.lon], {
       radius: 9,

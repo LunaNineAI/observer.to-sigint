@@ -32,7 +32,7 @@ import { onDesktopApp } from '../native/drive'
 import { accessPointReachM, drawPicture, separatePicture } from '../../shared/stationary'
 import { advertiserPlot, apPlot, type DeviceFix, RadioDetail } from '../RadioDetail'
 import { useScrollToSearch } from '../searchFocus'
-import { streetTiles } from '../tiles'
+import { streetTiles, type StreetTiles } from '../tiles'
 import { SITE_FILTER_COLOR, ViewFilterBar } from '../ViewFilterBar'
 import { readMapPref, writeMapCamera, writeMapFilters } from '../viewPrefs'
 import type { MapState, Mobility, ScenePing } from '../types'
@@ -530,6 +530,7 @@ export const DriveMap = memo(function DriveMap({
   const [showReach, setShowReach] = useState(() => readMapPref().showReach)
   const host = useRef<HTMLDivElement>(null)
   const leaflet = useRef<L.Map | null>(null)
+  const tiles = useRef<StreetTiles | null>(null)
   const layer = useRef<L.LayerGroup | null>(null)
   const searchLayer = useRef<L.LayerGroup | null>(null)
   const replayLayer = useRef<L.LayerGroup | null>(null)
@@ -682,7 +683,10 @@ export const DriveMap = memo(function DriveMap({
     const leaders = next.createPane('label-leaders')
     leaders.style.zIndex = '640'
     leaders.style.pointerEvents = 'none'
-    streetTiles().addTo(next)
+    const base = streetTiles()
+    base.setSite(siteId ?? null)
+    base.addTo(next)
+    tiles.current = base
     const savedView = readMapPref().camera
     followDevice.current = savedView == null
     programmaticMove.current = true
@@ -818,9 +822,14 @@ export const DriveMap = memo(function DriveMap({
       searchLayer.current = null
       replayLayer.current = null
       leaflet.current = null
+      tiles.current = null
       next.remove()
     }
   }, [])
+
+  useLayoutEffect(() => {
+    tiles.current?.setSite(siteId ?? null)
+  }, [siteId])
 
   useEffect(() => {
     const context = contextLayer.current

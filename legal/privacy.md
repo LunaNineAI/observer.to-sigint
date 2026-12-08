@@ -1,7 +1,7 @@
 # Privacy Policy
 
-Last updated: 6 December 2026
-Version: 2026-12-06.4
+Last updated: 7 December 2026
+Version: 2026-12-07.1
 
 This policy explains what Observer.to stores, who can see it, and how to delete it. It covers the Mac app, the Linux app, the Android app, the website, and the account API. Read it with the Terms of Service. You must accept the current version of both before an app opens your data or the website shows stored data.
 
@@ -98,6 +98,7 @@ These processors receive only what they need:
 - Stripe receives the billing details required to charge the monthly plan and to open the customer portal.
 - DeepSeek receives a question you submit and a bounded excerpt of your own rows for that question, when the assistant is enabled. The same key may receive the city, state, and ZIP of a site, and a stored street when the site already has one, without the apartment number, to list public businesses. It does not receive the apartment number, heard device names, or hardware addresses for that lookup. It does not receive host-scan paths, launch-agent lists, full hardware addresses, coordinates, another account's rows, your password (there is none), or a database login. Observer.to does not send the assistant your email address.
 - The US Census Bureau, USGS, and the federal USA Structures service receive coordinates from a place your account is already recording, so the server can attach an address, elevation, country, region, locality, ZIP Code Tabulation Area, nearby road names, or a building outline.
+- The map on this device asks the U.S. Geological Survey for the zoomed-out picture and Esri for closer pictures. A picture already saved for a site on this device is shown again without asking either service. Those pictures stay on the device until the site is deleted. They are not stored on the account and are not sent to the assistant.
 
 Observer.to does not let customers query across accounts. Place search, exports, the map, and assistant questions all require your session and your user id.
 
