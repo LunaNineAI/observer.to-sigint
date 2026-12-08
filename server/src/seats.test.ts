@@ -6,6 +6,7 @@ import pg from 'pg'
 import { updateAddons } from './billing.js'
 import { ApiError } from './http.js'
 import { readSession, signSession } from './auth.js'
+import { clientIpHmac } from './crypto.js'
 import { Store } from './store.js'
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
@@ -64,9 +65,9 @@ function rejects(status: number, message: string) {
   return (error: unknown) => error instanceof ApiError && error.status === status && error.message === message
 }
 
-async function sessionRow(sessionId: string): Promise<{ ip: string | null; revoked_at: Date | null }> {
-  const result = await pool.query<{ ip: string | null; revoked_at: Date | null }>(
-    'SELECT ip, revoked_at FROM sessions WHERE session_id = $1',
+async function sessionRow(sessionId: string): Promise<{ ip: string | null; ip_hmac: Buffer | null; revoked_at: Date | null }> {
+  const result = await pool.query<{ ip: string | null; ip_hmac: Buffer | null; revoked_at: Date | null }>(
+    'SELECT ip, ip_hmac, revoked_at FROM sessions WHERE session_id = $1',
     [sessionId],
   )
   const row = result.rows[0]
@@ -190,21 +191,27 @@ try {
   assert.equal(await store.sessionAllowed(owner.id, firstClaims?.sid ?? null, firstClaims?.iat ?? null), false)
   assert.equal(await store.sessionAllowed(owner.id, secondClaims?.sid ?? null, secondClaims?.iat ?? null), true)
   assert.equal((await sessionRow(firstSession)).ip, null)
-  assert.equal((await sessionRow(secondSession)).ip, '203.0.113.10')
+  assert.equal((await sessionRow(firstSession)).ip_hmac, null)
+  // The address is kept as an index, never as text.
+  assert.equal((await sessionRow(secondSession)).ip, null)
+  assert.equal((await sessionRow(secondSession)).ip_hmac?.equals(clientIpHmac('203.0.113.10')), true)
   assert.equal(await store.holdSession(owner.id, secondSession, '203.0.113.10'), 'ok')
   assert.equal(await store.holdSession(owner.id, secondSession, '198.51.100.20'), 'elsewhere')
   assert.equal((await sessionRow(secondSession)).ip, null)
+  assert.equal((await sessionRow(secondSession)).ip_hmac, null)
   assert.equal(await store.sessionAllowed(owner.id, secondSession, secondClaims?.iat ?? null), false)
 
   const blocked = crypto.randomUUID()
   await store.createSession(owner.id, blocked, 'android', 'Android', '203.0.113.10', true)
   assert.equal(await store.holdSession(owner.id, blocked, '198.51.100.20'), 'elsewhere')
   assert.equal((await sessionRow(blocked)).ip, null)
+  assert.equal((await sessionRow(blocked)).ip_hmac, null)
   const moving = crypto.randomUUID()
   await store.createSession(owner.id, moving, 'android', 'Android', '203.0.113.10', true)
   const movingClaims = await readSession(`Bearer ${await signSession(owner, '1h', moving)}`)
   assert.equal(await store.holdSession(owner.id, moving, '198.51.100.20', true), 'ok')
-  assert.equal((await sessionRow(moving)).ip, '198.51.100.20')
+  assert.equal((await sessionRow(moving)).ip, null)
+  assert.equal((await sessionRow(moving)).ip_hmac?.equals(clientIpHmac('198.51.100.20')), true)
   await pool.query(
     `UPDATE sessions SET last_seen_at = now() - interval '2 hours', paused_at = now() - interval '1 hour' WHERE session_id = $1`,
     [moving],
@@ -237,7 +244,8 @@ try {
   assert.equal(await store.holdSession(rejoined.id, older, '203.0.113.40'), 'elsewhere')
   assert.equal(await store.holdSession(rejoined.id, newer, '198.51.100.41', true), 'ok')
   assert.ok((await sessionRow(older)).revoked_at)
-  assert.equal((await sessionRow(newer)).ip, '198.51.100.41')
+  assert.equal((await sessionRow(newer)).ip, null)
+  assert.equal((await sessionRow(newer)).ip_hmac?.equals(clientIpHmac('198.51.100.41')), true)
 } finally {
   if (created.length > 0) await pool.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [created])
   await pool.end()

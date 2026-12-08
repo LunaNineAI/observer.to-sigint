@@ -5,7 +5,7 @@ import { Agent } from 'node:https'
 import { hostname } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { request as httpsRequest } from 'node:https'
-import { app, BrowserWindow, ipcMain, nativeImage, Notification, powerSaveBlocker, safeStorage, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, Notification, powerSaveBlocker, safeStorage, shell } from 'electron'
 import { clipOwnerPath } from '../shared/cameras.js'
 import { trustedUploadOrigin } from '../shared/apiOrigin.js'
 import { heardRadios, sweepFromNative } from '../shared/channel.js'
@@ -1142,13 +1142,33 @@ function authToken(raw: string): string | null {
   return parsed.searchParams.get('token') || null
 }
 
-function deliverAuth(raw: string): void {
+async function deliverAuth(raw: string): Promise<void> {
   const next = authToken(raw)
   if (!next) return
   const page = livePage(window)
   if (!page || !uiPort) {
     pendingAuth = raw
     return
+  }
+  // A link that arrives while this app is signed in replaces that session, so
+  // the app states that before it signs anyone in.
+  if (uploadToken()) {
+    let open = false
+    try {
+      const answer = await dialog.showMessageBox(page, {
+        type: 'question',
+        buttons: ['Keep the current session', 'Open the link'],
+        defaultId: 0,
+        cancelId: 0,
+        message: 'A sign-in link opens a different account',
+        detail: 'This app is already signed in. Opening the link ends that session and signs this app into the account the link belongs to.',
+      })
+      open = answer.response === 1
+    } catch (error) {
+      if (!destroyedObject(error)) console.error(errorText(error, 'sign-in link could not be confirmed'))
+      open = false
+    }
+    if (!open) return
   }
   pendingAuth = null
   useLive(page, (live) => live.show())
@@ -1553,7 +1573,7 @@ registerObserverProtocol()
 
 app.on('open-url', (event, url) => {
   event.preventDefault()
-  deliverAuth(url)
+  void deliverAuth(url)
 })
 
 app.whenReady().then(() => {

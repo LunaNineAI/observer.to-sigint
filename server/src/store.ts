@@ -25,7 +25,7 @@ import {
 import { addDestination, listDestinations, markDestination, readDestinations, removeDestination, type StoredDestination } from './destinations.js'
 import { sealPlaintextColumns } from './atRest.js'
 import { splitSql } from './schemaSql.js'
-import { bssidHmac, decryptJson, emailHmac, encryptJson } from './crypto.js'
+import { bssidHmac, clientIpHmac, decryptJson, emailHmac, encryptJson } from './crypto.js'
 import { browserFreshSql, browserStaleSql, deviceFreshSql, deviceSession, deviceStaleSql, sessionIsLive } from './sessionLife.js'
 import { ApiError } from './http.js'
 import { deleteOccupantRoom, insertOccupantAlerts, listOccupantAlerts, listOccupantRooms, readOccupantSettings, saveOccupantRoom, saveOccupantSettings } from './occupancyStore.js'
@@ -1068,20 +1068,20 @@ export class Store {
   ): Promise<void> {
     if (!replace) {
       await this.db.query(
-        `INSERT INTO sessions (session_id, user_id, client, label, ip)
+        `INSERT INTO sessions (session_id, user_id, client, label, ip_hmac)
          VALUES ($1, $2, $3, $4, $5)`,
-        [sessionId, userId, client, label.slice(0, 80), ip],
+        [sessionId, userId, client, label.slice(0, 80), ip ? clientIpHmac(ip) : null],
       )
       return
     }
     await this.db.query(
       `WITH created AS (
-         INSERT INTO sessions (session_id, user_id, client, label, ip)
+         INSERT INTO sessions (session_id, user_id, client, label, ip_hmac)
          VALUES ($1, $2, $3, $4, $5)
          RETURNING session_id, user_id, created_at
        )
        UPDATE sessions AS older
-       SET revoked_at = now(), ip = NULL
+       SET revoked_at = now(), ip = NULL, ip_hmac = NULL
        FROM created
        WHERE older.user_id = created.user_id
          AND older.session_id <> created.session_id
@@ -1090,7 +1090,7 @@ export class Store {
            older.created_at < created.created_at
            OR (older.created_at = created.created_at AND older.session_id < created.session_id)
          )`,
-      [sessionId, userId, client, label.slice(0, 80), ip],
+      [sessionId, userId, client, label.slice(0, 80), ip ? clientIpHmac(ip) : null],
     )
   }
 
@@ -1121,12 +1121,13 @@ export class Store {
     const result = await this.db.query<{
       created_at: Date
       ip: string | null
+      ip_hmac: Buffer | null
       revoked_at: Date | null
       last_seen_at: Date
       paused_at: Date | null
       client: string
     }>(
-      `SELECT created_at, ip, revoked_at, last_seen_at, paused_at, client
+      `SELECT created_at, ip, ip_hmac, revoked_at, last_seen_at, paused_at, client
        FROM sessions
        WHERE session_id = $1 AND user_id = $2`,
       [sessionId, userId],
@@ -1162,31 +1163,39 @@ export class Store {
     }
     await this.db.query(
       `UPDATE sessions
-       SET revoked_at = now(), ip = NULL
+       SET revoked_at = now(), ip = NULL, ip_hmac = NULL
        WHERE user_id = $1
          AND session_id <> $2
          AND revoked_at IS NULL
          AND (created_at < $3 OR (created_at = $3 AND session_id < $2::uuid))`,
       [userId, sessionId, row.created_at],
     )
-    if (row.ip && row.ip !== ip) {
-      if (refresh && deviceSession(row.client)) {
+    const wanted = clientIpHmac(ip)
+    const held = row.ip_hmac
+    // Older rows still hold the address as text; a match converts the row to
+    // the index and drops the text.
+    const sameAddress = held
+      ? Buffer.compare(Buffer.from(held), wanted) === 0
+      : row.ip != null && row.ip === ip
+    const unset = !held && row.ip == null
+    if (unset || sameAddress) {
+      if (unset || !held) {
         await this.db.query(
-          'UPDATE sessions SET ip = $2 WHERE session_id = $1 AND user_id = $3 AND revoked_at IS NULL',
-          [sessionId, ip, userId],
+          'UPDATE sessions SET ip_hmac = $2, ip = NULL WHERE session_id = $1 AND user_id = $3 AND revoked_at IS NULL',
+          [sessionId, wanted, userId],
         )
-        return 'ok'
       }
-      await this.revokeSession(userId, sessionId)
-      return 'elsewhere'
+      return 'ok'
     }
-    if (!row.ip) {
+    if (refresh && deviceSession(row.client)) {
       await this.db.query(
-        'UPDATE sessions SET ip = $2 WHERE session_id = $1 AND user_id = $3 AND revoked_at IS NULL',
-        [sessionId, ip, userId],
+        'UPDATE sessions SET ip_hmac = $2, ip = NULL WHERE session_id = $1 AND user_id = $3 AND revoked_at IS NULL',
+        [sessionId, wanted, userId],
       )
+      return 'ok'
     }
-    return 'ok'
+    await this.revokeSession(userId, sessionId)
+    return 'elsewhere'
   }
 
   async sessionAllowed(userId: string, sid: string | null, iat: number | null): Promise<boolean> {
@@ -1286,7 +1295,7 @@ export class Store {
 
   async revokeSession(userId: string, sessionId: string): Promise<boolean> {
     const result = await this.db.query(
-      'UPDATE sessions SET revoked_at = now(), ip = NULL WHERE user_id = $1 AND session_id = $2 AND revoked_at IS NULL',
+      'UPDATE sessions SET revoked_at = now(), ip = NULL, ip_hmac = NULL WHERE user_id = $1 AND session_id = $2 AND revoked_at IS NULL',
       [userId, sessionId],
     )
     return (result.rowCount ?? 0) > 0
@@ -1294,7 +1303,7 @@ export class Store {
 
   async revokeAllSessions(userId: string): Promise<void> {
     await this.db.query('UPDATE users SET sessions_valid_after = now() WHERE id = $1', [userId])
-    await this.db.query('UPDATE sessions SET revoked_at = now(), ip = NULL WHERE user_id = $1 AND revoked_at IS NULL', [userId])
+    await this.db.query('UPDATE sessions SET revoked_at = now(), ip = NULL, ip_hmac = NULL WHERE user_id = $1 AND revoked_at IS NULL', [userId])
   }
 
   async saveLoginToken(userId: string, tokenHmac: Buffer, expiresAt: Date, client = 'web'): Promise<void> {
@@ -1880,6 +1889,10 @@ export class Store {
 
   async closeHolds(userId: string) {
     return closeHolds(this.db, userId)
+  }
+
+  async openHoldCategories(userId: string) {
+    return openHoldCategories(this.db, userId)
   }
 
   async countSiteRows(table: 'cameras' | 'camera_clips' | 'plate_reads' | 'person_visits', userId: string, siteId: string) {

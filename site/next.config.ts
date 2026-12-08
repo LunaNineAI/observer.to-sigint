@@ -15,12 +15,13 @@ const nextConfig: NextConfig = {
       throw new Error("Next.js requires NODE_ENV to be development or production");
     }
 
+    // The app shell's policy is set by its route (`lib/observer-app.ts`), and
+    // the public proxy sets `upgrade-insecure-requests` for the marketing pages
+    // (`scripts/render-start.mjs`). A header rule here would replace the route's
+    // value, so only transport security is set at this level.
     const headers = [
       { key: "Strict-Transport-Security", value: "max-age=15552000; includeSubDomains" },
     ];
-    if (runtime === "production") {
-      headers.push({ key: "Content-Security-Policy", value: "upgrade-insecure-requests" });
-    }
     return [{ source: "/:path*", headers }];
   },
 };

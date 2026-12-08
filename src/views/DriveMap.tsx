@@ -411,7 +411,9 @@ function deviceIsQuiet(
   if (!marker) return false
   if (marker.getLatLng().distanceTo(L.latLng(shown.lat, shown.lon)) >= 1) return false
   const content = marker.getTooltip()?.getContent()
-  const shownTitle = typeof content === 'string' ? content : content?.textContent ?? ''
+  const shownTitle = typeof content === 'string'
+    ? content
+    : content instanceof HTMLElement ? content.textContent ?? '' : ''
   if (shownTitle !== title) return false
   if (!showGps) return halo == null
   return halo != null && halo.getRadius() === radiusM

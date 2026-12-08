@@ -7,6 +7,7 @@ import type { DeviceRecord, NetworkRecord } from '../../shared/types'
 import { errorText, logError } from '../../shared/outputLog'
 import { api, type Account } from '../api'
 import { isDemoMode } from '../demo'
+import { isViewerOnly } from '../workspace'
 
 const WATCH_COPY = 'This computer announces a changing set of ordinary device names on a network you own and listens on their ports. It records the address, the time, the decoy, and the port, and keeps a profile of a burst. The decoy ports stay open. On a Mac, a block on the rest of this Mac is listed under This Mac. It does not record what was sent.'
 
@@ -42,6 +43,14 @@ export function ProbesView({
 }) {
   const site = lockedSiteId ? sites.find((item) => item.id === lockedSiteId) ?? null : sites[0] ?? null
   const demo = isDemoMode()
+  // A viewer reads this workspace. The service refuses the writes too; saying so
+  // here keeps the screen from offering an action that cannot land.
+  const readOnly = isViewerOnly(account?.workspaces)
+  function readOnlyNote(): boolean {
+    if (!readOnly) return false
+    setNote('A viewer reads this workspace and cannot change it.')
+    return true
+  }
   const [connections, setConnections] = useState<DecoyConnection[]>([])
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
@@ -111,6 +120,7 @@ export function ProbesView({
   }, [account?.owned?.addresses, demo, site])
 
   async function setWatch(next: boolean) {
+    if (readOnlyNote()) return
     setBusy(true)
     setNote('')
     try {
@@ -130,6 +140,7 @@ export function ProbesView({
 
   async function toggleOffer(profileId: string) {
     if (!site || !watching) return
+    if (readOnlyNote()) return
     const current = site.extraDecoys ?? []
     const extraDecoys = current.includes(profileId)
       ? current.filter((id) => id !== profileId)
@@ -268,8 +279,15 @@ function NetworkInventory({
   const [busy, setBusy] = useState(false)
   const [owned, setOwned] = useState(account?.owned?.addresses === true)
   const present = catalog?.hosts.filter((host) => host.present && host.role === 'host') ?? []
+  const readOnly = isViewerOnly(account?.workspaces)
+  function readOnlyNote(): boolean {
+    if (!readOnly) return false
+    setNote('A viewer reads this workspace and cannot change it.')
+    return true
+  }
 
   async function inventory() {
+    if (readOnlyNote()) return
     setBusy(true)
     setNote('')
     try {
@@ -299,6 +317,7 @@ function NetworkInventory({
 
   async function save() {
     if (!catalog) return
+    if (readOnlyNote()) return
     const site = lockedSiteId
       ? sites.find((row) => row.id === lockedSiteId) ?? null
       : (joined ? sites.find((row) => joinedNetworkIsOwned(joined, row.claims)) : null)

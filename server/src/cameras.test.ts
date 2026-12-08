@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { readFileSync } from 'node:fs'
 import { aimPayload } from './cameraStore.js'
+import { viewerMayWrite } from './viewerPolicy.js'
 import {
   assessClip,
   assessStill,
@@ -176,8 +177,9 @@ assert.match(clipDelete, /clip not found/)
 assert.match(routes, /\/api\/cameras\/mode/)
 assert.match(routes, /\/api\/cameras\/clips\/present/)
 const index = readFileSync(new URL('./index.ts', import.meta.url), 'utf8')
+assert.match(index, /!viewerMayWrite\(url\.pathname\)/)
 for (const path of ['/api/cameras/clip/delete', '/api/cameras/clips/present', '/api/cameras/mode']) {
-  assert.match(index, new RegExp(path.replaceAll('/', '\\/')))
+  assert.equal(viewerMayWrite(path), false, `${path} is closed to a viewer`)
 }
 
 const storeSource = readFileSync(new URL('./cameraStore.ts', import.meta.url), 'utf8')

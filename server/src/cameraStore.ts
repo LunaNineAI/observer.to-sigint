@@ -8,6 +8,14 @@ import { listSites, saveSite } from './defender.js'
 
 type Db = Pick<pg.Pool | pg.PoolClient, 'query'>
 
+// Each sealed value names the row it belongs to. A ciphertext moved to another
+// camera, clip, or plate then fails to open instead of showing a different
+// household's picture.
+const cameraPurpose = (id: string) => `camera:${id}`
+const stillPurpose = (id: string) => `camera-still:${id}`
+const clipPurpose = (id: string) => `camera-clip:${id}`
+const platePurpose = (id: string) => `plate:${id}`
+
 export const HOLD_CATEGORIES = ['video', 'plates', 'visits', 'radios'] as const
 export type HoldCategory = (typeof HOLD_CATEGORIES)[number]
 
@@ -61,7 +69,7 @@ function sealCamera(camera: CameraRecord) {
     aimBlocked: camera.aimBlocked,
     recordMode: camera.recordMode,
     createdAt: camera.createdAt,
-  } satisfies CameraPayload)
+  } satisfies CameraPayload, cameraPurpose(camera.id))
 }
 
 export function aimPayload(still: { cameraId: string; siteId: string; at: string; jpegBase64: string }) {
@@ -163,7 +171,7 @@ export async function listCameras(db: Db, userId: string, siteId: string | null)
   const cameras: CameraRecord[] = []
   for (const row of result.rows) {
     try {
-      const payload = decryptJson<CameraPayload>(row.payload, row.nonce)
+      const payload = decryptJson<CameraPayload>(row.payload, row.nonce, cameraPurpose(row.camera_id))
       if (payload.device !== 'mac' && payload.device !== 'android') continue
       const camera: CameraRecord = {
         id: row.camera_id,
@@ -226,7 +234,7 @@ export async function countSiteRows(db: Db, table: 'cameras' | 'camera_clips' | 
 }
 
 export async function saveClip(db: Db, userId: string, clip: ClipMeta, video: Uint8Array): Promise<void> {
-  const sealed = encryptBytes(video)
+  const sealed = encryptBytes(video, clipPurpose(clip.id))
   await db.query(
     `INSERT INTO camera_clips (user_id, clip_id, site_id, camera_id, observed_at, seconds, payload, nonce)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
@@ -291,11 +299,11 @@ export async function clipBytes(db: Db, userId: string, clipId: string): Promise
   )
   const row = result.rows[0]
   if (!row) return null
-  return decryptBytes(row.payload, row.nonce)
+  return decryptBytes(row.payload, row.nonce, clipPurpose(clipId))
 }
 
 export async function saveStill(db: Db, userId: string, cameraId: string, jpeg: Uint8Array): Promise<void> {
-  const sealed = encryptBytes(jpeg)
+  const sealed = encryptBytes(jpeg, stillPurpose(cameraId))
   await db.query(
     `INSERT INTO camera_stills (user_id, camera_id, payload, nonce, updated_at)
      VALUES ($1, $2, $3, $4, now())
@@ -312,11 +320,11 @@ export async function stillBytes(db: Db, userId: string, cameraId: string): Prom
   )
   const row = result.rows[0]
   if (!row) return null
-  return { bytes: decryptBytes(row.payload, row.nonce), at: row.updated_at.toISOString() }
+  return { bytes: decryptBytes(row.payload, row.nonce, stillPurpose(cameraId)), at: row.updated_at.toISOString() }
 }
 
 export async function savePlate(db: Db, userId: string, plate: PlateRecord): Promise<void> {
-  const sealed = encryptJson({ text: plate.text, cameraId: plate.cameraId })
+  const sealed = encryptJson({ text: plate.text, cameraId: plate.cameraId }, platePurpose(plate.id))
   await db.query(
     `INSERT INTO plate_reads (user_id, plate_id, site_id, observed_at, expires_at, payload, nonce)
      VALUES ($1, $2, $3, $4, $5, $6, $7)`,
@@ -335,7 +343,7 @@ export async function listPlates(db: Db, userId: string, siteId: string, actorId
   )
   return result.rows.flatMap((row) => {
     try {
-      const payload = decryptJson<{ text: string; cameraId: string }>(row.payload, row.nonce)
+      const payload = decryptJson<{ text: string; cameraId: string }>(row.payload, row.nonce, platePurpose(row.plate_id))
       return [{
         id: row.plate_id,
         siteId: row.site_id,

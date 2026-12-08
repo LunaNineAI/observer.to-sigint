@@ -2,7 +2,7 @@
   "name": "wifi-mapping",
   "desktopName": "observer.to.desktop",
   "private": true,
-  "version": "0.1.102",
+  "version": "0.1.103",
   "repository": {
     "type": "git",
     "url": "https://github.com/LunaNineAI/observer.to-sigint.git"
@@ -55,5 +55,9 @@
     "tar": "8.0.5",
     "@electron/asar": "4.3.4",
     "glob": "14.0.6"
+  },
+  "allowScripts": {
+    "esbuild@0.25.12": true,
+    "esbuild@0.28.2": true
   }
 }

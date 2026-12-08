@@ -129,12 +129,21 @@ assert.equal(ignoredMetadata?.quantity, null)
 assert.equal(ignoredMetadata?.operatorQuantity, null)
 
 const priorProxy = process.env.TRUST_PROXY
+const priorPeers = process.env.TRUST_PROXY_PEERS
 delete process.env.TRUST_PROXY
+delete process.env.TRUST_PROXY_PEERS
 assert.equal(clientIp({
   headers: { 'x-forwarded-for': '203.0.113.9' },
   socket: { remoteAddress: '::ffff:127.0.0.1' },
 }), '127.0.0.1')
 process.env.TRUST_PROXY = '1'
+// A forwarding header from a proxy the deployment did not name is ignored.
+assert.equal(clientIp({
+  headers: { 'x-forwarded-for': '198.51.100.9, 203.0.113.8' },
+  socket: { remoteAddress: '10.0.0.4' },
+}), '10.0.0.4')
+// The named proxy hop is read from the right, and anything left of it is ignored.
+process.env.TRUST_PROXY_PEERS = '10.0.0.4'
 assert.equal(clientIp({
   headers: { 'x-forwarded-for': '198.51.100.9, 203.0.113.8' },
   socket: { remoteAddress: '10.0.0.4' },
@@ -143,13 +152,22 @@ assert.equal(clientIp({
   headers: { 'x-forwarded-for': '::ffff:198.51.100.4' },
   socket: { remoteAddress: '10.0.0.4' },
 }), '198.51.100.4')
+// A header the proxy could not fill still leaves the peer as the identity.
 assert.equal(clientIp({
   headers: { 'x-forwarded-for': '203.0.113.8, not-an-ip' },
   socket: { remoteAddress: '10.0.0.4' },
-}), null)
-assert.equal(clientIp({ headers: {}, socket: { remoteAddress: '10.0.0.4' } }), null)
+}), '10.0.0.4')
+assert.equal(clientIp({ headers: {}, socket: { remoteAddress: '10.0.0.4' } }), '10.0.0.4')
+// The app's own proxy runs on loopback, so it needs no extra peer list.
+process.env.TRUST_PROXY_PEERS = ''
+assert.equal(clientIp({
+  headers: { 'x-forwarded-for': '198.51.100.9, 203.0.113.8' },
+  socket: { remoteAddress: '127.0.0.1' },
+}), '203.0.113.8')
 if (priorProxy == null) delete process.env.TRUST_PROXY
 else process.env.TRUST_PROXY = priorProxy
+if (priorPeers == null) delete process.env.TRUST_PROXY_PEERS
+else process.env.TRUST_PROXY_PEERS = priorPeers
 
 const unpaid = await effectFromEvent(event('checkout.session.completed', {
   mode: 'subscription',

@@ -81,6 +81,12 @@ export async function handleStaffCamera(
       const cameraId = url.searchParams.get('cameraId') ?? ''
       const userId = url.searchParams.get('userId') ?? ''
       if (!UUID.test(cameraId) || !UUID.test(userId)) throw new ApiError(400, 'camera is invalid')
+      // A still is another household's camera. Staff may look at one only while
+      // an operator-visible preservation hold for video is open on that account,
+      // and only for an account that accepted the camera terms.
+      const held = await store.openHoldCategories(userId)
+      if (!held.includes('video')) throw new ApiError(403, 'a video hold is required to read a still')
+      if (!(await store.consentFor(userId)).accepted) throw new ApiError(403, 'the account has not accepted the camera terms')
       const camera = (await store.cameras(userId, null)).find((item) => item.id === cameraId)
       if (!camera) throw new ApiError(404, 'camera not found')
       const still = await store.stillBytes(userId, cameraId)

@@ -91,6 +91,20 @@ An export is opened by a spreadsheet, and a radio name, a site name, or a device
 
 A critical alert is delivered to a destination the owner configured. The service refuses a destination that is not a public `https` name, so a saved webhook cannot reach loopback, a private network, or a cloud metadata address, and it does not follow a redirect. A server error reaches the client as `request failed`; the detail is written to the server log only. When mail is not configured, the sign-in message is logged without its body, so a single-use token stays out of the log.
 
+The app's content security policy is set by the signed-in shell's own route (`site/lib/observer-app.ts`, `site/lib/appCsp.ts`) and by the public proxy (`scripts/render-start.mjs`), not by a Next header rule: a header rule replaces a route header of the same name. The marketing pages take `upgrade-insecure-requests` from the proxy.
+
+## Sealed records
+
+A sealed value names the row it belongs to. `server/src/crypto.ts` writes a version byte and uses that purpose as additional authenticated data, so a ciphertext moved to another camera, clip, plate, or alert destination does not open under the wrong row. Camera records, stills, clips, plate reads, destination targets, and destination secrets are sealed this way. A value written before the version byte still opens the old way, and the reader falls back to that only when the bound open fails, which is how a legacy payload that begins with the version byte by chance is still read. A table that is not yet bound keeps its old format and is protected on the next write.
+
+A session keeps the address it started on as an HMAC index (`sessions.ip_hmac`), never as text. A row that still holds the address as text is converted when a request from that address matches, and the text is cleared. The address is compared, not displayed.
+
+A staff account may read another account's camera still only while an operator-visible preservation hold for video is open on that account and that account has accepted the camera terms. Each read is written to `aim_audits`.
+
+A sign-in link that arrives on an app that is already signed in asks before it replaces that session, so a link cannot quietly sign the app into another account.
+
+A forwarded address is trusted only when the request arrived from the app's own proxy: `TRUST_PROXY=1` together with a loopback peer, or a peer named in `TRUST_PROXY_PEERS`. The header is read from its right end, and an unusable value falls back to the socket address.
+
 ## M1. Sweep clock
 
 **Category.** Signal intelligence.

@@ -23,6 +23,11 @@ export interface FindingNotice {
 
 const KINDS = new Set<DestinationKind>(['slack', 'teams', 'pagerduty', 'generic'])
 
+// A sealed target and secret name their own row, so one destination's
+// ciphertext cannot be moved into another's record and read back.
+const targetPurpose = (id: string) => `destination-target:${id}`
+const secretPurpose = (id: string) => `destination-secret:${id}`
+
 export function destinationBody(kind: DestinationKind, target: string, secret: string, notice: FindingNotice): { url: string; body: string; headers: Record<string, string> } {
   const text = `${notice.site}: ${notice.detail}`
   if (kind === 'pagerduty') {
@@ -130,8 +135,8 @@ export async function readDestinations(db: Db, orgId: string): Promise<StoredDes
   )
   return result.rows.flatMap((row) => {
     try {
-      const target = decryptJson<string>(row.payload, row.nonce)
-      const secret = decryptJson<string>(row.secret_payload, row.secret_nonce)
+      const target = decryptJson<string>(row.payload, row.nonce, targetPurpose(row.destination_id))
+      const secret = decryptJson<string>(row.secret_payload, row.secret_nonce, secretPurpose(row.destination_id))
       if (typeof target !== 'string' || typeof secret !== 'string') return []
       return [{ id: row.destination_id, kind: row.kind, target, secret }]
     } catch {
@@ -145,9 +150,9 @@ export async function addDestination(db: Db, orgId: string, kind: string, target
   const trimmed = target.trim()
   if (!httpsTarget(kind as DestinationKind, trimmed)) throw new ApiError(400, 'destination must be an https url')
   const secret = randomBytes(24).toString('base64url')
-  const sealedTarget = encryptJson(trimmed)
-  const sealedSecret = encryptJson(secret)
   const id = randomUUID()
+  const sealedTarget = encryptJson(trimmed, targetPurpose(id))
+  const sealedSecret = encryptJson(secret, secretPurpose(id))
   await db.query(
     `INSERT INTO alert_destinations (destination_id, org_id, kind, payload, nonce, secret_payload, secret_nonce)
      VALUES ($1, $2, $3, $4, $5, $6, $7)`,

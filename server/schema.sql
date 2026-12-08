@@ -280,6 +280,9 @@ CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user_id, created_at DESC);
 
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS paused_at timestamptz;
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS pause_beat integer;
+-- The address a session started on is kept as an HMAC index, never as text.
+-- Older rows still carry `ip`; a matching request converts the row.
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS ip_hmac bytea;
 
 ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_payload bytea;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_nonce bytea;
