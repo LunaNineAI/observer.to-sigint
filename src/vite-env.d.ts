@@ -107,6 +107,9 @@ interface MacCameraBridge {
 interface Window {
   wifiMapping?: {
     platform?: string
+    app?: {
+      started(): Promise<{ startedAt: number }>
+    }
     wardrive: MacWardriveBridge
     security?: MacSecurityBridge
     remoteAccess?: RemoteAccessBridge

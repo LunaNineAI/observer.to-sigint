@@ -1,16 +1,32 @@
 import { useEffect, useState } from 'react'
+import { pageStartedAt, runningLabel, runningSince } from './running'
 import { applyTheme, readTheme, type ThemeName } from './theme'
 
 function HeaderClock() {
   const [now, setNow] = useState(() => new Date())
+  const [startedAt, setStartedAt] = useState(pageStartedAt)
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 1000)
-    return () => window.clearInterval(timer)
+    let stop = false
+    void window.wifiMapping?.app?.started()?.then((value) => {
+      if (stop) return
+      setStartedAt(runningSince(Date.now(), value?.startedAt, pageStartedAt))
+    }).catch(() => undefined)
+    return () => {
+      stop = true
+      window.clearInterval(timer)
+    }
   }, [])
+  const label = runningLabel(now.getTime() - startedAt)
   return (
-    <time className="header-clock" dateTime={now.toISOString()} aria-label="Current time">
-      {now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
-    </time>
+    <span className="header-clocks">
+      <time className="header-clock" dateTime={now.toISOString()} aria-label="Current time">
+        {now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
+      </time>
+      <span className="header-uptime" role="timer" aria-label={`App running time, up ${label}`}>
+        up {label}
+      </span>
+    </span>
   )
 }
 

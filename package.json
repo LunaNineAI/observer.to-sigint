@@ -12,7 +12,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "server": "npm run dev --prefix server",
-    "test": "server/node_modules/.bin/tsx electron/liveWindow.test.ts && server/node_modules/.bin/tsx electron/linuxRadio.test.ts && npm test --prefix server",
+    "test": "server/node_modules/.bin/tsx src/running.test.ts && server/node_modules/.bin/tsx electron/liveWindow.test.ts && server/node_modules/.bin/tsx electron/linuxRadio.test.ts && npm test --prefix server",
     "setup": "bash scripts/dev-certs.sh",
     "cap:sync": "npm run build && npx cap sync android",
     "start": "node scripts/render-start.mjs",

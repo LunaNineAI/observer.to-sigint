@@ -2,6 +2,14 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 
 contextBridge.exposeInMainWorld('wifiMapping', {
   platform: process.platform,
+  app: {
+    started: async (): Promise<{ startedAt: number }> => {
+      const value: unknown = await ipcRenderer.invoke('app:started')
+      if (!value || typeof value !== 'object' || !('startedAt' in value)) return { startedAt: Number.NaN }
+      const startedAt = (value as { startedAt?: unknown }).startedAt
+      return { startedAt: typeof startedAt === 'number' && Number.isFinite(startedAt) ? startedAt : Number.NaN }
+    },
+  },
   session: {
     set: (options: { token: string }) => ipcRenderer.invoke('session:set', options),
   },

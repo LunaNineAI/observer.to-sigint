@@ -195,7 +195,15 @@ header .actions {
   flex: none;
 }
 
-.header-clock {
+.header-clocks {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex: none;
+}
+
+.header-clock,
+.header-uptime {
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -422,7 +430,9 @@ main.observer .eyebrow {
 main.observer .account-bar,
 main.observer header .actions,
 main.observer .theme-select,
-main.observer .header-clock {
+main.observer .header-clocks,
+main.observer .header-clock,
+main.observer .header-uptime {
   gap: 6px;
   font-size: 13px;
 }

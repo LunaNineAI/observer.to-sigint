@@ -29,6 +29,7 @@ import { listen } from './server'
 import { parseSensor, serializeSensor, type SensorPrefs } from './sensorFile.js'
 
 const require = createRequire(__filename)
+const appStartedAt = Date.now()
 const CLOUD_API = 'https://observer.to'
 const LOCAL_API = 'https://127.0.0.1:9453'
 const RETIRED_MAC_FILES = [
@@ -1152,6 +1153,7 @@ function deliverAuth(raw: string): void {
 
 function registerIpc(): void {
   ipcMain.handle('app:log-recent', () => recentAppLog())
+  ipcMain.handle('app:started', () => ({ startedAt: appStartedAt }))
   discardRetiredMacFiles()
   const remoteAccess = createRemoteAccess(() => app.getPath('userData'))
   releaseHostBlock = () => remoteAccess.release()
