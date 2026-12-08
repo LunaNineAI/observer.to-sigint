@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { sourceHref } from "../../lib/source";
+import { BrandMark } from "../Brand";
 
 const macDownloadHref = "/release/Observer.to.dmg";
 const linuxAmd64Href = "/release/Observer.to_amd64.deb";
@@ -23,10 +24,9 @@ export default function CompliancePage() {
     <main>
       <header>
         <div>
-          <a className="brand lockup" href="/">
-            <img src="/brand/lockup.png" alt="Observer.to" width={180} height={180} />
+          <a className="brand hero-mark" href="/" aria-label="Observer.to">
+            <BrandMark size={96} />
           </a>
-          <p className="eyebrow">Quarterly rogue access point evidence</p>
           <h1>Know if someone planted an access point in your office.</h1>
         </div>
         <div className="header-actions">

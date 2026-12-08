@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { sourceHref } from "../lib/source";
+import { BrandMark } from "./Brand";
 
+const assessmentHref = "https://tidycal.com/team/observer/virtual-home-security-assessment";
 const macDownloadHref = "/release/Observer.to.dmg";
 const linuxAmd64Href = "/release/Observer.to_amd64.deb";
 const linuxArm64Href = "/release/Observer.to_arm64.deb";
@@ -11,81 +14,167 @@ export const metadata: Metadata = {
     "Home defense for a place you are responsible for. Observer.to records public wireless signals, reads Wi-Fi motion, tightens this Mac, and logs scans of decoy ports on a network you own.",
 };
 
+const valueProps = [
+  {
+    title: "Signals at the place",
+    copy: "Record public Wi-Fi beacons, Bluetooth advertisements, and this device’s GPS. Compare what the radio hears with the access points you expect.",
+    icon: (
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M4 12a8 8 0 0 1 16 0M7 12a5 5 0 0 1 10 0M10 12a2 2 0 0 1 4 0" />
+      </svg>
+    ),
+  },
+  {
+    title: "Motion and decoys",
+    copy: "Read motion from repeated signal strength or a node you allow. Log scans of decoy ports on a network you own.",
+    icon: (
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M3 12h4l2-5 4 10 2-5h6" />
+      </svg>
+    ),
+  },
+  {
+    title: "This Mac",
+    copy: "Apply the security checklist on the Mac where Observer is installed. The report stays on that Mac.",
+    icon: (
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="3" y="4" width="18" height="12" rx="2" />
+        <path d="M8 20h8" />
+      </svg>
+    ),
+  },
+];
+
 const steps = [
-  "Download the Mac app or the Linux app and sign in with a magic link and an authenticator code.",
-  "Name the place you are responsible for and list the access points you expect to find there.",
-  "Walk it. Observer.to records public Wi-Fi beacons, public Bluetooth advertisements, and its own GPS, then diffs them against that list.",
-  "On a network you own, turn on the decoy watch. On this Mac, apply the security checklist.",
-  "Review the log. A serious decoy scan can notify this Mac while the app is open. Pro also emails a critical finding and a weekly review.",
+  "Download the Mac or Linux app, then sign in with a magic link and an authenticator code.",
+  "Name the place you are responsible for and list the access points you expect there.",
+  "Walk it. Observer records public beacons, advertisements, and its own GPS, then compares them with that list.",
+  "On a network you own, turn on the decoy watch. On a Mac, apply the security checklist.",
+  "Review the log. A serious decoy scan can notify this Mac while the app is open.",
+];
+
+const plans = [
+  {
+    name: "Free",
+    price: "Free",
+    interval: "The Mac and Linux apps",
+    features: [
+      "Signal walks, map, log, and sites",
+      "Motion from the built-in radio",
+      "Security checklist on a Mac",
+      "Decoy log and local notice",
+    ],
+  },
+  {
+    name: "Pro",
+    price: "$35",
+    interval: "per month",
+    features: [
+      "Weekly and critical email",
+      "Questions about your own records",
+      "Slack, Teams, PagerDuty, webhook, and read API",
+      "PCI evidence PDF, Markdown report, and shared roles",
+    ],
+  },
+];
+
+const boundaries = [
+  {
+    area: "Signals",
+    does: "Records public Wi-Fi beacons, public Bluetooth advertisements, and its own GPS.",
+    doesNot: "Does not capture packets, join another network, transmit, jam, spoof, or follow a person from a hardware address.",
+  },
+  {
+    area: "Bluetooth",
+    does: "Reports presence and signal strength.",
+    doesNot: "Does not treat a rotating address as a stable identity.",
+  },
+  {
+    area: "Motion",
+    does: "Labels approach, recession, or travel. Room presence needs a node you allow.",
+    doesNot: "Does not name a person. Confidence stays at medium or below.",
+  },
+  {
+    area: "Decoy ports",
+    does: "Runs only on a claimed network you own.",
+    doesNot: "Does not investigate a person or clean the machine.",
+  },
+  {
+    area: "This Mac",
+    does: "Applies the listed security switches and leaves stricter settings alone.",
+    doesNot: "Does not change FileVault or System Integrity Protection. The report is not uploaded.",
+  },
+  {
+    area: "Account",
+    does: "Keeps search and questions inside the signed-in workspace.",
+    doesNot: "Does not capture cellular subscriber identity or traffic. There is no Windows app.",
+  },
 ];
 
 export default function Page() {
   return (
-    <main>
-      <header>
-        <div>
-          <a className="brand lockup" href="/">
-            <img src="/brand/lockup.png" alt="Observer.to" width={180} height={180} />
-          </a>
-          <p className="eyebrow">Home defense</p>
-          <h1>Home defense with public wireless signals.</h1>
+    <main className="landing">
+      <header className="hero">
+        <div className="hero-heading">
+          <Link className="brand hero-mark" href="/" aria-label="Observer.to">
+            <BrandMark size={96} />
+          </Link>
+          <h1>Your security posture at home may be weaker than you think.</h1>
         </div>
-        <div className="header-actions">
-          <a className="button" href="/app">Sign in</a>
-          <a className="button" href="/app?demo=1">Try demo</a>
-          <a className="button" href={macDownloadHref}>Download for Mac</a>
-          <a className="button" href={linuxAmd64Href}>Download for Linux (amd64)</a>
-          <a className="button" href={linuxArm64Href}>Download for Linux (arm64)</a>
-          <a className="button" href={sourceHref}>Source on GitHub</a>
+        <p className="hero-sub">
+          Total Security means Physical + Cybersec + Opsec. We diagnose what’s missing and give actionable next steps for you to get peace of mind.
+        </p>
+        <div className="hero-actions">
+          <a
+            className="button"
+            href={assessmentHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Book a virtual home security assessment (opens tidycal.com in a new tab)"
+          >
+            Book your evaluation + next steps now!
+          </a>
+          <a className="button ghost" href="#about-observer">
+            Download Observer for your machine
+          </a>
         </div>
       </header>
 
-      <p className="lede">
-        Observer.to is a Mac app for a household, and for a local shop or office that household looks after. At a place you are responsible for, it records public wireless signals, reads motion, tightens the settings on this Mac, and logs scans of decoy ports on a network you own. A serious scan of those decoys is filed and can notify this Mac. Once a node you allow is in a room, movement there outside the hours you saved can notify this Mac too. The notice and the log are what you take to someone who can help.
-      </p>
-
-      <section id="signals" aria-labelledby="signals-heading">
-        <h2 id="signals-heading">Signals at the place</h2>
-        <p>
-          The Mac app records public Wi-Fi beacons, public Bluetooth advertisements, and its own GPS. The Linux app records the same public beacons and advertisements, and a gpsd fix on this computer. It does not apply the Mac security checklist. You name the place and list the access points you expect. A walk diffs what the radio hears against that list: a new name, a claimed name on a different radio, a channel move, or an open network.
-        </p>
-        <p>
-          It records public beacons from the built-in radio. It does not capture packets, join a network that is not yours, or follow a person from a hardware address. <a href="/app?demo=1">Open the demo</a>. The demo is a sample walk. Nothing there is saved.
-        </p>
-      </section>
-
-      <section id="motion" aria-labelledby="motion-heading">
-        <h2 id="motion-heading">Wi-Fi motion</h2>
-        <p>Two readings, from two different sensors.</p>
-        <ul>
-          <li>From the built-in Mac radio, repeated signal strength can show a radio approaching, receding, or traveling. The label stays coarse.</li>
-          <li>Room presence needs a node you allow. That node sends channel measurements to the Mac. You save the hours the place is normally still. Outside those hours, while the Mac app is open and the Mac is at the site, a rise from still to moving in that room sends one notice. A pet-class rise does not. The notice names the room and the time. It does not name a person, and the confidence stays at medium or below.</li>
+      <section className="landing-section about-observer" id="about-observer" aria-labelledby="about-heading">
+        <h2 id="about-heading">About Observer.to</h2>
+        <div className="about-copy">
+          <p>
+            Observer.to is a Mac app for a household, and for a local shop or office that household looks after.
+          </p>
+          <p>
+            At a place you are responsible for, it records public wireless signals, reads motion, tightens the settings on this Mac, and logs scans of decoy ports on a network you own.
+          </p>
+          <p>
+            A serious scan of those decoys is filed and can notify this Mac. Once a node you allow is in a room, movement there outside the hours you saved can notify this Mac too. The notice and the log are what you take to someone who can help.
+          </p>
+        </div>
+        <ul className="download-links" role="list" aria-label="Downloads">
+          <li><a className="button ghost" href={macDownloadHref}>Download for Mac</a></li>
+          <li><a className="button ghost" href={linuxAmd64Href}>Download for Linux (amd64)</a></li>
+          <li><a className="button ghost" href={linuxArm64Href}>Download for Linux (arm64)</a></li>
         </ul>
-        <p>The laptop alone does not watch the hallway. The room alarm needs that node. The Mac only listens.</p>
       </section>
 
-      <section id="this-mac" aria-labelledby="mac-heading">
-        <h2 id="mac-heading">This Mac</h2>
-        <p>
-          Apply secure settings tightens the listed switches on the Mac where Observer is installed: the application firewall, stealth mode, Gatekeeper, the screen lock, the guest account, Remote Login, and the rest of that checklist. A setting that is already stricter is left alone. Wi-Fi and Bluetooth stay on.
-        </p>
-        <p>
-          FileVault and System Integrity Protection are shown. The button does not turn them on or off. The reading stays on the Mac. It is not uploaded.
-        </p>
+      <section className="landing-section" aria-labelledby="value-heading">
+        <h2 id="value-heading">What you get</h2>
+        <div className="value-grid">
+          {valueProps.map((item) => (
+            <article className="value-card" key={item.title}>
+              {item.icon}
+              <h3>{item.title}</h3>
+              <p>{item.copy}</p>
+            </article>
+          ))}
+        </div>
       </section>
 
-      <section id="decoys" aria-labelledby="decoys-heading">
-        <h2 id="decoys-heading">Decoy ports</h2>
-        <p>
-          On a network you own and have claimed for the site, you can turn on a decoy watch. A serious scan is filed. While the app is open, this Mac can notify you. On Pro, a critical finding is also emailed, and you get a weekly review.
-        </p>
-        <p>
-          The notice and the log are what you hand to someone who can help. Observer.to does not investigate a person and does not clean the machine.
-        </p>
-      </section>
-
-      <section id="how-it-works" aria-labelledby="how-heading">
-        <h2 id="how-heading">How you use it</h2>
+      <section className="landing-section" aria-labelledby="steps-heading">
+        <h2 id="steps-heading">How you use it</h2>
         <ol className="steps">
           {steps.map((step, index) => (
             <li key={step}>
@@ -96,80 +185,91 @@ export default function Page() {
         </ol>
       </section>
 
-      <section id="shop" aria-labelledby="shop-heading">
-        <h2 id="shop-heading">A shop or office you look after</h2>
-        <p>
-          The same walk is the quarterly check for a shop or office you are responsible for. That duty still applies when the place does not run its own Wi-Fi: an access point that should not be there is still unauthorized.
-        </p>
-        <p>
-          <a href="/compliance">Quarterly rogue access point evidence</a>
-        </p>
-        <p className="note">
-          <a href="/pci-dss-11-2-1">PCI DSS 11.2.1 wireless scanning</a>
-          {" · "}
-          <a href="/rogue-access-points">Detect rogue access points legally</a>
+      <section className="landing-section" aria-labelledby="plans-heading">
+        <h2 id="plans-heading">Plans</h2>
+        <div className="plan-grid">
+          {plans.map((plan, index) => (
+            <article className={index === 0 ? "plan-card" : "plan-card banded"} key={plan.name}>
+              <span className="plan-chip">{plan.name}</span>
+              <h3>{plan.name}</h3>
+              <p className="plan-price">{plan.price}</p>
+              <p className="plan-interval">{plan.interval}</p>
+              <ul className="plan-features">
+                {plan.features.map((feature) => <li key={feature}>{feature}</li>)}
+              </ul>
+            </article>
+          ))}
+        </div>
+        <p className="section-note">
+          Pro includes three viewers. Each extra viewer is $10 per month. Each operator is $25 per month. The owner can operate without an operator seat.
         </p>
       </section>
 
-      <section className="price" aria-label="Plans">
-        <article id="download">
-          <h2>Free</h2>
-          <p>The Mac app and the Linux app, sign-in, drives, the map, the log, sites, and the on-screen Changes review. That covers the signal walk, motion, the security checklist on a Mac, and the decoy log. A serious decoy scan can notify this computer while the app is open.</p>
-          <a className="button" href={macDownloadHref}>Download for Mac</a>
-          <a className="button" href={linuxAmd64Href}>Download for Linux (amd64)</a>
-          <a className="button" href={linuxArm64Href}>Download for Linux (arm64)</a>
-        </article>
-        <article id="subscribe">
-          <h2>Pro, $35 per month</h2>
-          <p>Weekly and critical email, so a serious finding reaches you when you are away from the Mac. Questions about your own records, Slack, Teams, PagerDuty, a signed webhook, and a read API. The PCI evidence PDF and the Markdown site report. Shared sites, owner, operator, and viewer roles, and client workspaces. Three viewers are included. Each extra viewer is $10 per month. Each operator is $25 per month. The owner can operate without an operator seat.</p>
-          <a className="button" href="/app">Subscribe</a>
-        </article>
+      <section className="landing-section" aria-labelledby="boundaries-heading">
+        <h2 id="boundaries-heading">What it does and does not do</h2>
+        <div className="table-wrap">
+          <table className="proof-table">
+            <thead>
+              <tr>
+                <th scope="col">Area</th>
+                <th scope="col">Observer does</th>
+                <th scope="col">Observer does not</th>
+              </tr>
+            </thead>
+            <tbody>
+              {boundaries.map((row) => (
+                <tr key={row.area}>
+                  <th scope="row">{row.area}</th>
+                  <td>{row.does}</td>
+                  <td>{row.doesNot}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </section>
 
-      <section id="limits" aria-labelledby="limits-heading">
-        <h2 id="limits-heading">What it will not do</h2>
-        <h3>Signals</h3>
-        <ul>
-          <li>It records public beacons from the built-in Mac radio. It does not capture packets.</li>
-          <li>macOS randomizes Bluetooth addresses. A Bluetooth result is presence, not a stable device identity.</li>
-          <li>It does not intercept protected Wi-Fi, active Bluetooth connections, or cellular calls and messages, and it does not capture subscriber identities such as IMSI or TMSI.</li>
-          <li>It does not transmit, jam, or spoof.</li>
-          <li>It does not track a person from a hardware address.</li>
-        </ul>
-        <h3>Wi-Fi motion</h3>
-        <ul>
-          <li>Room motion needs a node you allow. The Mac listens. It does not name a person. A pet-class rise does not alert. Confidence stays at medium or below.</li>
-        </ul>
-        <h3>Decoy ports</h3>
-        <ul>
-          <li>Decoys run only on a claimed network you own.</li>
-        </ul>
-        <h3>This Mac</h3>
-        <ul>
-          <li>The security checklist stays on this Mac. It is not uploaded. The button does not change FileVault or System Integrity Protection.</li>
-        </ul>
-        <h3>Account</h3>
-        <ul>
-          <li>Search and questions stay inside the workspace you are signed into.</li>
-          <li>Sign in with your email. The first time, you accept the Terms of Service and the Privacy Policy and confirm you are 18 or older.</li>
-        </ul>
-        <h3>Who it is for</h3>
-        <ul>
-          <li>Observer.to is for a household, and for a local shop or office that household is responsible for.</li>
-          <li>There is no Windows app. We choose not to support Windows because of its inherent security flaws. The scanner is the Mac app and the Linux app. An Android phone can still scan. The checklist is on the Mac. The decoy watch runs in the Mac app and the Linux app.</li>
-        </ul>
-      </section>
-      <p className="note">
-        <a href="/compliance">Quarterly evidence</a>
-        {" · "}
-        <a href="/about">About</a>
-        {" · "}
-        <a href="/source">Source</a>
-        {" · "}
-        <a href="/terms">Terms of Service</a>
-        {" · "}
-        <a href="/privacy">Privacy Policy</a>
-      </p>
+      <footer className="landing-footer">
+        <div className="footer-brand">
+          <Link className="brand" href="/">
+            <BrandMark />
+            Observer.to
+          </Link>
+          <p>Home defense for a place you are responsible for.</p>
+        </div>
+        <div className="footer-columns">
+          <div>
+            <h3>Product</h3>
+            <ul>
+              <li><a href="/compliance">Quarterly evidence</a></li>
+              <li><a href="/pci-dss-11-2-1">PCI DSS 11.2.1</a></li>
+              <li><a href="/rogue-access-points">Rogue access points</a></li>
+            </ul>
+          </div>
+          <div>
+            <h3>Account</h3>
+            <ul>
+              <li><Link href="/app">Sign in</Link></li>
+              <li><Link href="/app?demo=1">Try the demo</Link></li>
+            </ul>
+          </div>
+          <div>
+            <h3>Company</h3>
+            <ul>
+              <li><a href="/about">About</a></li>
+              <li><a href={sourceHref}>Open-source repository</a></li>
+            </ul>
+          </div>
+          <div>
+            <h3>Legal</h3>
+            <ul>
+              <li><a href="/terms">Terms of Service</a></li>
+              <li><a href="/privacy">Privacy Policy</a></li>
+            </ul>
+          </div>
+        </div>
+        <p className="footer-legal">Observer.to is open source under Apache 2.0. There is no Windows app. It records public wireless signals and this device’s own position.</p>
+      </footer>
     </main>
   );
 }

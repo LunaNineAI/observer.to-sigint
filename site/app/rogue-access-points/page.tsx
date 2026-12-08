@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { BrandMark } from "../Brand";
 
 export const metadata: Metadata = {
   title: "Detect rogue access points legally",
@@ -11,13 +12,12 @@ export default function RoguePage() {
     <main>
       <p className="note">
         <a className="brand" href="/">
-          <img src="/brand/mark.png" alt="" width={28} height={28} />
+          <BrandMark />
           Observer.to
         </a>
       </p>
       <header>
         <div>
-          <p className="eyebrow">A place you are responsible for</p>
           <h1>Detect rogue access points legally</h1>
         </div>
       </header>

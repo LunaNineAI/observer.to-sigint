@@ -1,6 +1,13 @@
 import type { Metadata } from "next";
 import Script from "next/script";
 import { marketingConfigSource } from "../lib/umami";
+import ThemeToggle from "./ThemeToggle";
+import { themeKey } from "./theme";
+import "@fontsource/aileron/400.css";
+import "@fontsource/aileron/600.css";
+import "@fontsource/aileron/700.css";
+import "@fontsource/ibm-plex-mono/400.css";
+import "@fontsource/ibm-plex-mono/500.css";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -20,13 +27,40 @@ export const metadata: Metadata = {
   },
 };
 
+const themeInit = `(() => {
+  try {
+    const saved = window.localStorage.getItem(${JSON.stringify(themeKey)});
+    const theme = saved === "light" || saved === "dark"
+      ? saved
+      : window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    document.documentElement.dataset.theme = theme;
+  } catch {
+    document.documentElement.dataset.theme = "light";
+  }
+})();`;
+
 export default function RootLayout({ children }: LayoutProps<"/">) {
   const host = process.env.NEXT_PUBLIC_UMAMI_HOST ?? "";
   const websiteId = process.env.NEXT_PUBLIC_UMAMI_WEBSITE_ID ?? "";
   const tracker = host !== "" && websiteId !== "";
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        <link
+          rel="preload"
+          href="/fonts/geist/Geist-Variable.woff2"
+          as="font"
+          type="font/woff2"
+          crossOrigin="anonymous"
+        />
+      </head>
       <body>
+        <Script id="theme-init" strategy="beforeInteractive">
+          {themeInit}
+        </Script>
+        <div className="theme-bar">
+          <ThemeToggle />
+        </div>
         {children}
         {tracker && (
           <>

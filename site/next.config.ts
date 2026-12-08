@@ -10,15 +10,18 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   async headers() {
-    return [
-      {
-        source: "/:path*",
-        headers: [
-          { key: "Strict-Transport-Security", value: "max-age=15552000; includeSubDomains" },
-          { key: "Content-Security-Policy", value: "upgrade-insecure-requests" },
-        ],
-      },
+    const runtime = process.env.NODE_ENV;
+    if (runtime !== "development" && runtime !== "production") {
+      throw new Error("Next.js requires NODE_ENV to be development or production");
+    }
+
+    const headers = [
+      { key: "Strict-Transport-Security", value: "max-age=15552000; includeSubDomains" },
     ];
+    if (runtime === "production") {
+      headers.push({ key: "Content-Security-Policy", value: "upgrade-insecure-requests" });
+    }
+    return [{ source: "/:path*", headers }];
   },
 };
 

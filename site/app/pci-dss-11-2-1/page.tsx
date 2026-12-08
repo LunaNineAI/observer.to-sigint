@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { BrandMark } from "../Brand";
 
 export const metadata: Metadata = {
   title: "PCI DSS 11.2.1 wireless scanning",
@@ -11,13 +12,12 @@ export default function PciPage() {
     <main>
       <p className="note">
         <a className="brand" href="/">
-          <img src="/brand/mark.png" alt="" width={28} height={28} />
+          <BrandMark />
           Observer.to
         </a>
       </p>
       <header>
         <div>
-          <p className="eyebrow">PCI DSS 11.2.1</p>
           <h1>Wireless scanning for a place you are responsible for</h1>
         </div>
       </header>

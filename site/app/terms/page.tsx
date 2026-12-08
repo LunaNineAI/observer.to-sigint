@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { BrandMark } from "../Brand";
 
 export default function TermsPage() {
   const text = readFileSync(path.join(process.cwd(), "..", "legal", "terms.md"), "utf8");
@@ -7,7 +8,7 @@ export default function TermsPage() {
     <main>
       <p className="note">
         <a className="brand" href="/">
-          <img src="/brand/mark.png" alt="" width={28} height={28} />
+          <BrandMark />
           Observer.to
         </a>
         {" · "}

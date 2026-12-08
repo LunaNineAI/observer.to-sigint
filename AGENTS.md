@@ -1,5 +1,9 @@
 Always bump the version at the end of a run. @bump_app_version.md
 
+## Copy rules
+
+- Do not add eyebrow text. This includes small uppercase kickers, status pills, category labels, and short contextual lines above a heading, section, or CTA. Put required context in the heading, body copy, or action label. Remove existing eyebrow text when touching that surface. This rule does not apply to security, legal, or safety qualifiers.
+
 Update the @CAPABILITY-MAP.md file to keep the codebase and file in sync.
 
 Update the @spec.md file to keep the codebase and the file in sync.

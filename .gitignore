@@ -27,3 +27,6 @@ render.yaml
 *.mobileprovision
 google-services.json
 GoogleService-Info.plist
+/landing-style.md
+/landing-light-colors.md
+/landing-page-style.md

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { BrandMark } from "../Brand";
 
 export const metadata: Metadata = {
   title: "About Observer.to",
@@ -11,13 +12,12 @@ export default function AboutPage() {
     <main>
       <p className="note">
         <a className="brand" href="/">
-          <img src="/brand/mark.png" alt="" width={28} height={28} />
+          <BrandMark />
           Observer.to
         </a>
       </p>
       <header>
         <div>
-          <p className="eyebrow">Who we work with</p>
           <h1>A household, and a place that household looks after</h1>
         </div>
       </header>

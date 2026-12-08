@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { licenseHref, readmeHref, sourceHref } from "../../lib/source";
+import { BrandMark } from "../Brand";
 
 export const metadata: Metadata = {
   title: "Source",
@@ -12,13 +13,12 @@ export default function SourcePage() {
     <main>
       <p className="note">
         <a className="brand" href="/">
-          <img src="/brand/mark.png" alt="" width={28} height={28} />
+          <BrandMark />
           Observer.to
         </a>
       </p>
       <header>
         <div>
-          <p className="eyebrow">Open source</p>
           <h1>The software is public</h1>
         </div>
       </header>
