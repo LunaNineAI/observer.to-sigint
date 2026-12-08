@@ -464,10 +464,10 @@ class WardrivePlugin : Plugin() {
     }
 
     private fun launch(call: PluginCall) {
-        val apiUrl = call.getString("apiUrl")
+        val apiUrl = ApiOrigin.trusted(call.getString("apiUrl"))
         val token = call.getString("token")
-        if (apiUrl.isNullOrBlank() || !apiUrl.startsWith("https://")) {
-            call.reject("apiUrl must be https")
+        if (apiUrl == null) {
+            call.reject("apiUrl must be the Observer.to service")
             return
         }
         val saved = DriveCredentials(context).read()

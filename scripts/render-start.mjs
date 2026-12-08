@@ -302,6 +302,25 @@ function stripIdentity(headers) {
   return outgoing
 }
 
+// The app shell must run under a real policy: the session token lives in
+// localStorage, so script execution is account takeover. Keep this in sync
+// with site/lib/observer-app.ts and electron/server.ts.
+const APP_CSP = [
+  "default-src 'self'",
+  "script-src 'self' https://analytics.observer.to",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self' data:",
+  "connect-src 'self' https://basemap.nationalmap.gov https://services.arcgisonline.com https://analytics.observer.to",
+  "media-src 'self' blob:",
+  "worker-src 'self' blob:",
+  "manifest-src 'self'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'self'",
+  "frame-ancestors 'self'",
+].join('; ')
+
 function handleRequest(req, res) {
   if (forwardedProto(req) === 'http') {
     const host = header(req, 'x-forwarded-host') || header(req, 'host') || 'observer.to'
@@ -348,7 +367,13 @@ function handleRequest(req, res) {
     const status = response.statusCode || 502
     noteMissing(req, status)
     const outgoing = stripIdentity(response.headers)
-    if (!outgoing['content-security-policy']) outgoing['content-security-policy'] = 'upgrade-insecure-requests'
+    const appPath = url.pathname === '/app' || url.pathname.startsWith('/app/')
+    const authPath = url.pathname === '/auth' || url.pathname.startsWith('/auth/')
+    if (appPath || authPath) {
+      outgoing['content-security-policy'] = APP_CSP
+    } else if (!outgoing['content-security-policy']) {
+      outgoing['content-security-policy'] = 'upgrade-insecure-requests'
+    }
     res.writeHead(status, outgoing)
     response.pipe(res)
   })

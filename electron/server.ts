@@ -2,7 +2,7 @@ import { createReadStream, existsSync, statSync } from 'node:fs'
 import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import type { Agent, RequestOptions } from 'node:https'
-import { extname, join, normalize, resolve } from 'node:path'
+import { extname, join, normalize, resolve, sep } from 'node:path'
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -18,6 +18,23 @@ const TYPES: Record<string, string> = {
   '.webp': 'image/webp',
   '.txt': 'text/plain; charset=utf-8',
 }
+
+// Keep in sync with site/lib/observer-app.ts and scripts/render-start.mjs.
+export const CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "script-src 'self' https://analytics.observer.to",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self' data:",
+  "connect-src 'self' https://basemap.nationalmap.gov https://services.arcgisonline.com https://analytics.observer.to",
+  "media-src 'self' blob:",
+  "worker-src 'self' blob:",
+  "manifest-src 'self'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'self'",
+  "frame-ancestors 'self'",
+].join('; ')
 
 export function listen(rootDir: string, apiOrigin: string, agent: Agent): Promise<{ port: number; close: () => Promise<void> }> {
   const root = resolve(rootDir)
@@ -43,9 +60,16 @@ export function listen(rootDir: string, apiOrigin: string, agent: Agent): Promis
 }
 
 function serve(root: string, pathname: string, res: ServerResponse): void {
-  const decoded = decodeURIComponent(pathname)
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(pathname)
+  } catch {
+    res.writeHead(400)
+    res.end('bad request')
+    return
+  }
   const requested = normalize(join(root, decoded))
-  if (!requested.startsWith(root)) {
+  if (requested !== root && !requested.startsWith(`${root}${sep}`)) {
     res.writeHead(403)
     res.end()
     return
@@ -56,7 +80,14 @@ function serve(root: string, pathname: string, res: ServerResponse): void {
     res.end('not found')
     return
   }
-  res.writeHead(200, { 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream' })
+  const type = TYPES[extname(file)] ?? 'application/octet-stream'
+  const headers: Record<string, string> = {
+    'Content-Type': type,
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+  }
+  if (type.startsWith('text/html')) headers['Content-Security-Policy'] = CONTENT_SECURITY_POLICY
+  res.writeHead(200, headers)
   createReadStream(file).pipe(res)
 }
 

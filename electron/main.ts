@@ -5,8 +5,9 @@ import { Agent } from 'node:https'
 import { hostname } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { request as httpsRequest } from 'node:https'
-import { app, BrowserWindow, ipcMain, nativeImage, Notification, powerSaveBlocker, safeStorage } from 'electron'
+import { app, BrowserWindow, ipcMain, nativeImage, Notification, powerSaveBlocker, safeStorage, shell } from 'electron'
 import { clipOwnerPath } from '../shared/cameras.js'
+import { trustedUploadOrigin } from '../shared/apiOrigin.js'
 import { heardRadios, sweepFromNative } from '../shared/channel.js'
 import { keepSweep, scanPeriodFor } from '../shared/dwell.js'
 import { locationIsFresh } from '../shared/siteScope.js'
@@ -166,13 +167,15 @@ function openTokenBox(tokenBox: string): string {
 function readSensor(): SensorPrefs {
   try {
     const parsed = parseSensor(readFileSync(sensorFile(), 'utf8'))
+    // A saved address is only re-used when it still points at the service.
+    const apiUrl = uploadOriginAllowed(parsed.apiUrl) ?? ''
     if (parsed.legacyToken) {
       const token = openTokenBox(parsed.tokenBox) || (safeStorage.isEncryptionAvailable() ? parsed.legacyToken : '')
-      const prefs = { keep: parsed.keep, apiUrl: parsed.apiUrl, token }
+      const prefs = { keep: parsed.keep, apiUrl, token }
       writeSensor(prefs)
       return prefs
     }
-    return { keep: parsed.keep, apiUrl: parsed.apiUrl, token: openTokenBox(parsed.tokenBox) }
+    return { keep: parsed.keep, apiUrl, token: openTokenBox(parsed.tokenBox) }
   } catch {
     return { keep: false, apiUrl: '', token: '' }
   }
@@ -232,6 +235,15 @@ function uploadToken(): string {
 
 function uploadOrigin(): string {
   return apiUrl.startsWith('https://') ? apiUrl : apiOrigin()
+}
+
+/**
+ * Uploads carry the signed-in bearer token and the whole survey. Only the
+ * configured Observer.to origin may receive them: a renderer that has been
+ * talked into another `https://` host must not redirect the drive.
+ */
+function uploadOriginAllowed(value: string): string | null {
+  return trustedUploadOrigin(value, apiOrigin())
 }
 
 function ownedPending(): Promise<number> {
@@ -338,9 +350,10 @@ async function finishQuit(tokens: string[]): Promise<void> {
 
 function beginDrive(nextUrl: string, nextToken: string): void {
   if (!armedSiteId && !viewerPass) throw new Error('Choose a site before sensing')
-  if (!nextUrl.startsWith('https://')) throw new Error('apiUrl must be https')
+  const trusted = uploadOriginAllowed(nextUrl)
+  if (!trusted) throw new Error('The upload address is not the Observer.to service.')
   if (!scanner) throw new Error('The Wi-Fi scanner is unavailable')
-  apiUrl = nextUrl
+  apiUrl = trusted
   token = nextToken
   authParked = false
   promptedLocationStatus = null
@@ -353,7 +366,7 @@ function beginDrive(nextUrl: string, nextToken: string): void {
   holdAwake(true)
   attachScanner()
   const prefs = readSensor()
-  if (prefs.keep) writeSensor({ keep: true, apiUrl: nextUrl, token: nextToken })
+  if (prefs.keep) writeSensor({ keep: true, apiUrl: trusted, token: nextToken })
 }
 
 function signalScanIdle(): void {
@@ -1266,9 +1279,11 @@ function registerIpc(): void {
       return { keep: false }
     }
     const current = readSensor()
+    const requested = typeof options.apiUrl === 'string' ? uploadOriginAllowed(options.apiUrl) : null
+    if (options.apiUrl && !requested) throw new Error('The upload address is not the Observer.to service.')
     const next = {
       keep: true,
-      apiUrl: options.apiUrl?.startsWith('https://') ? options.apiUrl : current.apiUrl,
+      apiUrl: requested ?? current.apiUrl,
       token: options.token || current.token,
     }
     writeSensor(next)
@@ -1508,6 +1523,15 @@ async function openWindow(): Promise<void> {
     sendToWindow('app:log', entry)
   })
   const page = window
+  const shellOrigin = `http://127.0.0.1:${ui.port}`
+  page.webContents.setWindowOpenHandler(({ url }) => {
+    if (url.startsWith('https://')) void shell.openExternal(url)
+    return { action: 'deny' }
+  })
+  page.webContents.on('will-navigate', (event, url) => {
+    if (url === shellOrigin || url.startsWith(`${shellOrigin}/`)) return
+    event.preventDefault()
+  })
   page.on('closed', () => {
     if (window === page) window = null
   })

@@ -119,7 +119,7 @@ class WardriveService : Service() {
             applySession(intent.getStringExtra(EXTRA_TOKEN) ?: "")
             return START_STICKY
         }
-        apiUrl = textOrSaved(intent?.getStringExtra(EXTRA_API_URL), saved.apiUrl)
+        apiUrl = ApiOrigin.trusted(textOrSaved(intent?.getStringExtra(EXTRA_API_URL), saved.apiUrl)) ?: ""
         token = textOrSaved(intent?.getStringExtra(EXTRA_TOKEN), saved.token)
         accountId = saved.accountId
         recorderAccount = saved.recorderAccount
@@ -150,7 +150,7 @@ class WardriveService : Service() {
     }
 
     private fun restore(saved: DriveCredentials.Saved) {
-        if (apiUrl.isBlank()) apiUrl = saved.apiUrl
+        if (apiUrl.isBlank()) apiUrl = ApiOrigin.trusted(saved.apiUrl) ?: ""
         if (token.isBlank()) token = saved.token
         if (accountId.isBlank()) accountId = saved.accountId
         if (recorderAccount.isBlank()) recorderAccount = saved.recorderAccount

@@ -75,6 +75,14 @@ AES-256 and HMAC-SHA256 are the symmetric algorithms the current NIST and NSA se
 
 WPA3 and LE Secure Connections are elliptic-curve. A Wi-Fi or Bluetooth link this observer hears is not post-quantum, and the product does not describe it as quantum-resistant.
 
+## Renderer and upload boundary
+
+A radio name is chosen by whoever is broadcasting nearby, so it is data and never markup. A map label, a tooltip, and a place line are built as text nodes, and no broadcast name, site name, or device name is handed to a rendering path that parses HTML. The signed-in observer is served with a content security policy that allows script only from its own origin and the configured analytics host, and that refuses objects, framing by another site, and an injected base address. Dev server pages keep their own development policy.
+
+A drive uploads to the service origin the build was configured with. The desktop shell refuses an upload address that is not that origin, refuses a saved address that no longer matches it, and replaces a mismatched saved address instead of using it. The shell also refuses to navigate the window away from its own local origin and opens an outside link in the browser instead of in the window. The signed-in token is sealed with the operating system's safe storage, and it is only ever presented to the configured origin.
+
+The public site publishes `/sitemap.xml` and `/robots.txt`. The sitemap lists the public pages, and both files leave out the signed-in shell, the sign-in step, and the installer downloads.
+
 ## M1. Sweep clock
 
 **Category.** Signal intelligence.

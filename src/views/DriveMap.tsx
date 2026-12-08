@@ -35,6 +35,7 @@ import { useScrollToSearch } from '../searchFocus'
 import { streetTiles, type StreetTiles } from '../tiles'
 import { SITE_FILTER_COLOR, ViewFilterBar } from '../ViewFilterBar'
 import { readMapPref, writeMapCamera, writeMapFilters } from '../viewPrefs'
+import { tooltipText } from '../tooltipText'
 import type { MapState, Mobility, ScenePing } from '../types'
 
 type MapPin = {
@@ -255,7 +256,7 @@ function layoutPins(mapView: L.Map, pins: MapPin[], pickedKey: string | null) {
 }
 
 function attachLabel(marker: L.CircleMarker, text: string, key: string, style: L.CircleMarkerOptions, group: L.LayerGroup): MapPin {
-  marker.bindTooltip(text, {
+  marker.bindTooltip(tooltipText(text), {
     permanent: true,
     direction: 'center',
     className: 'map-label',
@@ -409,7 +410,9 @@ function deviceIsQuiet(
 ): boolean {
   if (!marker) return false
   if (marker.getLatLng().distanceTo(L.latLng(shown.lat, shown.lon)) >= 1) return false
-  if (marker.getTooltip()?.getContent() !== title) return false
+  const content = marker.getTooltip()?.getContent()
+  const shownTitle = typeof content === 'string' ? content : content?.textContent ?? ''
+  if (shownTitle !== title) return false
   if (!showGps) return halo == null
   return halo != null && halo.getRadius() === radiusM
 }
@@ -451,7 +454,7 @@ function syncRadioPins(
     existing.marker.setLatLng([item.lat, item.lon])
     existing.style = item.style
     if (existing.text !== item.text) {
-      existing.marker.setTooltipContent(item.text)
+      existing.marker.setTooltipContent(tooltipText(item.text))
       existing.text = item.text
       const size = estimateLabelSize(item.text)
       existing.width = size.width
@@ -844,7 +847,7 @@ export const DriveMap = memo(function DriveMap({
           fillOpacity: 0.06,
           interactive: false,
         }).addTo(context)
-        circle.bindTooltip(`${item.label}. Approximate area from the walks. Transmit power is unknown.`, { sticky: true })
+        circle.bindTooltip(tooltipText(`${item.label}. Approximate area from the walks. Transmit power is unknown.`), { sticky: true })
       }
     }
     if (building && building.ring.length > 2) {
@@ -1201,7 +1204,7 @@ export const DriveMap = memo(function DriveMap({
           fillColor: SIGNAL_COLORS.gps,
           fillOpacity: 1,
         }).addTo(devices)
-        deviceMark.current.bindTooltip(title, {
+        deviceMark.current.bindTooltip(tooltipText(title), {
           permanent: true,
           direction: 'center',
           className: 'map-label',
@@ -1211,7 +1214,7 @@ export const DriveMap = memo(function DriveMap({
         })
       } else {
         deviceMark.current.setLatLng(here)
-        deviceMark.current.setTooltipContent(title)
+        deviceMark.current.setTooltipContent(tooltipText(title))
       }
       bindPinClick(deviceMark.current, () => setPickedKey('phone'))
       const phonePicked = pickedRef.current === 'phone'
@@ -1403,7 +1406,7 @@ export const DriveMap = memo(function DriveMap({
         color: '#f5d76e',
         fillColor: '#f5d76e',
         fillOpacity: 0.95,
-      }).addTo(group).bindTooltip([row.ssid, row.country, row.region ?? row.state, row.locality ?? row.city, row.postal ?? row.zip].filter(Boolean).join(' '))
+      }).addTo(group).bindTooltip(tooltipText([row.ssid, row.country, row.region ?? row.state, row.locality ?? row.city, row.postal ?? row.zip].filter(Boolean).join(' ')))
     }
     if (spots.length > 0) mapView.fitBounds(L.latLngBounds(spots.map((row) => [row.lat, row.lon])), { maxZoom: 14, padding: [24, 24] })
   }, [results])
@@ -1454,20 +1457,20 @@ export const DriveMap = memo(function DriveMap({
     for (const network of current.wifi) {
       L.circleMarker([place.lat, place.lon], { radius: 5, color: '#3d8bfd', fillOpacity: 0.8 })
         .addTo(group)
-        .bindTooltip([
+        .bindTooltip(tooltipText([
           network.ssid || network.bssid,
           channelLoadText(network),
           radioBusinessLine(network.ssid ? [network.ssid] : [], businesses),
-        ].filter(Boolean).join(' · '))
+        ].filter(Boolean).join(' · ')))
     }
     for (const device of current.bluetooth) {
       L.circleMarker([place.lat, place.lon], { radius: 4, color: '#c9a0dc', fillOpacity: 0.8 })
         .addTo(group)
-        .bindTooltip([
+        .bindTooltip(tooltipText([
           device.name,
           device.address,
           radioBusinessLine(device.name ? [device.name] : [], businesses),
-        ].filter(Boolean).join(' · '))
+        ].filter(Boolean).join(' · ')))
     }
   }, [replay, replayFrame, businesses])
 
