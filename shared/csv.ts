@@ -1,13 +1,7 @@
 import { accessPointByBssid, advertiserByAddress, groupAccessPoints, groupAdvertisers } from './accessPoints.js'
+import { csvCell } from './csvCell.js'
 import { gpsGround, plottedHeight } from './height.js'
 import type { CellRecord, DeviceEnrichment, DeviceRecord, NetworkRecord, Room } from './types.js'
-
-function csvCell(value: string | number | null): string {
-  let text = value == null ? '' : String(value)
-  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`
-  if (/[",\n]/.test(text)) return `"${text.replaceAll('"', '""')}"`
-  return text
-}
 
 const ENRICHMENT_HEADER = [
   'manufacturer',

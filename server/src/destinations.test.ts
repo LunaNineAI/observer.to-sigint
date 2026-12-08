@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHmac } from 'node:crypto'
-import { destinationBody } from './destinations.js'
+import { destinationBody, postDestination, publicHttpsTarget } from './destinations.js'
 import { inviteAllowed, planFromPrice } from '../../shared/plans.js'
 
 const notice = {
@@ -27,6 +27,49 @@ const generic = destinationBody('generic', 'https://example.com/hook', 'secret',
 const signature = createHmac('sha256', 'secret').update(generic.body).digest('hex')
 assert.equal(generic.headers['X-Observer-Signature'], `sha256=${signature}`)
 assert.match(generic.body, /aa:bb:cc:dd:ee:09/)
+
+// A destination is fetched by the server, so it cannot be a way into the host's
+// own network or a redirect chain the target check never saw.
+assert.equal(publicHttpsTarget('https://hooks.slack.com/services/T/B/x'), true)
+assert.equal(publicHttpsTarget('https://example.com/hook'), true)
+assert.equal(publicHttpsTarget('https://[2606:4700::1111]/hook'), true)
+
+for (const blocked of [
+  'http://example.com/hook',
+  'https://localhost/hook',
+  'https://api.localhost/hook',
+  'https://printer.local/hook',
+  'https://127.0.0.1/hook',
+  'https://127.1.2.3/hook',
+  'https://0.0.0.0/hook',
+  'https://10.0.0.5/hook',
+  'https://172.16.4.4/hook',
+  'https://192.168.1.1/hook',
+  'https://100.64.0.1/hook',
+  'https://169.254.169.254/latest/meta-data/',
+  'https://metadata.google.internal/hook',
+  'https://[::1]/hook',
+  'https://2130706433/hook',
+  'https://0x7f000001/hook',
+  'https://017700000001/hook',
+  'https://127.1/hook',
+  'https://[::ffff:7f00:1]/hook',
+  'https://[::ffff:127.0.0.1]/hook',
+  'https://[fd00::1]/hook',
+  'https://[fe80::1]/hook',
+  'https://user:pass@example.com/hook',
+  'not a url',
+]) {
+  assert.equal(publicHttpsTarget(blocked), false, `${blocked} is refused`)
+}
+
+let refused = false
+await postDestination(
+  { id: 'd1', kind: 'generic', target: 'https://169.254.169.254/latest/meta-data/', secret: 's' },
+  notice,
+  async () => new Response('', { status: 200 }),
+).catch(() => { refused = true })
+assert.equal(refused, true, 'a stored private target is not fetched')
 
 assert.equal(inviteAllowed(1, 1), false)
 assert.equal(inviteAllowed(2, 1), true)

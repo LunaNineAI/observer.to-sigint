@@ -1,5 +1,6 @@
 import { groupAccessPoints, groupAdvertisers } from './accessPoints.js'
 import type { LoggedFinding } from './changes.js'
+import { csvCell } from './csvCell.js'
 import { dispositionLabel, dispositionOpen, type Disposition } from './disposition.js'
 import { catalogForensicsMarkdown, catalogSigintRecords } from './forensics.js'
 import { ownedChangeText, type OwnedChange } from './ownedDiff.js'
@@ -229,10 +230,7 @@ function dayKey(iso: string): string {
 }
 
 function csvRow(values: (string | number | null)[]): string {
-  return values.map((value) => {
-    const text = value == null ? '' : String(value)
-    return /[",\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text
-  }).join(',')
+  return values.map((value) => csvCell(value)).join(',')
 }
 
 function claim(path: string, used: Set<string>): string {

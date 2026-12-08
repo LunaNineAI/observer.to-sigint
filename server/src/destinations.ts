@@ -58,14 +58,48 @@ export function destinationBody(kind: DestinationKind, target: string, secret: s
   }
 }
 
-function httpsTarget(kind: DestinationKind, target: string): boolean {
-  if (kind === 'pagerduty') return target.trim().length >= 8 && target.trim().length <= 200
+function privateHost(host: string): boolean {
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) return true
+  if (host.includes(':')) {
+    // IPv6, possibly IPv4-mapped. Only the global unicast range is public.
+    if (host === '::' || host === '::1') return true
+    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(host)
+    if (mapped) return privateHost(mapped[1])
+    return !/^[23][0-9a-f]{0,3}:/i.test(host)
+  }
+  const parts = host.split('.')
+  if (parts.length !== 4 || parts.some((part) => !/^\d{1,3}$/.test(part) || Number(part) > 255)) return false
+  const [a, b] = parts.map(Number)
+  if (a === 0 || a === 10 || a === 127) return true
+  if (a === 100 && b >= 64 && b <= 127) return true
+  if (a === 169 && b === 254) return true
+  if (a === 172 && b >= 16 && b <= 31) return true
+  if (a === 192 && b === 168) return true
+  if (a === 198 && (b === 18 || b === 19)) return true
+  return a >= 224
+}
+
+/**
+ * An owner-configured destination is fetched by the server, so it must not be
+ * a way to reach the host's own network. Only a public `https` name passes, and
+ * `postDestination` refuses to follow a redirect away from it.
+ */
+export function publicHttpsTarget(raw: string): boolean {
   try {
-    const url = new URL(target)
-    return url.protocol === 'https:'
+    const url = new URL(raw.trim())
+    if (url.protocol !== 'https:') return false
+    if (url.username || url.password) return false
+    const host = url.hostname.toLowerCase().replace(/^\[/, '').replace(/\]$/, '')
+    if (!host) return false
+    return !privateHost(host)
   } catch {
     return false
   }
+}
+
+function httpsTarget(kind: DestinationKind, target: string): boolean {
+  if (kind === 'pagerduty') return target.trim().length >= 8 && target.trim().length <= 200
+  return publicHttpsTarget(target)
 }
 
 export async function listDestinations(db: Db, orgId: string): Promise<{ id: string; kind: DestinationKind; lastError: string | null; lastDeliveredAt: string | null }[]> {
@@ -138,6 +172,11 @@ export async function markDestination(db: Db, id: string, error: string | null):
 
 export async function postDestination(destination: StoredDestination, notice: FindingNotice, fetchImpl: typeof fetch = fetch): Promise<void> {
   const message = destinationBody(destination.kind, destination.target, destination.secret, notice)
-  const response = await fetchImpl(message.url, { method: 'POST', headers: message.headers, body: message.body })
+  // A destination saved before the target check still has to be public.
+  if (destination.kind !== 'pagerduty' && !publicHttpsTarget(message.url)) {
+    throw new Error('destination target is not public')
+  }
+  // A redirect would carry the request to a host the target check never saw.
+  const response = await fetchImpl(message.url, { method: 'POST', headers: message.headers, body: message.body, redirect: 'manual' })
   if (!response.ok) throw new Error(`destination failed (${response.status})`)
 }

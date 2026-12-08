@@ -39,6 +39,7 @@ import { siteReportFor, siteReportPdfFor } from './siteReportData.js'
 import { SessionSweeper } from './sessionSweep.js'
 import { SCAN_BATCH_COUNT } from '../../shared/scanBatch.js'
 import { Store, type ScanInput } from './store.js'
+import { viewerMayWrite } from './viewerPolicy.js'
 import type { PlaceInfo, ScanAp, ScanCell, ScanDevice } from './types.js'
 
 function loadEnv(path: string): void {
@@ -264,47 +265,6 @@ function send(res: ServerResponse, status: number, body: unknown, type = 'applic
     : type === 'application/json' ? JSON.stringify(body) : String(body)
   res.writeHead(status, { 'Content-Type': type })
   res.end(payload)
-}
-
-function viewerBlocked(pathname: string): boolean {
-  return [
-    '/api/scans',
-    '/api/scans/batch',
-    '/api/postal',
-    '/api/place',
-    '/api/anchor',
-    '/api/sites',
-    '/api/sites/update',
-    '/api/sites/delete',
-    '/api/cameras',
-    '/api/cameras/sign',
-    '/api/cameras/clip',
-    '/api/cameras/clip/delete',
-    '/api/cameras/clips/present',
-    '/api/cameras/mode',
-    '/api/cameras/plate',
-    '/api/cameras/visit',
-    '/api/cameras/moved',
-    '/api/occupancy',
-    '/api/occupancy/rooms',
-    '/api/occupancy/rooms/delete',
-    '/api/occupancy/settings',
-    '/api/dispositions',
-    '/api/dispositions/clear',
-    '/api/review',
-    '/api/labels',
-    '/api/lan',
-    '/api/drives/delete',
-    '/api/radios/delete',
-    '/api/advertisers/delete',
-    '/api/retention',
-    '/api/destinations',
-    '/api/destinations/delete',
-    '/api/tokens',
-    '/api/tokens/revoke',
-    '/api/orgs/client',
-    '/api/orgs/invite',
-  ].includes(pathname)
 }
 
 async function authGate(
@@ -538,7 +498,7 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
   if (!(req.method === 'POST' && url.pathname === '/api/orgs/accept') && !await store.membershipCovered(scope, billing)) {
     throw new ApiError(402, 'this seat is not on the subscription')
   }
-  if (req.method === 'POST' && scope.role === 'viewer' && viewerBlocked(url.pathname)) {
+  if (req.method === 'POST' && scope.role === 'viewer' && !viewerMayWrite(url.pathname)) {
     throw new ApiError(403, 'viewers can read this workspace')
   }
   if (req.method === 'GET' && url.pathname === '/api/anchor') {
@@ -608,7 +568,6 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
   }
   if (req.method === 'POST' && url.pathname === '/api/destinations') {
     if (!paid) throw new ApiError(402, 'subscription required')
-    if (scope.role === 'viewer') throw new ApiError(403, 'viewers can read this workspace')
     const body = JSON.parse(await readBody(req)) as { kind?: unknown; target?: unknown }
     const saved = await store.addAlertDestination(
       dataUser,
@@ -619,7 +578,6 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/destinations/delete') {
-    if (scope.role === 'viewer') throw new ApiError(403, 'viewers can read this workspace')
     const body = JSON.parse(await readBody(req)) as { id?: unknown }
     if (typeof body.id !== 'string' || !UUID.test(body.id)) throw new ApiError(400, 'destination is invalid')
     if (!await store.removeAlertDestination(dataUser, body.id)) throw new ApiError(404, 'destination not found')

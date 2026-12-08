@@ -83,6 +83,14 @@ A drive uploads to the service origin the build was configured with. The desktop
 
 The public site publishes `/sitemap.xml` and `/robots.txt`. The sitemap lists the public pages, and both files leave out the signed-in shell, the sign-in step, and the installer downloads.
 
+## Reader role and exported files
+
+A viewer reads a workspace and writes nothing into it. The API accepts a viewer's write only on the viewer's own account: accepting the invite that made them a viewer, closing or revoking their own sessions, replacing their own authenticator backup codes, choosing units, and naming the device they are on. Every other write is refused before the route runs, so a route added later is closed to a viewer until it is opened on purpose (`server/src/viewerPolicy.ts`). The sign-in flow and the caller's own profile and billing run ahead of that check.
+
+An export is opened by a spreadsheet, and a radio name, a site name, or a device name in it was chosen by someone else. One cell writer (`shared/csvCell.ts`) is used by the catalog CSV, the weekly review CSV, and the findings archive. A cell that starts with `=`, `+`, `-`, `@`, a tab, or a carriage return is written as text with a leading apostrophe, so a hostile name cannot run as a formula. A number stays a number, including a negative signal reading.
+
+A critical alert is delivered to a destination the owner configured. The service refuses a destination that is not a public `https` name, so a saved webhook cannot reach loopback, a private network, or a cloud metadata address, and it does not follow a redirect. A server error reaches the client as `request failed`; the detail is written to the server log only. When mail is not configured, the sign-in message is logged without its body, so a single-use token stays out of the log.
+
 ## M1. Sweep clock
 
 **Category.** Signal intelligence.

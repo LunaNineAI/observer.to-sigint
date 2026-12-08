@@ -8,6 +8,9 @@ import type { Store } from './store.js'
 import { base32Decode, generateBackupCode, generateTotpSecret, normalizeBackupCode, otpauthUrl, totpMatches } from './totp.js'
 
 const recentLinks = new Map<string, number>()
+// The map only remembers a one-minute window, so it is trimmed instead of
+// growing with every address that ever asked for a link.
+const RECENT_LINKS_MAX = 10_000
 const LINK_WINDOW_MS = 60_000
 const LINK_TTL_MS = 15 * 60_000
 const CHALLENGE_TTL_MS = 10 * 60_000
@@ -108,6 +111,15 @@ function linkLimited(email: string): boolean {
   const now = Date.now()
   const previous = recentLinks.get(email) ?? 0
   if (now - previous < LINK_WINDOW_MS) return true
+  if (recentLinks.size >= RECENT_LINKS_MAX) {
+    for (const [key, at] of recentLinks) {
+      if (now - at >= LINK_WINDOW_MS) recentLinks.delete(key)
+    }
+    if (recentLinks.size >= RECENT_LINKS_MAX) {
+      const oldest = recentLinks.keys().next()
+      if (!oldest.done) recentLinks.delete(oldest.value)
+    }
+  }
   recentLinks.set(email, now)
   return false
 }

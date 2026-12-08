@@ -101,10 +101,11 @@ const wide = compactScan({
   networks: [
     ...Array.from({ length: 201 }, (_, index) => hearing(index)),
     hearing(900, hiddenMac),
+    { ...hearing(901, '02:22:99:99:00:01'), ssid: '=cmd|calc' },
   ],
   cells: [{ radio: 'lte', registered: true, mcc: '310', mnc: '260', area: '1234', cellId: '99', pci: 1, rssi: -80, timingAdvanceM: null }],
 })
-assert.equal(wide.wifi.length, 202)
+assert.equal(wide.wifi.length, 203)
 assert.equal(wide.cells?.[0]?.key, 'lte:310:260:1234:99')
 const keptRadio = wide.wifi[200]?.bssid ?? ''
 
@@ -154,6 +155,9 @@ const readings = byName.get('readings/2026-11-25.csv') ?? ''
 assert.match(readings, new RegExp(keptRadio))
 assert.match(readings, /lte:310:260:1234:99/)
 assert.equal(readings.includes(hiddenMac), false)
+// A broadcast name is attacker-chosen: a spreadsheet must see text, not a formula.
+assert.match(readings, /'=cmd\|calc/)
+assert.equal(readings.split('\n').some((line) => line.includes(',=cmd')), false)
 assert.ok(readings.split('\n').filter((line) => line.startsWith('2026-11-25') && line.includes(',wifi,')).length >= 201)
 assert.equal(index.schema, 'observer.to/sigint/1')
 assert.equal(index.files?.some((file) => file.path === 'findings.md'), true)

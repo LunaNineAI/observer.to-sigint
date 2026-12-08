@@ -1,3 +1,4 @@
+import { csvCell } from './csvCell.js'
 import type { WeeklyReview } from './review.js'
 import { macId, sigintFence, sigintRecord, type SigintRecord } from './sigintMap.js'
 
@@ -113,7 +114,7 @@ export function reviewCsv(digest: WeeklyReview): string {
     rows.push([
       radio.kind,
       radio.id,
-      csv(radio.label),
+      csvCell(radio.label),
       radio.firstSeen,
       radio.lat ?? '',
       radio.lon ?? '',
@@ -124,8 +125,4 @@ export function reviewCsv(digest: WeeklyReview): string {
 
 function lines(rows: string[]): string {
   return rows.length ? rows.map((row) => `- ${row}`).join('\n') : '- None'
-}
-
-function csv(value: string): string {
-  return `"${value.replace(/"/g, '""')}"`
 }
