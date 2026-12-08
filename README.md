@@ -98,6 +98,7 @@ Restart the API after you change server environment variables.
 | `JWT_SECRET` | HMAC secret for session JWTs. |
 | `DATA_KEY` | AES-256-GCM key for stored records. |
 | `HMAC_KEY` | HMAC key used to index hardware addresses and sign-in tokens. |
+| `COMP_EMAILS` | Server-only comma-separated operator addresses. Those accounts keep a team plan, alerts, and staff tools without a subscription. Set the same value on the API and on the review job. Leave blank for none. Never use a `VITE_` or `NEXT_PUBLIC_` prefix. |
 | `DATABASE_URL` | Postgres URL. Local host port `5434`. Default user, password, and database are `wifi`. |
 | `REDIS_URL` | Redis URL. Local development uses TLS (`rediss://localhost:6380`). |
 | `PGSSLROOTCERT` | CA file for Postgres (`certs/ca.crt`). Set this together with `REDIS_CA`. The managed database on Render does not use it. |

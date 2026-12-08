@@ -23,6 +23,7 @@ for (const key of ['PGSSLROOTCERT', 'REDIS_CA']) {
   const value = process.env[key]
   if (value && !value.startsWith('/')) process.env[key] = resolve(root, value)
 }
+process.env.COMP_EMAILS = 'operator-a@example.com'
 
 function scan(ssid: string, bssid: string): ScanInput {
   return {

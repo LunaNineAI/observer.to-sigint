@@ -39,6 +39,7 @@ assert.equal(profileUnlocksApp(false, true), false)
 assert.equal(profileUnlocksApp(null, null), false)
 assert.equal(profileUnlocksApp(true, null), false)
 
+process.env.COMP_EMAILS = 'operator-a@example.com,operator-b@example.com,operator-c@example.com'
 assert.doesNotThrow(() => requireOperatingAccount('operator-a@example.com', 'profiles are limited to operating accounts'))
 assert.doesNotThrow(() => requireOperatingAccount('operator-b@example.com', 'analytics is limited to operating accounts'))
 assert.doesNotThrow(() => requireOperatingAccount('operator-c@example.com', 'profiles are limited to operating accounts'))

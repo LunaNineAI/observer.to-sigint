@@ -206,7 +206,8 @@ await assert.rejects(
   (error: unknown) => error instanceof ApiError && error.status === 400,
 )
 
-for (const email of ['operator-a@example.com', 'operator-b@example.com', 'operator-c@example.com']) {
+process.env.COMP_EMAILS = 'operator-a@example.com,operator-b@example.com,operator-c@example.com'
+for (const email of ['operator-a@example.com', 'Operator-B@example.com', 'operator-c@example.com']) {
   await assert.rejects(
     () => startCheckout(store, { id: 'comp', email }),
     (error: unknown) => error instanceof ApiError && error.status === 403,

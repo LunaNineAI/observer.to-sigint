@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
-import { COMP_EMAILS, entitledPlan, entitledStatus, isCompEmail } from './comp.js'
+import { compEmails, entitledPlan, entitledStatus, isCompEmail } from './comp.js'
 
-assert.deepEqual([...COMP_EMAILS], [
+process.env.COMP_EMAILS = 'operator-a@example.com, operator-b@example.com, operator-c@example.com'
+assert.deepEqual(compEmails(), [
   'operator-a@example.com',
   'operator-b@example.com',
   'operator-c@example.com',
 ])
-assert.equal(isCompEmail('operator-a@example.com'), true)
+assert.equal(isCompEmail('Operator-A@example.com'), true)
 assert.equal(isCompEmail(' operator-b@example.com '), true)
 assert.equal(isCompEmail('operator-c@example.com'), true)
 assert.equal(isCompEmail('other@example.com'), false)
@@ -33,5 +34,11 @@ assert.equal(pro.operatorQuantity, 2)
 assert.equal(pro.viewerAddonQuantity, 4)
 assert.equal(pro.legacy, false)
 assert.equal(entitledPlan('person@example.com', 'canceled', 'team', 4).plan, 'free')
+
+process.env.COMP_EMAILS = ''
+assert.deepEqual(compEmails(), [])
+assert.equal(isCompEmail('operator-a@example.com'), false)
+process.env.COMP_EMAILS = ' , not-an-email , operator-a@example.com, operator-a@example.com '
+assert.deepEqual(compEmails(), ['operator-a@example.com'])
 
 console.log('comp checks passed')

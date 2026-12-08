@@ -31,6 +31,7 @@ import { unitSystemFromBody } from '../../shared/units.js'
 import { anchorDraft, emptyAnchorOverlay, placedAnchor, rotatingBluetoothAddresses, solveAnchor, unsetAnchor } from '../../shared/anchor.js'
 import { mergeStationaryFixes } from '../../shared/stationary.js'
 import { requireOperatingAccount } from './access.js'
+import { isCompEmail } from './comp.js'
 import { handleAccountCamera, handleStaffCamera, stampSiteRegion } from './cameraRoutes.js'
 import { createApiToken, handleReadApi } from './readApi.js'
 import { findingsArchiveFor } from './findingsArchiveData.js'
@@ -468,6 +469,7 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     send(res, 200, {
       id: user.id,
       email: user.email,
+      staff: isCompEmail(user.email),
       alerts: {
         status: alerts.status,
         plan: alerts.plan,

@@ -47,6 +47,7 @@ RESEND_API_KEY=
 STRIPE_SECRET_KEY=
 STRIPE_WEBHOOK_SECRET=
 STRIPE_PRICE_ID=
+COMP_EMAILS=
 EOF
   chmod 600 .env
 else
@@ -57,6 +58,7 @@ else
   append_env STRIPE_SECRET_KEY ""
   append_env STRIPE_WEBHOOK_SECRET ""
   append_env STRIPE_PRICE_ID ""
+  append_env COMP_EMAILS ""
 fi
 raw_dir="android/app/src/main/res/raw"
 if [[ -d android/app/src/main ]]; then

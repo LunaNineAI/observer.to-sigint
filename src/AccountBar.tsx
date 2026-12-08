@@ -9,7 +9,6 @@ import { isDemoMode } from './demo'
 import { clearSession, sessionToken } from './session'
 import { Wardrive } from './native/drive'
 import { SignInForm } from './SignInForm'
-import { isCompEmail } from '../server/src/comp'
 import type { UnitSystem } from '../shared/units'
 
 const UPGRADE_DISMISSED = 'observer.upgrade.dismissed'
@@ -104,7 +103,7 @@ export function AccountBar({
   const [observationDays, setObservationDays] = useState(90)
   const [open, setOpen] = useState(false)
   const [profileOpen, setProfileOpen] = useState(false)
-  const staff = isCompEmail(account.email) && !isDemoMode()
+  const staff = account.staff === true && !isDemoMode()
   const canManage = account.alerts.portal
   const plan = account.alerts.status === 'active' ? 'Pro is on.' : alertLabel(account.alerts.status)
 

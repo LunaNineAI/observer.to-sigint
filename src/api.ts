@@ -26,6 +26,7 @@ export interface Workspace {
 export interface Account {
   id: string
   email: string
+  staff?: boolean
   alerts: {
     status: string
     plan?: 'free' | 'pro' | 'team'

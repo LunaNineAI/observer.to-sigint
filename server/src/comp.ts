@@ -1,11 +1,20 @@
-export const COMP_EMAILS = [
-  'operator-a@example.com',
-  'operator-b@example.com',
-  'operator-c@example.com',
-] as const
+const COMP_EMAIL_CAP = 32
+
+export function compEmails(): string[] {
+  const seen = new Set<string>()
+  const emails: string[] = []
+  for (const part of (process.env.COMP_EMAILS ?? '').split(',')) {
+    const email = part.trim().toLowerCase()
+    if (!email || email.includes(' ') || !email.includes('@') || seen.has(email)) continue
+    seen.add(email)
+    emails.push(email)
+    if (emails.length >= COMP_EMAIL_CAP) break
+  }
+  return emails
+}
 
 export function isCompEmail(email: string): boolean {
-  return (COMP_EMAILS as readonly string[]).includes(email.trim().toLowerCase())
+  return compEmails().includes(email.trim().toLowerCase())
 }
 
 export function entitledStatus(email: string | null | undefined, status: string | null | undefined): string {

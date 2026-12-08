@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { Redis } from 'ioredis'
 import pg from 'pg'
-import { COMP_EMAILS, entitledPlan, isCompEmail, type Entitlement } from './comp.js'
+import { compEmails, entitledPlan, isCompEmail, type Entitlement } from './comp.js'
 import {
   acceptOrgInvite,
   cancelOrgInvite,
@@ -315,6 +315,11 @@ function enrichmentErrorMessage(error: unknown): string {
   if (/invalid JSON/i.test(message)) return 'DeepSeek returned invalid JSON'
   if (/no evidence/i.test(message)) return 'DeepSeek search returned no evidence'
   return 'device enrichment failed'
+}
+
+function hmacMatch(column: 'users.email_hmac' | 'owner.email_hmac', count: number): string {
+  if (count <= 0) return 'FALSE'
+  return Array.from({ length: count }, (_, index) => `${column} = $${index + 1}`).join(' OR ')
 }
 
 export class Store {
@@ -1569,8 +1574,8 @@ export class Store {
   }
 
   async alertCandidates(): Promise<{ id: string; email: string; lastAlertAt: string | null }[]> {
-    const hmacs = COMP_EMAILS.map((email) => emailHmac(email))
-    const comp = hmacs.map((_, index) => `users.email_hmac = $${index + 1}`).join(' OR ')
+    const hmacs = compEmails().map((email) => emailHmac(email))
+    const comp = hmacMatch('users.email_hmac', hmacs.length)
     const result = await this.db.query<{
       id: string
       email_payload: Buffer
@@ -1612,9 +1617,9 @@ export class Store {
   }
 
   async criticalRecipients(): Promise<{ id: string; email: string }[]> {
-    const hmacs = COMP_EMAILS.map((email) => emailHmac(email))
-    const comp = hmacs.map((_, index) => `users.email_hmac = $${index + 1}`).join(' OR ')
-    const ownerComp = hmacs.map((_, index) => `owner.email_hmac = $${index + 1}`).join(' OR ')
+    const hmacs = compEmails().map((email) => emailHmac(email))
+    const comp = hmacMatch('users.email_hmac', hmacs.length)
+    const ownerComp = hmacMatch('owner.email_hmac', hmacs.length)
     const result = await this.db.query<{ id: string; email_payload: Buffer; email_nonce: Buffer }>(
       `SELECT users.id, users.email_payload, users.email_nonce
        FROM users

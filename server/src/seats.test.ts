@@ -21,6 +21,7 @@ for (const key of ['PGSSLROOTCERT', 'REDIS_CA']) {
   if (value && !value.startsWith('/')) process.env[key] = resolve(root, value)
 }
 delete process.env.RESEND_API_KEY
+process.env.COMP_EMAILS = 'operator-a@example.com'
 
 const store = await Store.connect()
 const pool = new pg.Pool({
