@@ -1190,6 +1190,7 @@ th, td { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--bord
 }
 .presence-dialog { margin: 12px 0; align-items: start; }
 .presence-dialog h3 { margin: 0; }
+.presence-dialog .diff-list time { color: var(--text-muted); font-size: 12px; white-space: nowrap; }
 .probe-mark { background: rgba(180, 40, 40, 0.2); }
 .diff-list { list-style: none; padding: 0; margin: 8px 0 12px; display: grid; gap: 6px; }
 .diff-list li { background: var(--background); border-radius: 10px; padding: 8px 10px; }

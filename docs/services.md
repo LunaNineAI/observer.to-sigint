@@ -4,8 +4,7 @@
 
 Observer Wifi & Bluetooth SigInt MacOS App + System.
 
-Monthly SaaS services.
-Pro $35 per month. Compliance product with reports, full exports, and shared workspaces. Three viewers are included. Extra viewers are $10 per month. Operators are $25 per month.
+The signed-in observer includes reports, exports, alerts, and shared workspaces. There is no subscription. Enrichment and the log run when `DEEPSEEK_API_KEY` is set.
 
 ## Future
 

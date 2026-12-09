@@ -4,7 +4,7 @@ Working name for the offer: **Observer Defense**.
 
 This memo summarizes Andrew S. Grove's *Only the Paranoid Survive*, states the cryptographic facts the way the public record states them, and uses both to make the case for an AI home-defense system. The system combines cameras, a place-scoped observer, and an automated purple team that works only on devices the account owns. It then maps the business: three ideal customer profiles, and Alex Hormozi's value equation applied to each.
 
-Observer.to already records wireless presence around a place the account is responsible for, lists hosts on a network the account owns, keeps a local security checklist on the Mac, and sends a weekly purple-team note on the paid plan. This memo is the case for the next product. It describes an offer. It does not describe the current build as if that offer already shipped.
+Observer.to already records wireless presence around a place the account is responsible for, lists hosts on a network the account owns, keeps a local security checklist on the Mac, and sends a weekly purple-team note. This memo is the case for the next product. It describes an offer. It does not describe the current build as if that offer already shipped.
 
 ---
 

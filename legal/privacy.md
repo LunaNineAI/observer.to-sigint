@@ -1,7 +1,7 @@
 # Privacy Policy
 
-Last updated: 7 December 2026
-Version: 2026-12-07.1
+Last updated: 8 December 2026
+Version: 2026-12-08.1
 
 This policy explains what Observer.to stores, who can see it, and how to delete it. It covers the Mac app, the Linux app, the Android app, the website, and the account API. Read it with the Terms of Service. You must accept the current version of both before an app opens your data or the website shows stored data.
 
@@ -15,12 +15,12 @@ The public marketing pages and the Terms and Privacy Policy can be read without 
 
 ## 2. Information you provide
 
-- Email address, used to send the magic link and, on Pro, the weekly review and an immediate email when a site finding is critical. A workspace invite is also sent to the email address the owner enters. Sign-in then asks for a code from an authenticator app.
+- Email address, used to send the magic link, the weekly review, and an immediate email when a site finding is critical. A workspace invite is also sent to the email address the owner enters. Sign-in then asks for a code from an authenticator app.
 - Date of birth, used only to confirm that you are 18 or older and to decide when you must accept the current terms again. It is not shown to other accounts.
 - The versions of the Terms and Privacy Policy you accepted, and the time you accepted them.
-- Billing identifiers from Stripe if you start a subscription. Observer.to does not store a full card number.
+- Billing identifiers from Stripe are not required. Observer.to does not store a card number. Older subscription rows, if any remain, stay in the account record.
 - Booking information you enter with TidyCal when you book a virtual home security assessment, such as your name, email address, appointment time, and any assessment details you choose to provide. TidyCal collects that form to schedule the assessment. Observer.to may receive the booking name, email address, appointment time, and details TidyCal sends so the assessment can be delivered. Those details are not added to your Observer account.
-- A session row for each sign-in: a client label such as Web, Mac, or Android, and the time it was created and last used. The row stays active only while that app is open or a browser tab is checking in. Quitting the app, closing the last tab, or a few minutes without a check-in revokes it. You can also revoke a session. Sign-out everywhere rejects tokens issued before that moment. For the Pro owner and each operator, that row also keeps the network address of the session while it is open, so the account stays on one device and one network. The address is removed when the session ends. It is not stored for a viewer session or a free session, and it is not sent to analytics.
+- A session row for each sign-in: a client label such as Web, Mac, or Android, and the time it was created and last used. The row stays active only while that app is open or a browser tab is checking in. Quitting the app, closing the last tab, or a few minutes without a check-in revokes it. You can also revoke a session. Sign-out everywhere rejects tokens issued before that moment. For an owner or operator with an active subscription record, that row also keeps the network address of the session while it is open, so the account stays on one device and one network. The address is removed when the session ends. It is not stored for a viewer session or a session without that record, and it is not sent to analytics.
 - An account-owner profile, completed once for that login, including an account invited into a workspace. It asks for first name, last name, and title. It shows the email and date of birth already stored, and those two values are not written again. It asks for the company, an optional company website, the industry, and the company size. It asks how you plan to use Observer: the primary use, whose places, how many places in the next year, and an optional written plan of at most 500 characters. LinkedIn and X are optional. You can open the profile again from the account bar to correct the business or the plan.
 - The Wi-Fi network you identify as the one this device is joined to: the network name, the BSSID, and the access-point coordinates you confirm on the map. When this device has a GPS fix at that moment, that fix is stored as this device's position and is used for the scan from that moment. When the map opens, Observer.to can calculate an estimate for another access point, or for a Bluetooth advertiser that keeps a stable name, using this device, that access point, and a phone scan from the same place. The estimate includes an uncertainty radius. It is calculated from scans already stored for the account. It is not an exact coordinate, and it is not kept as a separate trail.
 
@@ -36,7 +36,7 @@ After you accept, a drive can record:
 
 If you turn on the owned-network check, Observer.to stores the current device description you allowed (operating system, browser string, memory, processor, and hostname) and the address inventory of a network you own (address, role, announced name, and related service names). Each named site keeps its own inventory history for the retention window. A check on one site does not replace another site's inventory. Those rows are saved to your account. They are not a record of other people's traffic. The website cannot see a local network. Only the Mac or Android app on that network can take the inventory.
 
-If you turn on the decoy watch on a network you own, Observer.to stores a connection record from that watch on that site. The contents of the connection are not stored. A public address is not stored. The log stays on that site. A paid plan can email a summary. The record is not a log of connections between other devices.
+If you turn on the decoy watch on a network you own, Observer.to stores a connection record from that watch on that site. The contents of the connection are not stored. A public address is not stored. The log stays on that site. The account can email a summary. The record is not a log of connections between other devices.
 
 While the Mac app is open, it can receive channel-state frames on UDP port 5005 from addresses you allow. The app keeps a short ring of amplitudes on the Mac for the waterfall. It does not upload the raw samples. It can store a body-motion hypothesis for a room you assigned at a site you are responsible for, including motion past an interior wall: the class, the count against the roster you set, the node ids, the confidence, and the time. The class is a hypothesis. It is not a person profile, not a medical measurement, and not a recording of traffic. If you save normal hours for that site, movement outside those hours can store one alert for a room when motion starts. A pet-like motion does not store that alert. The alert names the room and the time. It does not name a person, and it is not a gait template. The Mac stores it only while it has a position inside that site.
 
@@ -106,7 +106,7 @@ Observer.to does not let customers query across accounts. Place search, exports,
 
 ## 7. The assistant
 
-The assistant is part of the paid plan. A question is about your own Wi-Fi places, Bluetooth places, towers, enrichment, and owned-network inventory. The server loads a limited excerpt of those rows and asks DeepSeek to answer from that excerpt. If the excerpt does not contain the answer, the reply should say so. The assistant is not a source of records about other people, and it is not a substitute for your own judgment.
+The assistant runs when the server has a DeepSeek key. A question is about your own Wi-Fi places, Bluetooth places, towers, enrichment, and owned-network inventory. The server loads a limited excerpt of those rows and asks DeepSeek to answer from that excerpt. If the excerpt does not contain the answer, the reply should say so. The assistant is not a source of records about other people, and it is not a substitute for your own judgment.
 
 If the DeepSeek key is not configured, questions are unavailable. That does not open the rest of the account to anyone else.
 
@@ -116,13 +116,13 @@ The product no longer writes a place-record page. Pages already stored stay for 
 
 Raw scans, site walks, owned-network inventory snapshots, decoy connection logs, and occupant alerts stay for 90 days unless you set that window to 7 or 30 days. Silent clips follow that same window. The finding log, stored reviews, and place records stay for 365 days. Room rosters and the drone name list stay until you delete them or the account is removed. Raw channel samples stay on the Mac and are not stored on the account. Plate text stays for the site's state limit: 60 days in Arkansas, and 30 days in California and in every other state where plate text is stored. Maine, New Hampshire, and Connecticut do not store it. You can delete one drive, one Wi-Fi radio, one Bluetooth advertiser, one clip, or one plate sooner. Everything else stays until you delete that record or the account is removed. A preservation hold pauses deletion for the categories it names. Acceptance of these documents is kept so the service can require a new acceptance when the text changes.
 
-Weekly review mail is sent only for an active plan, and not more than about once a week. Immediate critical mail is sent only for an active plan. The same finding is not emailed again. An account receives at most 20 of those messages a day.
+Weekly review mail is sent not more than about once a week. Immediate critical mail uses the same account. The same finding is not emailed again. An account receives at most 20 of those messages a day.
 
 Server logs may keep operational errors for as long as the host keeps process logs. Those logs are not a second catalog.
 
 ## 9. Deletion and access
 
-The app has no control that deletes the whole catalog at once. You can delete one drive, one Wi-Fi radio, or one Bluetooth advertiser, and you can revoke a session. Records under a preservation hold stay until the hold ends. A hold does not name an agency. You can export a CSV of your beacon catalog while you are signed in. On Pro you can also download a markdown report of the catalog, the PCI DSS 11.2.1 PDF and markdown report of one site, a markdown or CSV file of one stored review, and a zip archive of the finding log, every retained sweep hearing, and the current findings. A read API token is stored as a hash, shown once, and can be revoked. The review file and the findings archive include the time they were built and your email. Each file is a download, not a link someone else can open. Observer.to does not send the archive to an agency.
+The app has no control that deletes the whole catalog at once. You can delete one drive, one Wi-Fi radio, or one Bluetooth advertiser, and you can revoke a session. Records under a preservation hold stay until the hold ends. A hold does not name an agency. You can export a CSV of your beacon catalog while you are signed in. You can also download a markdown report of the catalog, the PCI DSS 11.2.1 PDF and markdown report of one site, a markdown or CSV file of one stored review, and a zip archive of the finding log, every retained sweep hearing, and the current findings. A read API token is stored as a hash, shown once, and can be revoked. The review file and the findings archive include the time they were built and your email. Each file is a download, not a link someone else can open. Observer.to does not send the archive to an agency.
 
 You may ask for a copy of the email and acceptance record associated with your account by using the contact below.
 

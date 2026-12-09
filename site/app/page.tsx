@@ -50,32 +50,14 @@ const steps = [
   "Name the place you are responsible for and list the access points you expect there.",
   "Walk it. Observer records public beacons, advertisements, and its own GPS, then compares them with that list.",
   "On a network you own, turn on the decoy watch. On a Mac, apply the security checklist.",
-  "Review the log. A serious decoy scan can notify this Mac while the app is open.",
+  "Review what was heard. A serious decoy scan can notify this Mac while the app is open.",
 ];
 
-const plans = [
-  {
-    name: "Free",
-    price: "Free",
-    interval: "The Mac and Linux apps",
-    features: [
-      "Signal walks, map, log, and sites",
-      "Motion from the built-in radio",
-      "Security checklist on a Mac",
-      "Decoy log and local notice",
-    ],
-  },
-  {
-    name: "Pro",
-    price: "$35",
-    interval: "per month",
-    features: [
-      "Weekly and critical email",
-      "Questions about your own records",
-      "Slack, Teams, PagerDuty, webhook, and read API",
-      "PCI evidence PDF, Markdown report, and shared roles",
-    ],
-  },
+const included = [
+  "Signal walks, map, open networks, and sites",
+  "Weekly and critical email",
+  "PCI evidence, Markdown, the findings archive, and shared roles",
+  "Slack, Teams, PagerDuty, a signed webhook, and a read API",
 ];
 
 const boundaries = [
@@ -186,22 +168,12 @@ export default function Page() {
       </section>
 
       <section className="landing-section" aria-labelledby="plans-heading">
-        <h2 id="plans-heading">Plans</h2>
-        <div className="plan-grid">
-          {plans.map((plan, index) => (
-            <article className={index === 0 ? "plan-card" : "plan-card banded"} key={plan.name}>
-              <span className="plan-chip">{plan.name}</span>
-              <h3>{plan.name}</h3>
-              <p className="plan-price">{plan.price}</p>
-              <p className="plan-interval">{plan.interval}</p>
-              <ul className="plan-features">
-                {plan.features.map((feature) => <li key={feature}>{feature}</li>)}
-              </ul>
-            </article>
-          ))}
-        </div>
+        <h2 id="plans-heading">What's included</h2>
+        <ul className="plan-features">
+          {included.map((feature) => <li key={feature}>{feature}</li>)}
+        </ul>
         <p className="section-note">
-          Pro includes three viewers. Each extra viewer is $10 per month. Each operator is $25 per month. The owner can operate without an operator seat.
+          The log, enrichment, and questions stay off until the server has a DeepSeek key. Sign-in is a magic link and an authenticator code. There is no subscription.
         </p>
       </section>
 

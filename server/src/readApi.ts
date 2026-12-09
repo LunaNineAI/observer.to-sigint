@@ -1,7 +1,6 @@
 import { createHmac, randomBytes } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { siteDiff } from '../../shared/sites.js'
-import { isPaidPlan } from '../../shared/plans.js'
 import { hmacKey } from './crypto.js'
 import { ApiError } from './http.js'
 import type { Store } from './store.js'
@@ -27,8 +26,6 @@ export async function handleReadApi(store: Store, req: IncomingMessage, res: Ser
   if (!raw.startsWith('obs_')) throw new ApiError(401, 'api token required')
   const token = await store.apiTokenFor(tokenHmac(raw))
   if (!token) throw new ApiError(401, 'api token required')
-  const subscription = await store.subscriptionFor(token.billingUserId)
-  if (!isPaidPlan(subscription.plan)) throw new ApiError(402, 'subscription required')
   const consent = await store.consentFor(token.billingUserId)
   if (!consent.accepted) throw new ApiError(403, 'consent required')
   await store.touchApiToken(token.hmac)

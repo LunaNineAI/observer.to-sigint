@@ -493,7 +493,7 @@ export const DriveMap = memo(function DriveMap({
   history = [],
   onPlaceSaved,
   onEditAnchor,
-  subscribed,
+  aiEnabled,
   nameFor,
   nameForGroup,
   draftFor,
@@ -510,7 +510,7 @@ export const DriveMap = memo(function DriveMap({
   history?: ScenePing[]
   onPlaceSaved?: () => void
   onEditAnchor?: () => void
-  subscribed: boolean
+  aiEnabled: boolean
   building?: BuildingFootprint | null
   sites?: SiteRecord[]
   siteId?: string | null
@@ -1598,7 +1598,7 @@ export const DriveMap = memo(function DriveMap({
           }}
         />
       )}
-      {!demo && !onDesktopApp() && <AskBox dataset="account" subscribed={subscribed} />}
+      {!demo && !onDesktopApp() && <AskBox dataset="account" enabled={aiEnabled} />}
       {onEditAnchor && (
         <div className="actions">
           <button type="button" onClick={onEditAnchor}>Joined network</button>

@@ -22,7 +22,7 @@ import { refreshSiteBusinesses } from './businessRefresh.js'
 import { lookupBuilding, lookupPlace, lookupSitePlace } from './geocode.js'
 import { assertSitePostal, freshSitePlace } from './sitePostal.js'
 import { ApiError, apiErrorResponse } from './http.js'
-import { INCLUDED_VIEWERS, isPaidPlan, SESSION_ELSEWHERE } from '../../shared/plans.js'
+import { INCLUDED_VIEWERS, SESSION_ELSEWHERE } from '../../shared/plans.js'
 import { clientIp } from './clientIp.js'
 import { AUTH_WINDOW_SEC, authBucket, authLimit } from './rateLimit.js'
 import { deviceAddressRefresh } from './sessionLife.js'
@@ -492,12 +492,6 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
   const requestedOrg = typeof req.headers['x-observer-org'] === 'string' ? req.headers['x-observer-org'] : null
   const scope = await store.resolveScope(user.id, requestedOrg)
   const dataUser = scope.dataUserId
-  const billing = await store.subscriptionFor(scope.billingUserId)
-  const plan = billing.plan
-  const paid = isPaidPlan(plan) && billing.status === 'active'
-  if (!(req.method === 'POST' && url.pathname === '/api/orgs/accept') && !await store.membershipCovered(scope, billing)) {
-    throw new ApiError(402, 'this seat is not on the subscription')
-  }
   if (req.method === 'POST' && scope.role === 'viewer' && !viewerMayWrite(url.pathname)) {
     throw new ApiError(403, 'viewers can read this workspace')
   }
@@ -525,7 +519,6 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/orgs/client') {
-    if (!paid) throw new ApiError(402, 'subscription required')
     const body = JSON.parse(await readBody(req)) as { name?: unknown }
     const site = await store.addClientWorkspace(scope, typeof body.name === 'string' ? body.name : '')
     send(res, 200, { workspace: site })
@@ -552,7 +545,6 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/orgs/invite') {
-    if (!paid) throw new ApiError(402, 'subscription required')
     const body = JSON.parse(await readBody(req)) as { email?: unknown; role?: unknown }
     const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
     const role = body.role === 'operator' ? 'operator' : 'viewer'
@@ -562,12 +554,10 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     return
   }
   if (req.method === 'GET' && url.pathname === '/api/destinations') {
-    if (!paid) throw new ApiError(402, 'subscription required')
     send(res, 200, { destinations: await store.destinationSummary(dataUser) })
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/destinations') {
-    if (!paid) throw new ApiError(402, 'subscription required')
     const body = JSON.parse(await readBody(req)) as { kind?: unknown; target?: unknown }
     const saved = await store.addAlertDestination(
       dataUser,
@@ -585,13 +575,11 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     return
   }
   if (req.method === 'GET' && url.pathname === '/api/tokens') {
-    if (!paid) throw new ApiError(402, 'subscription required')
     if (scope.role !== 'owner') throw new ApiError(403, 'only the owner can manage tokens')
     send(res, 200, { tokens: await store.apiTokens(dataUser) })
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/tokens') {
-    if (!paid) throw new ApiError(402, 'subscription required')
     if (scope.role !== 'owner') throw new ApiError(403, 'only the owner can manage tokens')
     const body = JSON.parse(await readBody(req)) as { label?: unknown }
     send(res, 200, await createApiToken(store, dataUser, typeof body.label === 'string' ? body.label : ''))
@@ -905,7 +893,6 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     return
   }
   if (req.method === 'GET' && (url.pathname === '/api/sites/report.md' || url.pathname === '/api/sites/report.pdf')) {
-    if (!paid) throw new ApiError(402, 'subscription required')
     const siteId = url.searchParams.get('id') ?? ''
     if (!UUID.test(siteId)) throw new ApiError(400, 'site id is invalid')
     const units = await store.units(user.id)
@@ -956,7 +943,6 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     return
   }
   if (req.method === 'GET' && (url.pathname === '/api/review.md' || url.pathname === '/api/review.csv')) {
-    if (!paid) throw new ApiError(402, 'subscription required')
     const id = url.searchParams.get('id')
     if (id && !UUID.test(id)) throw new ApiError(400, 'review id is invalid')
     const review = id ? await store.reviewById(dataUser, id) : await store.reviewFor(dataUser)
@@ -1048,7 +1034,7 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     return
   }
   if (req.method === 'GET' && url.pathname === '/api/questions') {
-    if (!paid) throw new ApiError(402, 'subscription required')
+    if (!process.env.DEEPSEEK_API_KEY?.trim()) throw new ApiError(503, 'AI is not configured')
     send(res, 200, { questions: await store.questions(dataUser) })
     return
   }
@@ -1080,12 +1066,10 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     return
   }
   if (req.method === 'POST' && url.pathname === '/api/ask') {
-    if (!paid) throw new ApiError(402, 'subscription required')
-    send(res, 200, await askAccount(store, dataUser, JSON.parse(await readBody(req)) as unknown, undefined, scope.billingUserId))
+    send(res, 200, await askAccount(store, dataUser, JSON.parse(await readBody(req)) as unknown))
     return
   }
   if (req.method === 'GET' && url.pathname === '/api/findings.zip') {
-    if (!paid) throw new ApiError(402, 'subscription required')
     const siteId = await ownedSiteId(store, dataUser, url.searchParams.get('siteId'))
     const zip = await findingsArchiveFor(store, dataUser, user.email, siteId, await store.units(user.id))
     res.setHeader('Content-Disposition', 'attachment; filename="findings.zip"')
@@ -1103,7 +1087,6 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     return
   }
   if (req.method === 'GET' && url.pathname === '/api/export.md') {
-    if (!paid) throw new ApiError(402, 'subscription required')
     const siteId = await ownedSiteId(store, dataUser, url.searchParams.get('siteId'))
     const snapshot = await store.range(dataUser, siteId)
     const markdown = await catalogForensicsMarkdown(await store.siteNetworks(dataUser, siteId), {

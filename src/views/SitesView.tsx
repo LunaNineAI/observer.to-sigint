@@ -60,7 +60,6 @@ export function SitesView({
   accessPoints,
   dispositions,
   onDisposition,
-  paid = false,
   recordingSiteId = null,
   launchSiteId = null,
   driveRunning = false,
@@ -73,7 +72,6 @@ export function SitesView({
   accessPoints: AccessPoint[]
   dispositions: Disposition[]
   onDisposition: (kind: DispositionKind, id: string, status: DispositionStatus | null, note: string) => Promise<void>
-  paid?: boolean
   recordingSiteId?: string | null
   launchSiteId?: string | null
   driveRunning?: boolean
@@ -266,7 +264,6 @@ export function SitesView({
           focusId={focusId}
           site={site}
           readOnly={demo}
-          paid={paid}
           points={points}
           dispositions={dispositions}
           onDisposition={onDisposition}
@@ -315,7 +312,6 @@ function SiteDetail({
   focusId = null,
   site,
   readOnly = false,
-  paid = false,
   points,
   dispositions,
   onDisposition,
@@ -327,7 +323,6 @@ function SiteDetail({
   focusId?: string | null
   site: SiteRecord
   readOnly?: boolean
-  paid?: boolean
   points: Map<string, AccessPoint>
   dispositions: Disposition[]
   onDisposition: (kind: DispositionKind, id: string, status: DispositionStatus | null, note: string) => Promise<void>
@@ -577,10 +572,6 @@ function SiteDetail({
   }
 
   async function download() {
-    if (!paid) {
-      setError('The PCI DSS 11.2.1 PDF is on Pro and Team.')
-      return
-    }
     try {
       const blob = await api.siteReport(site.id)
       const url = URL.createObjectURL(blob)
@@ -605,7 +596,7 @@ function SiteDetail({
         </div>
         {!readOnly && (
           <div className="actions">
-            <button type="button" onClick={() => void download()}>{paid ? 'Download PCI PDF' : 'PCI PDF is on Pro'}</button>
+            <button type="button" onClick={() => void download()}>Download PCI PDF</button>
             <button type="button" className="danger" onClick={() => { setError(''); setConfirming(true) }}>Delete site</button>
           </div>
         )}

@@ -91,18 +91,18 @@ export default function CompliancePage() {
         </ul>
       </section>
 
-      <section className="price" aria-label="Plans">
+      <section className="price" aria-label="Included">
         <article id="download">
-          <h2>Free</h2>
-          <p>The Mac app and the Linux app, sign-in, drives, the map, the log, sites, and the on-screen Changes review.</p>
+          <h2>Apps</h2>
+          <p>The Mac app and the Linux app, sign-in, drives, the map, sites, and the on-screen Changes review.</p>
           <a className="button" href={macDownloadHref}>Download for Mac</a>
           <a className="button" href={linuxAmd64Href}>Download for Linux (amd64)</a>
           <a className="button" href={linuxArm64Href}>Download for Linux (arm64)</a>
         </article>
         <article id="subscribe">
-          <h2>Pro, $35 per month</h2>
-          <p>The PCI evidence PDF, the Markdown site report, weekly and critical email, questions about your own records, Slack, Teams, PagerDuty, a signed webhook, and a read API. Shared sites, owner, operator, and viewer roles, and client workspaces. Three viewers are included. Each extra viewer is $10 per month. Each operator is $25 per month. The owner can operate without an operator seat.</p>
-          <a className="button" href="/app">Subscribe</a>
+          <h2>Included</h2>
+          <p>The PCI evidence PDF, the Markdown site report, weekly and critical email, Slack, Teams, PagerDuty, a signed webhook, and a read API. Shared sites, owner, operator, and viewer roles, and client workspaces. Questions, the log, and enrichment run when the server has a DeepSeek key.</p>
+          <a className="button" href="/app">Open the observer</a>
         </article>
       </section>
 

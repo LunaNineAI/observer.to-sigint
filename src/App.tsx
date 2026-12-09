@@ -3,6 +3,8 @@ import { errorText, logError, logOutput } from '../shared/outputLog'
 import { groupAccessPoints } from '../shared/accessPoints'
 import { catalogAccessPointId, heardPresence, newlyHeard, presenceKey } from '../shared/presence'
 import { currentBusinesses } from '../shared/nearbyBusiness'
+import { latestSeen, shortWhen } from '../shared/seen'
+import { SIGNAL_NAMES } from '../shared/sources'
 import { arrivalNotice, asSiteDraft, boundaryCenter, DEFAULT_SITE_RADIUS_M, pointInSite, siteClaimingBssid, siteRadiusFromBuilding, type SiteRecord, type SiteWalk } from '../shared/sites'
 import { formatSpan, formatSpeed } from '../shared/units'
 import { ringContains, type BuildingFootprint } from '../shared/building'
@@ -10,7 +12,7 @@ import type { Disposition, DispositionKind, DispositionStatus } from '../shared/
 import { useLabels } from './labels'
 import { api } from './api'
 import { identifyAccount, observerClient, page, track } from './analytics'
-import { AccountBar, UpgradeBanner, alertLabel, paidAccount, useAccount } from './AccountBar'
+import { AccountBar, useAccount } from './AccountBar'
 import { BrandMark } from './BrandMark'
 import { ThemeSelect } from './ThemeSelect'
 import { isDemoMode, isEmbedMode, leaveDemo } from './demo'
@@ -65,8 +67,14 @@ const NO_HISTORY: RangeSnapshot['history'] = []
 interface SiteArrival {
   key: string
   kind: 'evil_twin' | 'new'
+  signal: 'wifi' | 'bluetooth'
   label: string
   site: string
+  at: string
+}
+
+function arrivalAt(stamps: readonly (string | null | undefined)[]): string {
+  return latestSeen(stamps) ?? new Date().toISOString()
 }
 
 function deviceLabel(): string {
@@ -147,8 +155,9 @@ export function App() {
   const knownPresence = useRef<Set<string> | null>(null)
   const desktopApp = onDesktopApp()
   const macApp = onMacApp()
+  const logOn = isDemoMode() || enrichmentStatus?.enabled === true
   const tabs: { id: Tab; label: string }[] = [
-    ...TABS,
+    ...TABS.filter((item) => item.id !== 'log' || logOn),
     { id: 'probes', label: 'Probes' },
     ...(macApp ? [{ id: 'mac' as const, label: 'This Mac' }] : []),
   ]
@@ -173,6 +182,9 @@ export function App() {
   useEffect(() => {
     page(`/app/${tab}`, tab)
   }, [tab])
+  useEffect(() => {
+    if (tab === 'log' && !logOn) setTab('range')
+  }, [tab, logOn])
   useEffect(() => {
     if (!account?.consent.accepted) return
     identifyAccount(account)
@@ -231,8 +243,12 @@ export function App() {
     })
   }, [headless, searchQuery, range, map, openRows, nameFor, nameForGroup, units])
   const groups = useMemo(
-    () => groupSearchHits([...catalogHits, ...remoteHits], searchQuery, macApp ? MAC_SEARCH_TABS : WEB_SEARCH_TABS),
-    [catalogHits, remoteHits, searchQuery, macApp],
+    () => groupSearchHits(
+      [...catalogHits, ...remoteHits],
+      searchQuery,
+      (macApp ? MAC_SEARCH_TABS : WEB_SEARCH_TABS).filter((id) => id !== 'log' || logOn),
+    ),
+    [catalogHits, remoteHits, searchQuery, macApp, logOn],
   )
   const focusId = searchFocus?.tab === tab ? searchFocus.id : null
   const demo = isDemoMode()
@@ -339,8 +355,6 @@ export function App() {
   const refreshRef = useRef<(mode: RefreshMode) => Promise<void>>(() => Promise.resolve())
   const reconcileAt = useRef(0)
   const reconcileTimer = useRef<number | null>(null)
-  const billing = new URLSearchParams(window.location.search).get('billing')
-
   const refreshRemote = useCallback(() => {
     const ticket = ++remoteTicket.current
     void Promise.all([loadAccountHits(sessionSiteRef.current?.id ?? null, units), loadMacHits()]).then(([accountHits, macHits]) => {
@@ -474,7 +488,14 @@ export function App() {
         lon,
       })
       if (!notice) continue
-      notices.push({ key: presenceKey(hit), kind: notice.kind, label: notice.ssid, site: notice.site })
+      notices.push({
+        key: presenceKey(hit),
+        kind: notice.kind,
+        signal: 'wifi',
+        label: notice.ssid,
+        site: notice.site,
+        at: arrivalAt(ap.networks.map((network) => network.lastSeen)),
+      })
     }
     for (const hit of fresh) knownPresence.current.add(presenceKey(hit))
     if (notices.length === 0) return
@@ -707,7 +728,7 @@ export function App() {
       const key = `adv:${site}:${label}`
       setArrivals((current) => {
         if (current.some((item) => item.key === key)) return current
-        return [...current, { key, kind: 'new', label, site }]
+        return [...current, { key, kind: 'new', signal: 'bluetooth', label, site, at: new Date().toISOString() }]
       })
     }).then((handle) => {
       if (stop) void handle.remove()
@@ -720,10 +741,6 @@ export function App() {
   }, [])
 
   async function downloadArchive() {
-    if (!paidAccount(account)) {
-      logError('The findings archive is on Pro and Team.')
-      return
-    }
     setArchiveBusy(true)
     try {
       const siteId = sessionSiteRef.current?.id
@@ -823,6 +840,7 @@ export function App() {
   }
 
   function chooseHit(hit: SearchHit) {
+    if (hit.tab === 'log' && !logOn) return
     setTab(hit.tab)
     setSearchFocus(hit)
     if (hit.tab === 'log') setLogQuery('')
@@ -894,12 +912,10 @@ export function App() {
           <p><strong>Sample data.</strong> This is the Harbor Annex walk. Nothing here is saved.</p>
           <button type="button" onClick={leaveDemo}>Leave demo</button>
         </aside>
-      ) : (
-        <UpgradeBanner account={account} />
-      )}
+      ) : null}
       {!embed && <header>
         <div className="header-lead">
-          <BrandMark eyebrow="Omnidirectional range" />
+          <BrandMark />
           <ThemeSelect />
         </div>
         {account && (
@@ -917,7 +933,7 @@ export function App() {
             )}
             {sessionToken() && (
               <button type="button" onClick={() => void downloadArchive()} disabled={archiveBusy}>
-                {archiveBusy ? 'Downloading…' : paidAccount(account) ? 'Download findings archive' : 'Findings archive is on Pro'}
+                {archiveBusy ? 'Downloading…' : 'Download findings archive'}
               </button>
             )}
             {onDevice() && desktopApp && (
@@ -947,10 +963,6 @@ export function App() {
           </div>
         )}
       </header>}
-      {billing === 'success' && account && account.alerts.status !== 'active' && (
-        <p className="note">Stripe has not confirmed the subscription yet. Alerts turn on after that confirmation, not from this page.</p>
-      )}
-      {billing === 'cancel' && <p className="note">Checkout was canceled. {account ? alertLabel(account.alerts.status) : 'Weekly alerts stay off.'}</p>}
       {note.includes('Allow Location') ? (
         <div className="prompt location-prompt" role="alertdialog" aria-labelledby="location-prompt-title">
           <div>
@@ -1030,11 +1042,15 @@ export function App() {
           <div>
             <h3 id="presence-title">At this site</h3>
             <ul className="diff-list">
-              {arrivals.slice(0, 4).map((item) => (
-                <li key={item.key} className={item.kind === 'evil_twin' ? 'warn' : undefined}>
-                  {item.kind === 'evil_twin' ? 'Evil twin' : 'New'} · {item.label} at {item.site}
-                </li>
-              ))}
+              {arrivals.slice(0, 4).map((item) => {
+                const when = shortWhen(item.at)
+                const status = item.kind === 'evil_twin' ? 'Evil twin' : 'New'
+                return (
+                  <li key={item.key} className={item.kind === 'evil_twin' ? 'warn' : undefined}>
+                    {status} · {SIGNAL_NAMES[item.signal]} · {item.label} at {item.site} · <time dateTime={item.at} title={when.full}>{when.short}</time>
+                  </li>
+                )
+              })}
             </ul>
             {arrivals.length > 4 && <p>and {arrivals.length - 4} more</p>}
           </div>
@@ -1078,7 +1094,7 @@ export function App() {
           history={range?.history ?? NO_HISTORY}
           onPlaceSaved={placeSaved}
           onEditAnchor={!demo && !embed && sessionSite ? editAnchor : undefined}
-          subscribed={account?.alerts.status === 'active'}
+          aiEnabled={enrichmentStatus?.enabled === true}
           nameFor={nameFor}
           nameForGroup={nameForGroup}
           draftFor={draftFor}
@@ -1105,7 +1121,7 @@ export function App() {
           }}
         />
       )}
-      {tab === 'log' && (
+      {tab === 'log' && logOn && (
         <LogView
           focusId={focusId}
           count={count}
@@ -1139,7 +1155,6 @@ export function App() {
           accessPoints={map?.accessPoints ?? []}
           dispositions={dispositions}
           onDisposition={saveDisposition}
-          paid={paidAccount(account)}
           recordingSiteId={sessionSite?.id ?? null}
           launchSiteId={preferredSiteId}
           driveRunning={running}

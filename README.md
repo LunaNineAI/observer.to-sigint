@@ -6,9 +6,9 @@ Observer.to records the wireless presence around a place you are responsible for
 
 The Mac app and the Linux app are the scanners. The Mac app records Wi-Fi, public Bluetooth advertisements, and its own GPS, altitude, and speed. The Linux app records public Wi-Fi beacons, public Bluetooth advertisements, and a gpsd fix. The browser shows what the app has already uploaded. An optional Android app can scan as well. The Mac security checklist stays on the Mac.
 
-The observer is free: drives, range, a map, open networks, a log, enrichment, CSV and Markdown export, an owned-network check, and a This Mac security checklist. The owned-network check lists addresses and announced names on a network you own. It does not open video, try passwords, or record traffic. The checklist report stays on the Mac and is not uploaded.
+A signed-in account includes drives, range, a map, open networks, CSV and Markdown export, the PCI PDF, the findings archive, weekly and critical email, Slack, Teams, PagerDuty, a signed webhook, a read API, invites, roles, and client workspaces. There is no subscription. The log and enrichment run only when `DEEPSEEK_API_KEY` is set. Questions use that same key. The owned-network check lists addresses and announced names on a network you own. It does not open video, try passwords, or record traffic. The checklist report stays on the Mac and is not uploaded.
 
-Sign-in is a magic link followed by an authenticator code. That sign-in returns a JWT, and the session stays active only while the app or a browser tab is open. The homepage, terms, and privacy policy are public. The observer and catalog API routes require that JWT, acceptance of the current Terms and Privacy Policy, and an age of 18 or older. The public copies are `legal/terms.md` and `legal/privacy.md`, shown at `/terms` and `/privacy`. Pro is $35 per month. It sends one purple-team alert email per week, an immediate email for a critical site finding, the PCI DSS 11.2.1 PDF, questions about your own records, Slack, Teams, PagerDuty, a signed webhook, and a read API. It also includes invites, roles, and client workspaces. Three viewers are included. Each extra viewer is $10 per month, and each operator is $25 per month. The owner can operate without an operator seat. An invite does not raise the quantity. The Pro owner and each operator can keep one open session, and that session stays on the network address where it started. Pro can also download a zip of the finding log and every retained sweep from the header. The account holder chooses the reviewer. Observer.to does not send that file to an agency. The earlier $5 price, kept as `STRIPE_PRICE_ID`, and the earlier $49 price, kept as `STRIPE_PRO_LEGACY_PRICE_ID`, still map to Pro. An earlier Team price, kept as `STRIPE_TEAM_PRICE_ID`, keeps that seat count. The weekly review is also stored for the Changes tab, including on a free account. An evil twin, and a new Bluetooth advertiser at the site, also notify the Mac or Android device that uploaded the scan. Checkout does not turn the subscription on. The webhook does, and only an `active` subscription is entitled.
+Sign-in is a magic link followed by an authenticator code. That sign-in returns a JWT, and the session stays active only while the app or a browser tab is open. The homepage, terms, and privacy policy are public. The observer and catalog API routes require that JWT, acceptance of the current Terms and Privacy Policy, and an age of 18 or older. The public copies are `legal/terms.md` and `legal/privacy.md`, shown at `/terms` and `/privacy`. The account holder can download a zip of the finding log and every retained sweep from the header. Observer.to does not send that file to an agency. The weekly review is stored on the account. An evil twin, and a new Bluetooth advertiser at the site, also notify the Mac or Android device that uploaded the scan.
 
 ## Prerequisites
 
@@ -98,26 +98,26 @@ Restart the API after you change server environment variables.
 | `JWT_SECRET` | HMAC secret for session JWTs. |
 | `DATA_KEY` | AES-256-GCM key for stored records. |
 | `HMAC_KEY` | HMAC key used to index hardware addresses and sign-in tokens. |
-| `COMP_EMAILS` | Server-only comma-separated operator addresses. Those accounts keep a team plan, alerts, and staff tools without a subscription. Set the same value on the API and on the review job. Leave blank for none. Never use a `VITE_` or `NEXT_PUBLIC_` prefix. |
+| `COMP_EMAILS` | Server-only comma-separated operator addresses. Those accounts keep staff tools. Set the same value on the API and on the review job. Leave blank for none. Never use a `VITE_` or `NEXT_PUBLIC_` prefix. |
 | `DATABASE_URL` | Postgres URL. Local host port `5434`. Default user, password, and database are `wifi`. |
 | `REDIS_URL` | Redis URL. Local development uses TLS (`rediss://localhost:6380`). |
 | `PGSSLROOTCERT` | CA file for Postgres (`certs/ca.crt`). Set this together with `REDIS_CA`. |
 | `REDIS_CA` | CA file for Redis (`certs/ca.crt`). Set this together with `PGSSLROOTCERT`. |
 | `TLS_CERT` | API certificate (`certs/server.crt`). Optional, and only together with `TLS_KEY`. Local setup sets both. |
 | `TLS_KEY` | API private key (`certs/server.key`). Optional, and only together with `TLS_CERT`. |
-| `APP_ORIGIN` | Public origin for magic links and Stripe return URLs. Local default is `http://localhost:5173`. |
+| `APP_ORIGIN` | Public origin for magic links. Local default is `http://localhost:5173`. |
 | `RESEND_API_KEY` | Server-only key for sign-in and alert email. Leave blank to print messages in the API log. |
 | `EMAIL_FROM` | From address Resend is allowed to send. Required when `RESEND_API_KEY` is set. |
-| `STRIPE_SECRET_KEY` | Restricted Stripe key. Leave blank to keep checkout unavailable. |
-| `STRIPE_WEBHOOK_SECRET` | Stripe webhook signing secret. |
-| `STRIPE_PRICE_ID` | Legacy $5 monthly price. An active subscription on this price keeps Pro entitlements. New checkout does not use it. |
-| `STRIPE_PRO_PRICE_ID` | Price id for Pro at $35 per month. Its own Stripe Product. Checkout sells this price only. |
-| `STRIPE_PRO_LEGACY_PRICE_ID` | Earlier Pro price at $49 per month. An active subscription on this price stays Pro, with three viewers and no operator seats until the owner adds them. |
-| `STRIPE_OPERATOR_PRICE_ID` | Price id for an operator at $25 per month. Its own Stripe Product. Quantity is the operator count, and it can be added only while Pro is active. |
-| `STRIPE_VIEWER_PRICE_ID` | Price id for an extra viewer at $10 per month. Its own Stripe Product. Quantity is viewers past the three included. |
-| `STRIPE_TEAM_PRICE_ID` | Earlier Team price. An active subscription keeps that seat count. The owner counts as a seat. New checkout does not use it. |
+| `STRIPE_SECRET_KEY` | Unused. Leave blank. Features are not gated on a subscription. |
+| `STRIPE_WEBHOOK_SECRET` | Unused. Leave blank. |
+| `STRIPE_PRICE_ID` | Unused. Leave blank. |
+| `STRIPE_PRO_PRICE_ID` | Unused. Leave blank. |
+| `STRIPE_PRO_LEGACY_PRICE_ID` | Unused. Leave blank. |
+| `STRIPE_OPERATOR_PRICE_ID` | Unused. Leave blank. |
+| `STRIPE_VIEWER_PRICE_ID` | Unused. Leave blank. |
+| `STRIPE_TEAM_PRICE_ID` | Unused. Leave blank. |
 | `TRUST_PROXY` | Set to `1` when a reverse proxy appends the client address to `X-Forwarded-For`. The last hop is the address that is stored. Leave unset in local development. |
-| `DEEPSEEK_API_KEY` | Server-only key for enrichment and questions. Leave blank to disable both. Never use a `VITE_` prefix. |
+| `DEEPSEEK_API_KEY` | Server-only key for enrichment, the Log tab, and questions. Leave blank to disable all three. Never use a `VITE_` prefix. |
 | `DEEPSEEK_MODEL` | Optional model for enrichment and questions. When unset, enrichment uses `deepseek-flash` and questions use `deepseek-chat`. |
 | `ENRICHMENT_REFRESH_DAYS` | Optional number of days before research is refreshed. Defaults to `30`. |
 | `VITE_DEVICE_API_URL` | API base URL baked into a device build. Optional. |
@@ -163,13 +163,13 @@ npm run dev --prefix site
 
 That server previews the homepage. Use the Vite observer on port 5173 to sign in and call the API.
 
-Create a Stripe Product for Pro at $35 per month, a Product for an operator at $25 per month, and a Product for an extra viewer at $10 per month. Set `STRIPE_PRO_PRICE_ID`, `STRIPE_OPERATOR_PRICE_ID`, `STRIPE_VIEWER_PRICE_ID`, and a restricted key. Point `STRIPE_PRO_LEGACY_PRICE_ID` at the earlier $49 price and keep `STRIPE_PRICE_ID` on the legacy $5 price so those subscribers stay on Pro. Keep `STRIPE_TEAM_PRICE_ID` on the earlier Team price so that seat count still applies. Forward webhooks to the local HTTPS API with the Stripe CLI. The dev certificate is self-signed, so the CLI has to accept it. Checkout does not turn the subscription on by itself. The webhook does, and only an `active` subscription receives the weekly email, the immediate critical email, and can ask questions. Stripe Tax stays off until you have a tax registration.
+Stripe is not required. Reports, alerts, invites, and the read API work for a signed-in account. Leave the Stripe variables unset.
 
 Place lookup calls the US Census Bureau, USGS, and the federal USA Structures service, so the machine running the API needs outbound HTTPS.
 
 ## Device enrichment
 
-Set `DEEPSEEK_API_KEY` in `.env` and restart the API to enable enrichment. The key is used only by the server and must never use a `VITE_` prefix. The same key answers questions for an `active` subscription, using only that account's records. When `DEEPSEEK_MODEL` is unset, enrichment uses `deepseek-flash` and questions use `deepseek-chat`.
+Set `DEEPSEEK_API_KEY` in `.env` and restart the API to enable enrichment, the Log tab, and questions. Leave it blank to keep those off. The rest of the observer still runs. The key is used only by the server and must never use a `VITE_` prefix. Questions use only that account's records. When `DEEPSEEK_MODEL` is unset, enrichment uses `deepseek-flash` and questions use `deepseek-chat`.
 
 The worker automatically queues eligible named Wi-Fi and Bluetooth records, backfills existing records, and refreshes results older than `ENRICHMENT_REFRESH_DAYS` (default 30). A lookup is shared by radio kind, device title, vendor OUIs, service UUIDs, Wi-Fi standard, and address type. Station count, capabilities, security, and channel width stay on the observation and do not start another lookup. Hidden networks, address-only records, and generic names are skipped.
 

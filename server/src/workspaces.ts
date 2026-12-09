@@ -1,8 +1,7 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import type pg from 'pg'
-import { inviteAllowed, seatLimitMessage, viewerCap } from '../../shared/plans.js'
 import { appOrigin } from './auth.js'
-import { entitledPlan, type Entitlement } from './comp.js'
+import type { Entitlement } from './comp.js'
 import { emailHmac, encryptJson, decryptJson, hmacKey } from './crypto.js'
 import { ApiError } from './http.js'
 import { sendEmail } from './mail.js'
@@ -167,60 +166,6 @@ async function firmIdFor(db: Db, orgId: string, kind: OrgKind): Promise<string> 
   return (await loadOrg(db, orgId))?.parent_org_id ?? orgId
 }
 
-async function billingEntitlement(db: Db, userId: string): Promise<Entitlement> {
-  const result = await db.query<{
-    email_payload: Buffer
-    email_nonce: Buffer
-    status: string | null
-    plan: string | null
-    seat_quantity: number | null
-    operator_quantity: number | null
-    viewer_addon_quantity: number | null
-  }>(
-    `SELECT users.email_payload, users.email_nonce,
-            subscriptions.status, subscriptions.plan, subscriptions.seat_quantity,
-            subscriptions.operator_quantity, subscriptions.viewer_addon_quantity
-     FROM users
-     LEFT JOIN subscriptions ON subscriptions.user_id = users.id
-     WHERE users.id = $1`,
-    [userId],
-  )
-  const row = result.rows[0]
-  if (!row) return entitledPlan(null, null, null, null)
-  return entitledPlan(
-    decryptJson<string>(row.email_payload, row.email_nonce),
-    row.status,
-    row.plan,
-    row.seat_quantity,
-    row.operator_quantity,
-    row.viewer_addon_quantity,
-  )
-}
-
-function paidEntitlement(entitlement: Entitlement): boolean {
-  return entitlement.status === 'active' && (entitlement.plan === 'pro' || entitlement.plan === 'team')
-}
-
-async function countOf(db: Db, sql: string, params: unknown[]): Promise<number> {
-  const result = await db.query<{ count: string }>(sql, params)
-  return Number(result.rows[0]?.count ?? 0)
-}
-
-async function roleUsage(db: Db, firmId: string, role: 'operator' | 'viewer'): Promise<{ members: number; pending: number }> {
-  const members = await countOf(
-    db,
-    'SELECT count(*)::text AS count FROM memberships WHERE org_id = $1 AND role = $2',
-    [firmId, role],
-  )
-  const pending = await countOf(
-    db,
-    `SELECT count(*)::text AS count FROM org_invites
-     WHERE org_id = $1 AND role = $2 AND accepted_at IS NULL AND expires_at > now()`,
-    [firmId, role],
-  )
-  return { members, pending }
-}
-
 async function memberRole(db: Db, firmId: string, email: string): Promise<OrgRole | null> {
   const result = await db.query<{ role: OrgRole }>(
     `SELECT memberships.role
@@ -232,7 +177,7 @@ async function memberRole(db: Db, firmId: string, email: string): Promise<OrgRol
   return result.rows[0]?.role ?? null
 }
 
-async function assertInviteRoom(db: Db, firmId: string, email: string, role: 'operator' | 'viewer', entitlement: Entitlement): Promise<void> {
+async function assertInviteRoom(db: Db, firmId: string, email: string, role: 'operator' | 'viewer'): Promise<void> {
   const existing = await memberRole(db, firmId, email)
   if (existing === role || existing === 'owner') throw new ApiError(409, 'already in this workspace')
   const pending = await db.query(
@@ -242,22 +187,6 @@ async function assertInviteRoom(db: Db, firmId: string, email: string, role: 'op
     [firmId, emailHmac(email)],
   )
   if ((pending.rowCount ?? 0) > 0) throw new ApiError(409, 'invite already sent')
-  if (entitlement.legacy) {
-    const members = await memberCount(db, firmId)
-    const waiting = await countOf(
-      db,
-      `SELECT count(*)::text AS count FROM org_invites
-       WHERE org_id = $1 AND accepted_at IS NULL AND expires_at > now()`,
-      [firmId],
-    )
-    if (!existing && !inviteAllowed(entitlement.seats, members + waiting)) {
-      throw new ApiError(409, seatLimitMessage(role, true))
-    }
-    return
-  }
-  const usage = await roleUsage(db, firmId, role)
-  const cap = role === 'operator' ? entitlement.operatorQuantity : viewerCap(entitlement.viewerAddonQuantity)
-  if (usage.members + usage.pending >= cap) throw new ApiError(409, seatLimitMessage(role, false))
 }
 
 export async function createOrgInvite(
@@ -270,9 +199,7 @@ export async function createOrgInvite(
   if (role !== 'operator' && role !== 'viewer') throw new ApiError(400, 'role is invalid')
   const firmId = await firmIdFor(db, scope.orgId, scope.kind)
   await db.query('SELECT id FROM orgs WHERE id = $1 FOR UPDATE', [firmId])
-  const entitlement = await billingEntitlement(db, scope.billingUserId)
-  if (!paidEntitlement(entitlement)) throw new ApiError(402, 'subscription required')
-  await assertInviteRoom(db, firmId, email, role, entitlement)
+  await assertInviteRoom(db, firmId, email, role)
   await db.query(`UPDATE orgs SET kind = 'firm' WHERE id = $1 AND kind = 'personal'`, [firmId])
   const pair = tokenPair('invite')
   const sealed = encryptJson(email)
@@ -307,67 +234,8 @@ export async function expireInviteToken(db: Db, token: string): Promise<void> {
   )
 }
 
-async function roleRank(db: Db, firmId: string, userId: string, role: OrgRole): Promise<number | null> {
-  const result = await db.query<{ rank: string }>(
-    `SELECT (1 + count(*))::text AS rank
-     FROM memberships older
-     WHERE older.org_id = $1
-       AND older.role = $3
-       AND EXISTS (
-         SELECT 1 FROM memberships mine
-         WHERE mine.org_id = $1 AND mine.user_id = $2 AND mine.role = $3
-       )
-       AND (
-         older.created_at < (SELECT created_at FROM memberships WHERE org_id = $1 AND user_id = $2)
-         OR (
-           older.created_at = (SELECT created_at FROM memberships WHERE org_id = $1 AND user_id = $2)
-           AND older.user_id < $2::uuid
-         )
-       )`,
-    [firmId, userId, role],
-  )
-  const mine = await db.query(
-    'SELECT 1 FROM memberships WHERE org_id = $1 AND user_id = $2 AND role = $3',
-    [firmId, userId, role],
-  )
-  if ((mine.rowCount ?? 0) === 0) return null
-  return Number(result.rows[0]?.rank ?? 1)
-}
-
-async function nonOwnerRank(db: Db, firmId: string, userId: string): Promise<number | null> {
-  const mine = await db.query<{ role: OrgRole }>(
-    'SELECT role FROM memberships WHERE org_id = $1 AND user_id = $2',
-    [firmId, userId],
-  )
-  if (!mine.rows[0] || mine.rows[0].role === 'owner') return mine.rows[0]?.role === 'owner' ? 0 : null
-  const result = await db.query<{ rank: string }>(
-    `SELECT (1 + count(*))::text AS rank
-     FROM memberships older
-     WHERE older.org_id = $1
-       AND older.role <> 'owner'
-       AND (
-         older.created_at < (SELECT created_at FROM memberships WHERE org_id = $1 AND user_id = $2)
-         OR (
-           older.created_at = (SELECT created_at FROM memberships WHERE org_id = $1 AND user_id = $2)
-           AND older.user_id < $2::uuid
-         )
-       )`,
-    [firmId, userId],
-  )
-  return Number(result.rows[0]?.rank ?? 1)
-}
-
-export async function membershipCovered(db: Db, scope: OrgScope, entitlement: Entitlement): Promise<boolean> {
-  if (scope.role === 'owner') return true
-  const firmId = await firmIdFor(db, scope.orgId, scope.kind)
-  if (entitlement.legacy) {
-    const rank = await nonOwnerRank(db, firmId, scope.actorId)
-    return rank != null && rank <= Math.max(0, entitlement.seats - 1)
-  }
-  const rank = await roleRank(db, firmId, scope.actorId, scope.role)
-  if (rank == null) return false
-  const cap = scope.role === 'operator' ? entitlement.operatorQuantity : viewerCap(entitlement.viewerAddonQuantity)
-  return rank <= cap
+export async function membershipCovered(_db: Db, _scope: OrgScope, _entitlement: Entitlement): Promise<boolean> {
+  return true
 }
 
 export interface RosterMember {
@@ -468,18 +336,6 @@ export async function acceptOrgInvite(db: Db, userId: string, email: string, raw
   if (invited !== email) return null
   const org = await loadOrg(db, row.org_id)
   if (!org) return null
-  const entitlement = await billingEntitlement(db, org.owner_user_id)
-  if (!paidEntitlement(entitlement)) throw new ApiError(402, 'subscription required')
-  const existing = await memberRole(db, row.org_id, email)
-  if (entitlement.legacy) {
-    if (!existing && !inviteAllowed(entitlement.seats, await memberCount(db, row.org_id))) {
-      throw new ApiError(409, seatLimitMessage(row.role, true))
-    }
-  } else if (existing !== row.role) {
-    const usage = await roleUsage(db, row.org_id, row.role)
-    const cap = row.role === 'operator' ? entitlement.operatorQuantity : viewerCap(entitlement.viewerAddonQuantity)
-    if (usage.members >= cap) throw new ApiError(409, seatLimitMessage(row.role, false))
-  }
   await db.query(
     `INSERT INTO memberships (org_id, user_id, role)
      VALUES ($1, $2, $3)

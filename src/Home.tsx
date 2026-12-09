@@ -20,7 +20,7 @@ export function Home() {
           <li>A floor inventory misses what a phone can actually hear. Neighboring open Wi-Fi, guest radios, and Bluetooth advertisers show up only while you walk the site.</li>
           <li>Listing those networks by joining them or capturing traffic is the wrong tool, and often unlawful. Observer.to records public beacons only.</li>
           <li>A device name does not say whether the product is still supported or listed in public advisories and CISA KEV. Enrichment ties that public research to names you observed. It does not download exploit code.</li>
-          <li>Purple-team evidence goes stale. Site activity keeps the findings from the walk. The paid plan emails a weekly review, and emails immediately when a site finding is critical.</li>
+          <li>Purple-team evidence goes stale. Site activity keeps the findings from the walk. The account emails a weekly review, and emails immediately when a site finding is critical.</li>
         </ul>
       </section>
       <section>
@@ -36,12 +36,8 @@ export function Home() {
       </section>
       <section className="price">
         <article>
-          <h2>Free</h2>
-          <p>Sign in and use the observer: drives, range, map, open networks, log, enrichment, exports, and sites.</p>
-        </article>
-        <article>
-          <h2>$5 per month</h2>
-          <p>One purple-team alert email each week, plus an immediate email when a site finding is critical. Open networks, high-risk public research, site findings, site events, and what is new since the last review. Questions use this account's own records. The Android app and the Mac app notify the uploading device when a scan opens an evil twin, and when a new Bluetooth advertiser is heard at the site.</p>
+          <h2>Included</h2>
+          <p>Sign in and use the observer: drives, range, map, open networks, exports, sites, weekly and critical email, and the findings archive. The log and enrichment run when this server has a DeepSeek key. Questions use that same key and this account's own records.</p>
         </article>
       </section>
       <section>

@@ -7,10 +7,10 @@ export type AskDataset = 'wifi' | 'account'
 
 export function AskBox({
   dataset,
-  subscribed,
+  enabled,
 }: {
   dataset: AskDataset
-  subscribed: boolean
+  enabled: boolean
 }) {
   const [question, setQuestion] = useState('')
   const [answer, setAnswer] = useState('')
@@ -33,7 +33,7 @@ export function AskBox({
     }
   }
 
-  if (!subscribed) return <p className="note">Questions about this account are part of the $5 monthly plan.</p>
+  if (!enabled) return null
   return (
     <form className="ask" onSubmit={(event) => void submit(event)}>
       <label>

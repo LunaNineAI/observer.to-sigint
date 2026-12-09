@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { Redis } from 'ioredis'
 import pg from 'pg'
-import { compEmails, entitledPlan, isCompEmail, type Entitlement } from './comp.js'
+import { entitledPlan, isCompEmail, type Entitlement } from './comp.js'
 import {
   acceptOrgInvite,
   cancelOrgInvite,
@@ -315,11 +315,6 @@ function enrichmentErrorMessage(error: unknown): string {
   if (/invalid JSON/i.test(message)) return 'DeepSeek returned invalid JSON'
   if (/no evidence/i.test(message)) return 'DeepSeek search returned no evidence'
   return 'device enrichment failed'
-}
-
-function hmacMatch(column: 'users.email_hmac' | 'owner.email_hmac', count: number): string {
-  if (count <= 0) return 'FALSE'
-  return Array.from({ length: count }, (_, index) => `${column} = $${index + 1}`).join(' OR ')
 }
 
 export class Store {
@@ -1583,8 +1578,6 @@ export class Store {
   }
 
   async alertCandidates(): Promise<{ id: string; email: string; lastAlertAt: string | null }[]> {
-    const hmacs = compEmails().map((email) => emailHmac(email))
-    const comp = hmacMatch('users.email_hmac', hmacs.length)
     const result = await this.db.query<{
       id: string
       email_payload: Buffer
@@ -1593,15 +1586,9 @@ export class Store {
     }>(
       `SELECT users.id, users.email_payload, users.email_nonce, users.last_alert_at
        FROM users
-       LEFT JOIN subscriptions ON subscriptions.user_id = users.id
-       WHERE (
-         subscriptions.status = 'active'
-         OR ${comp}
-       )
-         AND (users.last_alert_at IS NULL OR users.last_alert_at < now() - interval '7 days')
-       ORDER BY users.last_alert_at NULLS FIRST
+       WHERE users.last_alert_at IS NULL OR users.last_alert_at < now() - interval '7 days'
+       ORDER BY users.last_alert_at NULLS FIRST, users.created_at DESC
        LIMIT 50`,
-      hmacs,
     )
     return result.rows.map((row) => ({
       id: row.id,
@@ -1626,28 +1613,17 @@ export class Store {
   }
 
   async criticalRecipients(): Promise<{ id: string; email: string }[]> {
-    const hmacs = compEmails().map((email) => emailHmac(email))
-    const comp = hmacMatch('users.email_hmac', hmacs.length)
-    const ownerComp = hmacMatch('owner.email_hmac', hmacs.length)
     const result = await this.db.query<{ id: string; email_payload: Buffer; email_nonce: Buffer }>(
       `SELECT users.id, users.email_payload, users.email_nonce
        FROM users
-       LEFT JOIN subscriptions ON subscriptions.user_id = users.id
-       WHERE (
-         subscriptions.status = 'active'
-         OR ${comp}
-       )
-         AND EXISTS (SELECT 1 FROM sites WHERE sites.user_id = users.id)
+       WHERE EXISTS (SELECT 1 FROM sites WHERE sites.user_id = users.id)
        UNION
        SELECT client.id, owner.email_payload, owner.email_nonce
        FROM orgs client
        JOIN orgs firm ON firm.id = client.parent_org_id
        JOIN users owner ON owner.id = firm.owner_user_id
-       LEFT JOIN subscriptions ON subscriptions.user_id = owner.id
        WHERE client.kind = 'client'
-         AND EXISTS (SELECT 1 FROM sites WHERE sites.user_id = client.id)
-         AND (subscriptions.status = 'active' OR ${ownerComp})`,
-      hmacs,
+         AND EXISTS (SELECT 1 FROM sites WHERE sites.user_id = client.id)`,
     )
     return result.rows.map((row) => ({
       id: row.id,

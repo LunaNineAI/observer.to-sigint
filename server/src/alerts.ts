@@ -23,7 +23,7 @@ export function alertShouldSend(input: {
   observationCount: number
   now: number
 }): boolean {
-  if (input.status !== 'active') return false
+  void input.status
   if (input.observationCount <= 0) return false
   if (!input.lastAlertAt) return true
   return input.now - Date.parse(input.lastAlertAt) >= ALERT_INTERVAL_MS
@@ -238,7 +238,8 @@ export function observerLink(campaign: 'weekly-review' | 'critical-alert'): stri
 }
 
 export function criticalShouldSend(status: string): boolean {
-  return status === 'active'
+  void status
+  return true
 }
 
 export function underCriticalCap(sentToday: number): boolean {

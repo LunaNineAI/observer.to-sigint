@@ -6,7 +6,6 @@ import pg from 'pg'
 import { askAccount } from './ask.js'
 import { readSession, signSession } from './auth.js'
 import { bssidHmac, decryptJson, encryptJson } from './crypto.js'
-import { ApiError } from './http.js'
 import { findingsArchiveFor } from './findingsArchiveData.js'
 import { Store, type ScanInput } from './store.js'
 import { emptyReview } from '../../shared/review.js'
@@ -85,10 +84,8 @@ try {
   const unpaid = await store.upsertUser(`scope-test-${stamp}-free@example.com`)
   createdIds.push(unpaid.id)
   await store.acceptLegal(unpaid.id, '1991-01-01', TOS_VERSION, PRIVACY_VERSION)
-  await assert.rejects(
-    () => askAccount(store, unpaid.id, { dataset: 'wifi', question: 'names' }, async () => 'no'),
-    (error: unknown) => error instanceof ApiError && error.status === 402,
-  )
+  const freeAnswer = await askAccount(store, unpaid.id, { dataset: 'wifi', question: 'names' }, async () => 'no records here')
+  assert.equal(freeAnswer.answer, 'no records here')
 
   const sealedSpeaker = encryptJson({
     name: 'SecretSpeaker',

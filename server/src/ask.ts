@@ -24,15 +24,13 @@ export async function askAccount(
   userId: string,
   body: unknown,
   complete?: (question: string, excerpt: string) => Promise<string>,
-  billingUserId = userId,
 ): Promise<{ answer: string; excerpt: string; id: string; askedAt: string }> {
   if (!body || typeof body !== 'object') throw new ApiError(400, 'question is required')
   const record = body as { dataset?: unknown; question?: unknown }
   if (!isAskDataset(record.dataset)) throw new ApiError(400, 'dataset is invalid')
   const question = typeof record.question === 'string' ? record.question.trim() : ''
   if (!question || question.length > 1000) throw new ApiError(400, 'question is required')
-  const subscription = await store.subscriptionFor(billingUserId)
-  if (subscription.status !== 'active') throw new ApiError(402, 'subscription required')
+  if (!process.env.DEEPSEEK_API_KEY?.trim() && !complete) throw new ApiError(503, 'AI is not configured')
   const excerpt = await store.askExcerpt(userId, record.dataset, question)
   const answer = (await (complete ?? deepseekAnswer)(question, excerpt)).trim()
   if (!answer || exploitShaped(answer)) throw new ApiError(502, 'the assistant returned an empty answer')

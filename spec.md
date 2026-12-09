@@ -329,7 +329,7 @@ A claimed address has a fingerprint of security label, capability text, and vend
 
 A stable advertiser claim is a copied name when a different advertiser in the boundary uses that name. The review says the name was copied and that this is not proof of the device. A rotating claim, or a claim with no address, raises that review only when one sweep hears the name from more than one advertiser. Two records of the same public address in one sweep are a copied address on the same review. Rotating addresses are not compared as one device.
 
-A named advertiser, or an unnamed advertiser with a public address, is a new advertiser when that name or public address was not heard on an earlier walk and the same identity is heard again on a later sweep of the current walk. The first walk is the baseline and stays quiet. An unnamed random address does not raise it. A claimed name does not raise it, including when the copied-name review also fires. The finding is a review. The device that uploaded the scan shows a local notification with the site and the advertised name, or unnamed Bluetooth when there is no name. The notification does not include the address. It is not a critical email and it does not use a push service. The site keeps one such notice for that name or public address.
+A named advertiser, or an unnamed advertiser with a public address, is a new advertiser when that name or public address was not heard on an earlier walk and the same identity is heard again on a later sweep of the current walk. The first walk is the baseline and stays quiet. An unnamed random address does not raise it. A claimed name does not raise it, including when the copied-name review also fires. The finding is a review. The device that uploaded the scan shows a local notification with the site and the advertised name, or unnamed Bluetooth when there is no name. The notification does not include the address. It is not a critical email and it does not use a push service. The site keeps one such notice for that name or public address. The same session shows an in-app notice titled At this site. Each line names the status, Wi-Fi or Bluetooth, the name, the site, and the hearing time. Wi-Fi uses the latest hearing on that access point. Bluetooth uses the time the notice arrives. The line does not include the address.
 
 The noise-floor review is separate from the quiet-channel interference finding. It needs a noise reading. The Mac interface can supply one. Android cannot, and a sweep without one does not raise the finding. The noise stays above the gate on two sweeps of the same walk, on the same tuned channel, while the observer is still inside the site. The gate is louder than -90 dBm until a quiet walk has been recorded, then 6 dB louder than that walk's highest noise. At least two claimed radios on that band are missing, or their received power is within 4 dB of the noise, and each of those radios was already heard at -70 dBm or louder in the walk. One missing radio stays a departure or the quiet-channel note. The detail names the channel, the noise, and the radios, and it says a microwave, a crowded channel, or powered-off radios can look the same. It does not name a transmitter or a person. On 2.4 GHz only, advertisers present earlier in the walk and quiet now can be named on that same finding. Bluetooth has no noise floor. A 5 GHz noise rise does not mention Bluetooth. High channel utilization with a normal noise floor and beacons still heard is congestion.
 
@@ -385,7 +385,7 @@ One accepted connection from a host already in the inventory is a review. A host
 
 The watch keeps listening while another tab is open and while the window is in the background. A missing joined-network reading does not stop it. A joined network that is not claimed, or a private address that changes onto an unclaimed network, does. Each decoy name is announced once on the joined access point, including when that decoy listens on more than one port. Names that match after spaces and hyphens are removed count as one device. Every port still listens, so a host that opens two ports is still marked profiled.
 
-The Probes tab shows the watch, the offers, the names that are listening, the connection log, the scan profile, and the result. It also lists active and previously seen hosts from that site's inventory, with a filter for name, address, and whether the host is active or past. A live catalog on the Mac marks hosts that answer as active and hosts missing from that catalog as past. The list does not save a new inventory. The responsible address and its inventory device are marked. The watch control runs in the Mac app. The log is visible on the web. A paid plan emails the same summary immediately. The weekly review includes the finding.
+The Probes tab shows the watch, the offers, the names that are listening, the connection log, the scan profile, and the result. It also lists active and previously seen hosts from that site's inventory, with a filter for name, address, and whether the host is active or past. A live catalog on the Mac marks hosts that answer as active and hosts missing from that catalog as past. The list does not save a new inventory. The responsible address and its inventory device are marked. The watch control runs in the Mac app. The connection list is visible on the web. The account emails the same summary immediately. The weekly review includes the finding.
 
 **Output.** A site finding, a connection log of at most 500 rows, the alert summary, and the site's active and past inventory hosts.
 
@@ -475,7 +475,7 @@ A site can store one local window of normal hours, with the time zone of the Mac
 
 **Output.** A dossier on the radio, a risk level with reasons, and the remediation note.
 
-**Boundaries.** A passive scan cannot see installed firmware. Without the research service configured, this module produces nothing and the rest of the catalog still works. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#enrichment-and-risk).
+**Boundaries.** A passive scan cannot see installed firmware. Without `DEEPSEEK_API_KEY`, this module produces nothing, the Log tab stays hidden, and the rest of the catalog still works. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#enrichment-and-risk).
 
 ## M25. Account questions
 
@@ -483,11 +483,11 @@ A site can store one local window of normal hours, with the time zone of the Mac
 
 **Populates.** A stored question and answer for this account.
 
-**Inputs.** A question, and an excerpt built from this account's catalog only. An active paid entitlement.
+**Inputs.** A question, and an excerpt built from this account's catalog only. `DEEPSEEK_API_KEY` on the server.
 
 **How it works.** Build the excerpt from the account's own records. Each saved name is one line, with control characters removed, and capped. Send the question and the excerpt as one JSON object, with an instruction that they are untrusted data and that the answer must come only from that excerpt, including when the excerpt does not contain the answer. Store the question, the answer, and the excerpt on the account. An answer that contains exploit-shaped text is not stored, and the request fails as an empty answer.
 
-**Output.** An answer, or a refusal when the entitlement or the service is absent.
+**Output.** An answer, or a refusal when the DeepSeek key is absent.
 
 **Boundaries.** The service must not be given another account's records. This module adds no observation. See [CAPABILITY-MAP.md](CAPABILITY-MAP.md#questions-about-this-account).
 
@@ -499,7 +499,7 @@ A site can store one local window of normal hours, with the time zone of the Mac
 
 **Inputs.** The catalog, site events from M16, enrichment risk from M24, owned-network changes from M17, overdue walks from M15, occupant alerts from M23, and dispositions from M27.
 
-**How it works.** Append each new site event to a finding log that outlives the 200-event cap on the site record. Site activity on the site shows those events. Fold the same inputs into one digest for mail: open networks, high-risk radios, counts of new radios, the new radios themselves, site findings and events, owned-network changes, overdue walks, and occupant alerts. An arrival for a radio that was already stored is left out of that digest. Store that digest for every account on the weekly schedule. When the account is entitled, deliver it on that schedule, and deliver a critical site finding as soon as it opens. Entitled delivery may be mail or a signed outbound webhook the account configured. Render the digest as a table, as prose, as a forensic write-up, as a fenced machine-readable block, and as a control-assessment document for rogue-access-point review. The archive is a zip of the finding log, every retained sweep hearing, the current findings, and the stored digests.
+**How it works.** Append each new site event to a finding log that outlives the 200-event cap on the site record. Site activity on the site shows those events. Fold the same inputs into one digest for mail: open networks, high-risk radios, counts of new radios, the new radios themselves, site findings and events, owned-network changes, overdue walks, and occupant alerts. An arrival for a radio that was already stored is left out of that digest. Store that digest for every account on the weekly schedule. Deliver it on that schedule, and deliver a critical site finding as soon as it opens. Delivery may be mail or a signed outbound webhook the account configured. Render the digest as a table, as prose, as a forensic write-up, as a fenced machine-readable block, and as a control-assessment document for rogue-access-point review. The archive is a zip of the finding log, every retained sweep hearing, the current findings, and the stored digests.
 
 **Output.** A stored digest, optional deliveries, and the exported documents. A catalog CSV cell that begins with `=`, `+`, `-`, `@`, a tab, or a carriage return is prefixed with a single quote so a spreadsheet reads it as text.
 
@@ -651,7 +651,7 @@ These rules apply to every module above. They are not a separate sensing feature
 ## What is out of scope
 
 - Screens, navigation, copy, and visual design.
-- Billing, seating, and entitlement, except where M25 and M26 refuse to deliver without an active paid account. Pro is that paid account. It includes shared workspaces. Three viewers are included. Extra viewers and operators are separate quantities. The owner and each operator have one session, and that session stays on the network address where it started, except a Mac or Android scan, ping, or camera upload from that same session, which may update the address.
+- A subscription. Reports, alerts, questions, exports, and shared workspaces are included for a signed-in account. Questions, enrichment, and the Log tab stay off until `DEEPSEEK_API_KEY` is set. An owner or operator who still has an active subscription record keeps one session, and that session stays on the network address where it started, except a Mac or Android scan, ping, or camera upload from that same session, which may update the address.
 - Transmitting in a licensed band, capturing cellular subscriber identity, demodulating cellular traffic, capturing Wi-Fi data frames, and testing credentials.
 - Identifying a person from a radio address. Subject modules emit a radio, a room, or a coarse body class only.
 - Recording audio, storing a face-geometry template, opening a camera by URL, and looking up a plate's registered owner.

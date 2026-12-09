@@ -7,7 +7,7 @@ import type { CellRecord, DeviceRecord, NetworkRecord, OpenRow } from './types.j
 const now = Date.parse('2026-11-21T00:00:00Z')
 assert.equal(alertShouldSend({ status: 'active', lastAlertAt: null, observationCount: 1, now }), true)
 assert.equal(alertShouldSend({ status: 'active', lastAlertAt: null, observationCount: 0, now }), false)
-assert.equal(alertShouldSend({ status: 'past_due', lastAlertAt: null, observationCount: 3, now }), false)
+assert.equal(alertShouldSend({ status: 'past_due', lastAlertAt: null, observationCount: 3, now }), true)
 assert.equal(alertShouldSend({
   status: 'active',
   lastAlertAt: new Date(now - ALERT_INTERVAL_MS + 1000).toISOString(),
@@ -210,8 +210,8 @@ const firstPass = pendingCritical(site.id, site.events, new Set())
 assert.deepEqual(firstPass.map((event) => event.kind), ['evil_twin'])
 assert.equal(pendingCritical(site.id, site.events, new Set([key])).length, 0)
 assert.equal(criticalShouldSend('active'), true)
-assert.equal(criticalShouldSend('none'), false)
-assert.equal(criticalShouldSend('past_due'), false)
+assert.equal(criticalShouldSend('none'), true)
+assert.equal(criticalShouldSend('past_due'), true)
 assert.equal(alertShouldSend({
   status: 'active',
   lastAlertAt: new Date(now).toISOString(),

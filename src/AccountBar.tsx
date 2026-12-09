@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useRef, useState } from 'react'
+import { FormEvent, useEffect, useState } from 'react'
 import { errorText, logError } from '../shared/outputLog'
 import { useLoggedError } from './OutputLog'
 import type { AccountScore } from '../shared/score'
@@ -8,82 +8,7 @@ import { track } from './analytics'
 import { isDemoMode } from './demo'
 import { clearSession, sessionToken } from './session'
 import { Wardrive } from './native/drive'
-import { SignInForm } from './SignInForm'
 import type { UnitSystem } from '../shared/units'
-
-const UPGRADE_DISMISSED = 'observer.upgrade.dismissed'
-
-export function alertLabel(status: string): string {
-  if (status === 'active') return 'Weekly alerts are on.'
-  if (status === 'none') return 'Weekly alerts are off.'
-  return 'Weekly alerts are paused.'
-}
-
-export function paidAccount(account: Account | null): boolean {
-  return account?.alerts.status === 'active' && (account.alerts.plan === 'pro' || account.alerts.plan === 'team')
-}
-
-export function UpgradeBanner({ account }: { account: Account | null }) {
-  const [dismissed, setDismissed] = useState(() => localStorage.getItem(UPGRADE_DISMISSED) === '1')
-  const [emailOpen, setEmailOpen] = useState(false)
-  const [error, setError] = useLoggedError()
-  const [busy, setBusy] = useState(false)
-
-  const visible = !dismissed && Boolean(account && account.alerts.status !== 'active')
-  const shown = useRef(false)
-  useEffect(() => {
-    if (!visible || shown.current) return
-    shown.current = true
-    track('upgrade_shown', { plan: account?.alerts.plan ?? 'free' })
-  }, [account, visible])
-
-  if (!visible) return null
-
-  function dismiss() {
-    localStorage.setItem(UPGRADE_DISMISSED, '1')
-    setDismissed(true)
-    track('upgrade_dismissed')
-  }
-
-  async function upgrade() {
-    if (!sessionToken()) {
-      setEmailOpen(true)
-      return
-    }
-    setBusy(true)
-    setError('')
-    track('upgrade_clicked', { plan: 'pro' })
-    try {
-      const url = await api.checkout()
-      track('checkout_started', { plan: 'pro' })
-      window.location.assign(url)
-    } catch (reason: unknown) {
-      setError(reason instanceof Error ? reason.message : 'Billing is unavailable')
-      setBusy(false)
-    }
-  }
-
-  return (
-    <aside className="upgrade" role="region" aria-label="Upgrade">
-      <p>
-        <strong>Pro is $35 per month.</strong> Reports, alerts, questions, Slack, Teams, PagerDuty, a signed webhook, a read API, and shared workspaces. Three viewers are included. Extra viewers are $10 per month. Operators are $25 per month.
-      </p>
-      <div className="upgrade-side">
-        <div className="actions">
-          {emailOpen ? (
-            <SignInForm action="Send link" />
-          ) : (
-            <button type="button" onClick={() => void upgrade()} disabled={busy}>
-              {busy ? 'Opening…' : 'Pro, $35'}
-            </button>
-          )}
-          <button type="button" onClick={dismiss}>Dismiss</button>
-        </div>
-        {error && <p className="warn">{error}</p>}
-      </div>
-    </aside>
-  )
-}
 
 export function AccountBar({
   account: incoming,
@@ -96,7 +21,6 @@ export function AccountBar({
 }) {
   const [account, setAccount] = useState(incoming)
   const [error, setError] = useLoggedError()
-  const [busy, setBusy] = useState(false)
   const [score, setScore] = useState<AccountScore | null>(null)
   const [sessions, setSessions] = useState<{ id: string; client: string; label: string; createdAt: string; lastSeenAt: string }[]>([])
   const [current, setCurrent] = useState<string | null>(null)
@@ -104,8 +28,6 @@ export function AccountBar({
   const [open, setOpen] = useState(false)
   const [profileOpen, setProfileOpen] = useState(false)
   const staff = account.staff === true && !isDemoMode()
-  const canManage = account.alerts.portal
-  const plan = account.alerts.status === 'active' ? 'Pro is on.' : alertLabel(account.alerts.status)
 
   useEffect(() => {
     setAccount(incoming)
@@ -177,19 +99,6 @@ export function AccountBar({
     }
   }
 
-  async function openPortal() {
-    setBusy(true)
-    setError('')
-    try {
-      const url = await api.portal()
-      track('portal_opened')
-      window.location.assign(url)
-    } catch (reason: unknown) {
-      setError(reason instanceof Error ? reason.message : 'Billing is unavailable')
-      setBusy(false)
-    }
-  }
-
   async function openAnalytics() {
     setError('')
     try {
@@ -215,7 +124,6 @@ export function AccountBar({
     <div className="account">
       <div className="account-bar">
         <span>{account.email}</span>
-        <span>{plan}</span>
         {score && !isDemoMode() && <span>{score.points} points · {score.title}</span>}
         {staff && <button type="button" onClick={() => void openAnalytics()}>Analytics</button>}
         {!isDemoMode() && <button type="button" onClick={() => setProfileOpen((value) => !value)}>Profile</button>}
@@ -226,9 +134,6 @@ export function AccountBar({
       {open && (
         <div className="account-panel" id="account-panel">
           <WorkspaceControls account={account} />
-          {canManage && (
-            <button type="button" onClick={() => void openPortal()} disabled={busy}>Manage subscription</button>
-          )}
           <label>
             Observation window
             <select aria-label="Observation window" value={observationDays} onChange={(event) => void saveWindow(Number(event.target.value))}>
@@ -331,14 +236,9 @@ function WorkspaceControls({ account }: { account: Account }) {
   const workspaces = account.workspaces ?? []
   const selected = typeof localStorage !== 'undefined' ? localStorage.getItem('observer.org') : null
   const current = workspaces.find((workspace) => workspace.id === selected) ?? workspaces.find((workspace) => workspace.id === account.id) ?? workspaces[0]
-  const paid = paidAccount(account)
-  const legacy = account.alerts.legacy === true || (account.alerts.legacy == null && account.alerts.plan === 'team')
   const owner = current?.role === 'owner'
-  const [operators, setOperators] = useState(account.alerts.operatorQuantity ?? 0)
-  const [extraViewers, setExtraViewers] = useState(account.alerts.viewerAddonQuantity ?? 0)
   const [members, setMembers] = useState<{ userId: string; email: string; role: 'owner' | 'operator' | 'viewer' }[]>([])
   const [invites, setInvites] = useState<{ id: string; email: string; role: 'operator' | 'viewer' }[]>([])
-  const [seatBusy, setSeatBusy] = useState(false)
   const [email, setEmail] = useState('')
   const [role, setRole] = useState<'operator' | 'viewer'>('viewer')
   const [clientName, setClientName] = useState('')
@@ -352,7 +252,7 @@ function WorkspaceControls({ account }: { account: Account }) {
   const [tokens, setTokens] = useState<{ label: string; createdAt: string }[]>([])
 
   useEffect(() => {
-    if (!paidAccount(account) || !current || current.role === 'viewer') return
+    if (!current || current.role === 'viewer') return
     let stop = false
     void api.destinations().then((rows) => {
       if (!stop) setDestinations(rows)
@@ -397,18 +297,6 @@ function WorkspaceControls({ account }: { account: Account }) {
       setInvites(roster.invites)
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : 'The invite could not be sent')
-    }
-  }
-
-  async function saveSeats() {
-    setError('')
-    setSeatBusy(true)
-    try {
-      await api.updateAddons(operators, extraViewers)
-      window.location.reload()
-    } catch (reason: unknown) {
-      setError(reason instanceof Error ? reason.message : 'The seats could not be updated')
-      setSeatBusy(false)
     }
   }
 
@@ -469,21 +357,8 @@ function WorkspaceControls({ account }: { account: Account }) {
           </select>
         </label>
       )}
-      {paid && owner && (
+      {owner && (
         <>
-          {!legacy && (
-            <div className="account-row">
-              <label>
-                Operators, $25
-                <input aria-label="Operator seats" type="number" min={0} max={100} value={operators} onChange={(event) => setOperators(Number(event.target.value))} />
-              </label>
-              <label>
-                Extra viewers, $10
-                <input aria-label="Extra viewer seats" type="number" min={0} max={100} value={extraViewers} onChange={(event) => setExtraViewers(Number(event.target.value))} />
-              </label>
-              <button type="button" onClick={() => void saveSeats()} disabled={seatBusy}>{seatBusy ? 'Saving…' : 'Update seats'}</button>
-            </div>
-          )}
           <div className="account-row">
             <label>
               Invite
@@ -498,11 +373,6 @@ function WorkspaceControls({ account }: { account: Account }) {
             </label>
             <button type="button" onClick={() => void invite()}>Send invite</button>
           </div>
-          <p className="note">
-            {legacy
-              ? 'This subscription keeps its earlier seat count. The owner counts as a seat. An invite past that quantity asks you to add a seat in the billing portal.'
-              : `Three viewers are included${extraViewers > 0 ? `, plus ${extraViewers} paid` : ''}. Operators on this subscription: ${operators}. An invite does not add a seat by itself.`}
-          </p>
           {(members.some((member) => member.role !== 'owner') || invites.length > 0) && (
             <ul className="diff-list">
               {members.filter((member) => member.role !== 'owner').map((member) => (
@@ -532,7 +402,7 @@ function WorkspaceControls({ account }: { account: Account }) {
           </div>
         </>
       )}
-      {paidAccount(account) && current && current.role !== 'viewer' && (
+      {current && current.role !== 'viewer' && (
         <>
           <div className="account-row">
             <label>
@@ -566,7 +436,7 @@ function WorkspaceControls({ account }: { account: Account }) {
           {secret && <p className="note">Webhook secret, shown once: {secret}</p>}
         </>
       )}
-      {paidAccount(account) && owner && (
+      {owner && (
         <>
           <div className="account-row">
             <label>
