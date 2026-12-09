@@ -1,5 +1,5 @@
 /**
- * An upload carries the signed-in token and the whole survey, so the address is
+ * An upload carries the local survey, so the address is
  * limited to the origin the build was pointed at. A renderer that has been
  * talked into a different `https://` host cannot redirect the drive.
  */

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { errorText, logError } from '../shared/outputLog'
 import { api } from './api'
 import { isDemoMode } from './demo'
-import { sessionToken } from './session'
+import { offsiteSync } from './offsitePref'
 
 const KEY = 'wifi-mapping-labels'
 
@@ -32,7 +32,7 @@ export function useLabels() {
   const [labels, setLabels] = useState<Record<string, string>>(() => (isDemoMode() ? {} : readLabels()))
 
   useEffect(() => {
-    if (isDemoMode() || !sessionToken()) return
+    if (isDemoMode() || !offsiteSync()) return
     let stop = false
     void (async () => {
       const remote = await api.labels()
@@ -63,7 +63,7 @@ export function useLabels() {
       const next = { ...current, [id]: value }
       if (isDemoMode()) return next
       writeLabels(next)
-      if (sessionToken()) {
+      if (!isDemoMode() && offsiteSync()) {
         void api.saveLabels([{ id, name: value }]).catch((reason: unknown) => {
           logError(errorText(reason, 'The name could not be saved.'))
         })

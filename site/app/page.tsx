@@ -46,7 +46,7 @@ const valueProps = [
 ];
 
 const steps = [
-  "Download the Mac or Linux app, then sign in with a magic link and an authenticator code.",
+  "Download the Mac or Linux app and open it on this machine. There is no sign-in.",
   "Name the place you are responsible for and list the access points you expect there.",
   "Walk it. Observer records public beacons, advertisements, and its own GPS, then compares them with that list.",
   "On a network you own, turn on the decoy watch. On a Mac, apply the security checklist.",
@@ -88,7 +88,7 @@ const boundaries = [
   },
   {
     area: "Account",
-    does: "Keeps search and questions inside the signed-in workspace.",
+    does: "Keeps search and questions inside this machine's records.",
     doesNot: "Does not capture cellular subscriber identity or traffic. There is no Windows app.",
   },
 ];
@@ -173,7 +173,7 @@ export default function Page() {
           {included.map((feature) => <li key={feature}>{feature}</li>)}
         </ul>
         <p className="section-note">
-          The log, enrichment, and questions stay off until the server has a DeepSeek key. Sign-in is a magic link and an authenticator code. There is no subscription.
+          The log, enrichment, and questions stay off until the server has a DeepSeek key. The app is free and runs locally. There is no sign-in and no subscription.
         </p>
       </section>
 
@@ -221,7 +221,7 @@ export default function Page() {
           <div>
             <h3>Account</h3>
             <ul>
-              <li><Link href="/app">Sign in</Link></li>
+              <li><Link href="/app">Open the observer</Link></li>
               <li><Link href="/app?demo=1">Try the demo</Link></li>
             </ul>
           </div>

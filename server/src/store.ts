@@ -69,6 +69,8 @@ import {
   tombstoneSet,
   unitsFor,
 } from './archive.js'
+import { PRIVACY_VERSION, TOS_VERSION } from '../../shared/legal.js'
+import { LOCAL_OPERATOR_BORN_ON, LOCAL_OPERATOR_EMAIL, LOCAL_OPERATOR_ID, LOCAL_OPERATOR_PROFILE } from '../../shared/localOperator.js'
 import { parseUnitSystem } from '../../shared/units.js'
 import { lookupPlaceParts, type PlaceParts } from './geocode.js'
 import { readScore } from './scores.js'
@@ -318,6 +320,8 @@ function enrichmentErrorMessage(error: unknown): string {
 }
 
 export class Store {
+  private localUser: { id: string; email: string } | null = null
+
   constructor(
     private readonly db: pg.Pool,
     private readonly redis: Redis,
@@ -1025,6 +1029,36 @@ export class Store {
   async savePhonePlace(userId: string, place: PlaceInfo, postalCode: string | null): Promise<string[]> {
     await this.redis.set(userKey(userId, 'place:phone'), pack(place), 'EX', 86_400)
     return addPostalCode([], postalCode)
+  }
+
+  async ensureLocalOperator(): Promise<{ id: string; email: string }> {
+    if (this.localUser) return this.localUser
+    const email = LOCAL_OPERATOR_EMAIL
+    const sealed = encryptJson(email)
+    const hmac = emailHmac(email)
+    const byEmail = await this.db.query<{ id: string }>('SELECT id FROM users WHERE email_hmac = $1', [hmac])
+    let id = byEmail.rows[0]?.id ?? ''
+    if (!id) {
+      const byId = await this.db.query<{ id: string }>('SELECT id FROM users WHERE id = $1', [LOCAL_OPERATOR_ID])
+      id = byId.rows[0]?.id ?? ''
+    }
+    if (!id) {
+      await this.db.query(
+        `INSERT INTO users (id, email_hmac, email_payload, email_nonce)
+         VALUES ($1, $2, $3, $4)`,
+        [LOCAL_OPERATOR_ID, hmac, sealed.payload, sealed.nonce],
+      )
+      id = LOCAL_OPERATOR_ID
+    }
+    const accepted = await this.acceptLegal(id, LOCAL_OPERATOR_BORN_ON, TOS_VERSION, PRIVACY_VERSION)
+    if (accepted !== 'ok') throw new Error('local operator could not be opened')
+    const profile = await this.profileFor(id)
+    if (!profile.completed) await this.saveProfile(id, LOCAL_OPERATOR_PROFILE)
+    await ensurePersonalOrg(this.db, id)
+    const user = await this.userById(id)
+    if (!user) throw new Error('local operator was not created')
+    this.localUser = user
+    return user
   }
 
   async upsertUser(email: string): Promise<{ id: string; email: string }> {

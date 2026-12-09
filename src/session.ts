@@ -1,7 +1,6 @@
 import { Capacitor } from '@capacitor/core'
+import { LOCAL_OPERATOR_ID } from '../shared/localOperator'
 import { Wardrive } from './native/drive'
-
-const KEY = 'observer.session'
 
 interface SessionBridge {
   set(options: { token: string }): Promise<void>
@@ -13,23 +12,24 @@ function sessionBridge(): SessionBridge | undefined {
 }
 
 export function sessionToken(): string {
-  if (typeof localStorage === 'undefined') return ''
-  return localStorage.getItem(KEY) ?? ''
+  return ''
 }
 
-export function publishSession(token = sessionToken()): void {
-  void sessionBridge()?.set({ token })
+export function localAccountId(): string {
+  return LOCAL_OPERATOR_ID
+}
+
+export function publishSession(_token = sessionToken()): void {
+  void sessionBridge()?.set({ token: '' })
   if (Capacitor.getPlatform() === 'android') {
-    void Wardrive.setSession({ token }).catch(() => undefined)
+    void Wardrive.setSession({ token: '' }).catch(() => undefined)
   }
 }
 
-export function setSession(token: string): void {
-  localStorage.setItem(KEY, token)
-  publishSession(token)
+export function setSession(_token: string): void {
+  publishSession()
 }
 
 export function clearSession(): void {
-  localStorage.removeItem(KEY)
-  publishSession('')
+  publishSession()
 }

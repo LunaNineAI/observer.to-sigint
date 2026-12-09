@@ -3,7 +3,8 @@ import { countBand, track } from './analytics'
 import { isDemoMode } from './demo'
 import { demoScans } from './demoData'
 import { onDesktopApp, Wardrive } from './native/drive'
-import { sessionToken } from './session'
+import { localAccountId } from './session'
+import { offsiteSync } from './offsitePref'
 import {
   emptyCatalog,
   foldScans,
@@ -13,7 +14,7 @@ import {
   type JournalScan,
   type LocalCatalog,
 } from '../shared/catalog'
-import { accountIdFromToken, scansForToken } from '../shared/driveSync'
+import { scansForToken } from '../shared/driveSync'
 import { catalogPictureKey, holdPicture } from '../shared/pictureKey'
 import { packScanBatches } from '../shared/scanBatch'
 import { partitionSweeps, type UploadPicture } from '../shared/sweepDiff'
@@ -126,7 +127,8 @@ async function uploadPending(journal: JournalScan[], journalAccountId: string): 
   const bssids: string[] = []
   let applied = false
   let failure: Error | null = null
-  const pending = scansForToken(next.filter((scan) => !scan.uploaded), accountIdFromToken(sessionToken()), journalAccountId)
+  const accountId = journalAccountId || localAccountId()
+  const pending = scansForToken(next.filter((scan) => !scan.uploaded), accountId, accountId)
   const chosen = partitionSweeps(pending, uploadedPicture)
   const skipped = new Set(chosen.skip.map((scan) => scan.scanId))
   for (const scan of next) {
@@ -408,7 +410,7 @@ async function publishView(input: {
 }): Promise<LocalView> {
   const presented = presentCatalog(input.catalog)
   const catalog = { ...input.catalog, rooms: presented.range.rooms, scopeSiteId: input.siteId ?? undefined }
-  const overlay = sessionToken() && input.siteId ? cachedOverlay : emptyAnchorOverlay()
+  const overlay = input.siteId ? cachedOverlay : emptyAnchorOverlay()
   const view = centerView(
     presentedView(catalog, input.waiting, input.syncedNow, overlay, presented),
     input.siteCenter,
@@ -439,8 +441,8 @@ export async function loadView(
   boundary: SiteBoundary | null = null,
 ): Promise<LocalView> {
   if (isDemoMode()) return presentedView(foldScans(emptyCatalog(), demoScans()), 0, 0)
-  if (!sessionToken() || !siteId) cachedOverlay = emptyAnchorOverlay()
-  const accountId = accountIdFromToken(sessionToken())
+  if (!siteId) cachedOverlay = emptyAnchorOverlay()
+  const accountId = localAccountId()
   let nextMode = mode
   if ((nextMode === 'sync' || nextMode === 'pull') && (await Wardrive.getStatus()).running) nextMode = 'local'
   const forceSave = nextMode !== 'local'
@@ -458,8 +460,7 @@ export async function loadView(
         return view
       }
       const folded = foldScans(foldMemory.catalog, siteScans(delta.scans, siteId, boundary))
-      let catalog = folded
-      if (sessionToken()) catalog = await stampPhonePostalCode(catalog)
+      const catalog = await stampPhonePostalCode(folded)
       return publishView({
         catalog,
         waiting: delta.waiting,
@@ -491,8 +492,8 @@ export async function loadView(
   let syncedNow = 0
   let epoch = first.epoch
   let cursor = first.cursor
-  if (sessionToken()) {
-    if (nextMode === 'sync' && !onDesktopApp()) {
+  {
+    if (offsiteSync() && nextMode === 'sync' && !onDesktopApp()) {
       const uploaded = await uploadPending(journal, first.catalog.accountId || '')
       journal = uploaded.journal
       syncedNow = uploaded.uploadedCount
@@ -501,7 +502,7 @@ export async function loadView(
         syncedBssids: normalizeBssids([...catalog.syncedBssids, ...uploaded.bssids]),
       }
     }
-    if (siteId && (nextMode === 'sync' || nextMode === 'pull')) {
+    if (offsiteSync() && siteId && (nextMode === 'sync' || nextMode === 'pull')) {
       const remote = await fetchServer(siteId)
       const latest = await readSnapshot()
       catalog = reconcileCatalog(
@@ -519,7 +520,7 @@ export async function loadView(
       catalog = emptyCatalog()
       cachedOverlay = emptyAnchorOverlay()
     }
-    catalog = await stampPhonePostalCode(catalog)
+    if (offsiteSync()) catalog = await stampPhonePostalCode(catalog)
   }
   return publishView({
     catalog,

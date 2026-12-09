@@ -10,7 +10,8 @@ import { isDispositionKind } from '../../shared/disposition.js'
 import { catalogBundleCsv } from '../../shared/csv.js'
 import { catalogForensicsMarkdown } from '../../shared/forensics.js'
 import { AlertWorker, deliverCriticalAlerts, digestFor } from './alerts.js'
-import { appOrigin, completeTotp, confirmTotp, normalizeEmail, readSession, replaceBackupCodes, requestLogin, setupTotp, verifyLogin } from './auth.js'
+import { appOrigin } from './auth.js'
+import { bindHost } from './bindHost.js'
 import { askAccount } from './ask.js'
 import { acceptWebhook, startCheckout, startPortal, updateAddons } from './billing.js'
 import { asOwnedDevice, asOwnedLan, asPlaceFilter } from './intake.js'
@@ -22,10 +23,7 @@ import { refreshSiteBusinesses } from './businessRefresh.js'
 import { lookupBuilding, lookupPlace, lookupSitePlace } from './geocode.js'
 import { assertSitePostal, freshSitePlace } from './sitePostal.js'
 import { ApiError, apiErrorResponse } from './http.js'
-import { INCLUDED_VIEWERS, SESSION_ELSEWHERE } from '../../shared/plans.js'
-import { clientIp } from './clientIp.js'
-import { AUTH_WINDOW_SEC, authBucket, authLimit } from './rateLimit.js'
-import { deviceAddressRefresh } from './sessionLife.js'
+import { INCLUDED_VIEWERS } from '../../shared/plans.js'
 import { asAccountProfile } from '../../shared/profile.js'
 import { unitSystemFromBody } from '../../shared/units.js'
 import { anchorDraft, emptyAnchorOverlay, placedAnchor, rotatingBluetoothAddresses, solveAnchor, unsetAnchor } from '../../shared/anchor.js'
@@ -81,13 +79,6 @@ async function readBody(req: IncomingMessage, maxBytes = 2_000_000): Promise<str
     chunks.push(buffer)
   }
   return Buffer.concat(chunks).toString('utf8')
-}
-
-function beatOf(value: unknown): number {
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 1_000_000_000) {
-    throw new ApiError(400, 'beat is invalid')
-  }
-  return value
 }
 
 function numberOrNull(value: unknown): number | null {
@@ -267,16 +258,6 @@ function send(res: ServerResponse, status: number, body: unknown, type = 'applic
   res.end(payload)
 }
 
-async function authGate(
-  store: Store,
-  req: IncomingMessage,
-  route: 'request' | 'verify' | 'totp' | 'redeem',
-): Promise<'allow' | 'silent' | 'limited'> {
-  const allowed = await store.claimRate(authBucket(route, clientIp(req) ?? 'unknown'), authLimit(route), AUTH_WINDOW_SEC)
-  if (allowed) return 'allow'
-  return route === 'request' ? 'silent' : 'limited'
-}
-
 async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMessage, res: ServerResponse): Promise<void> {
   const origin = req.headers.origin
   if (origin && ORIGINS.has(origin)) {
@@ -304,65 +285,6 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     send(res, 200, { received: true })
     return
   }
-  if (req.method === 'POST' && url.pathname === '/api/auth/request') {
-    if (await authGate(store, req, 'request') === 'silent') {
-      await readBody(req).catch(() => '')
-      send(res, 200, { ok: true })
-      return
-    }
-    let email: string | null = null
-    let client: unknown
-    try {
-      const body = JSON.parse(await readBody(req)) as { email?: unknown; client?: unknown }
-      email = normalizeEmail(body.email)
-      client = body.client
-    } catch {
-      email = null
-    }
-    if (email) {
-      try {
-        await requestLogin(store, email, client)
-      } catch (error) {
-        if (error instanceof ApiError) throw error
-        console.error('sign-in email failed', error instanceof Error ? error.message : error)
-        throw new ApiError(500, 'email could not be sent')
-      }
-    }
-    send(res, 200, { ok: true })
-    return
-  }
-  if (req.method === 'POST' && url.pathname === '/api/auth/verify') {
-    if (await authGate(store, req, 'verify') === 'limited') throw new ApiError(429, 'too many requests')
-    const body = JSON.parse(await readBody(req)) as { token?: unknown }
-    send(res, 200, await verifyLogin(store, body.token))
-    return
-  }
-  if (req.method === 'POST' && url.pathname === '/api/auth/totp/setup') {
-    if (await authGate(store, req, 'totp') === 'limited') throw new ApiError(429, 'too many requests')
-    const body = JSON.parse(await readBody(req)) as { challenge?: unknown }
-    send(res, 200, await setupTotp(store, body.challenge))
-    return
-  }
-  if (req.method === 'POST' && url.pathname === '/api/auth/totp/confirm') {
-    if (await authGate(store, req, 'totp') === 'limited') throw new ApiError(429, 'too many requests')
-    const body = JSON.parse(await readBody(req)) as { challenge?: unknown; code?: unknown; client?: unknown }
-    send(res, 200, await confirmTotp(store, body.challenge, body.code, body.client, clientIp(req)))
-    return
-  }
-  if (req.method === 'POST' && url.pathname === '/api/auth/totp') {
-    if (await authGate(store, req, 'totp') === 'limited') throw new ApiError(429, 'too many requests')
-    const body = JSON.parse(await readBody(req)) as { challenge?: unknown; code?: unknown; client?: unknown }
-    send(res, 200, await completeTotp(store, body.challenge, body.code, body.client, clientIp(req)))
-    return
-  }
-  if (req.method === 'POST' && url.pathname === '/api/analytics/redeem') {
-    if (await authGate(store, req, 'redeem') === 'limited') throw new ApiError(429, 'too many requests')
-    const body = JSON.parse(await readBody(req)) as { code?: unknown }
-    const userId = typeof body.code === 'string' ? await store.redeemAnalyticsCode(body.code) : null
-    if (!userId) throw new ApiError(403, 'analytics sign-in was refused')
-    send(res, 200, { userId })
-    return
-  }
   if (req.method === 'GET' && url.pathname === '/api/legal') {
     send(res, 200, legalDocuments())
     return
@@ -371,42 +293,11 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     await handleReadApi(store, req, res, url)
     return
   }
-  const header = typeof req.headers.authorization === 'string' ? req.headers.authorization : undefined
-  const session = await readSession(header)
-  if (!session || !UUID.test(session.id)) throw new ApiError(401, 'unauthorized')
-  if (!await store.sessionAllowed(session.id, session.sid, session.iat)) throw new ApiError(401, 'unauthorized')
-  const user = await store.userById(session.id)
-  if (!user) throw new ApiError(401, 'unauthorized')
-  if (await store.sessionLockRequired(user.id, user.email)) {
-    if (!session.sid || await store.holdSession(user.id, session.sid, clientIp(req), deviceAddressRefresh(req.method ?? 'GET', url.pathname)) !== 'ok') {
-      throw new ApiError(401, SESSION_ELSEWHERE)
-    }
-  }
-  await store.touchSession(session.sid)
-  if (req.method === 'POST' && url.pathname === '/api/sessions/ping') {
-    const body = JSON.parse(await readBody(req)) as { beat?: unknown }
-    if (session.sid) await store.pingSession(session.sid, beatOf(body.beat))
-    send(res, 200, { ok: true })
-    return
-  }
-  if (req.method === 'POST' && url.pathname === '/api/sessions/pause') {
-    const body = JSON.parse(await readBody(req)) as { beat?: unknown }
-    if (session.sid) await store.pauseSession(session.sid, beatOf(body.beat))
-    send(res, 200, { ok: true })
-    return
-  }
-  if (req.method === 'POST' && url.pathname === '/api/sessions/end') {
-    if (session.sid) await store.revokeSession(user.id, session.sid)
-    send(res, 200, { ok: true })
-    return
-  }
+  const user = await store.ensureLocalOperator()
   if (req.method === 'POST' && url.pathname === '/api/legal/accept') {
     const body = JSON.parse(await readBody(req)) as { bornOn?: unknown; tosVersion?: unknown; privacyVersion?: unknown }
     const bornOn = typeof body.bornOn === 'string' ? body.bornOn : ''
-    if (!isAdult(bornOn)) {
-      await store.deleteAccount(user.id)
-      throw new ApiError(403, 'age restricted')
-    }
+    if (!isAdult(bornOn)) throw new ApiError(403, 'age restricted')
     if (body.tosVersion !== TOS_VERSION || body.privacyVersion !== PRIVACY_VERSION) {
       throw new ApiError(409, 'terms have changed')
     }
@@ -1038,27 +929,6 @@ async function handle(store: Store, enrichmentEnabled: boolean, req: IncomingMes
     send(res, 200, { questions: await store.questions(dataUser) })
     return
   }
-  if (req.method === 'GET' && url.pathname === '/api/sessions') {
-    send(res, 200, { sessions: await store.sessions(user.id), current: session.sid })
-    return
-  }
-  if (req.method === 'POST' && url.pathname === '/api/sessions/revoke') {
-    const body = JSON.parse(await readBody(req)) as { id?: unknown }
-    if (typeof body.id !== 'string' || !UUID.test(body.id)) throw new ApiError(400, 'session id is invalid')
-    if (!await store.revokeSession(user.id, body.id)) throw new ApiError(404, 'session not found')
-    send(res, 200, { ok: true })
-    return
-  }
-  if (req.method === 'POST' && url.pathname === '/api/sessions/revoke-all') {
-    await store.revokeAllSessions(user.id)
-    send(res, 200, { ok: true })
-    return
-  }
-  if (req.method === 'POST' && url.pathname === '/api/account/backup-codes') {
-    const body = JSON.parse(await readBody(req)) as { code?: unknown }
-    send(res, 200, { backupCodes: await replaceBackupCodes(store, user.id, body.code) })
-    return
-  }
   if (req.method === 'GET' && url.pathname === '/api/sites/walks') {
     const siteId = url.searchParams.get('id') ?? ''
     if (!UUID.test(siteId)) throw new ApiError(400, 'site id is invalid')
@@ -1120,9 +990,9 @@ async function main(): Promise<void> {
   const cert = process.env.TLS_CERT
   const key = process.env.TLS_KEY
   if (Boolean(cert) !== Boolean(key)) throw new Error('TLS_CERT and TLS_KEY must be set together')
-  if (!process.env.JWT_SECRET) throw new Error('JWT_SECRET is required')
   const store = await Store.connect()
   await store.migrate()
+  await store.ensureLocalOperator()
   console.log('api schema ready')
   const deepSeekKey = process.env.DEEPSEEK_API_KEY?.trim()
   const enrichmentWorker = deepSeekKey
@@ -1157,7 +1027,8 @@ async function main(): Promise<void> {
   const server = cert && key
     ? createHttpsServer({ cert: readFileSync(cert), key: readFileSync(key), minVersion: 'TLSv1.2' }, onRequest)
     : createHttpServer(onRequest)
-  server.listen(port, process.env.BIND_HOST || '0.0.0.0', () => {
+  const host = bindHost()
+  server.listen(port, host, () => {
     console.log(`listening on ${port}`)
     void store.backfillSites().catch((error: unknown) => {
       console.error('site backfill failed', error instanceof Error ? error.message : error)

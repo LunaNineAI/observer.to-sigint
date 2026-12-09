@@ -1,12 +1,11 @@
-import { FormEvent, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { errorText, logError } from '../shared/outputLog'
 import { useLoggedError } from './OutputLog'
 import type { AccountScore } from '../shared/score'
-import { api, type Account } from './api'
-import { AccountProfileForm } from './AccountProfileForm'
+import { api, machineAccount, type Account } from './api'
 import { track } from './analytics'
 import { isDemoMode } from './demo'
-import { clearSession, sessionToken } from './session'
+import { useOffsiteSync } from './offsitePref'
 import { Wardrive } from './native/drive'
 import type { UnitSystem } from '../shared/units'
 
@@ -22,11 +21,9 @@ export function AccountBar({
   const [account, setAccount] = useState(incoming)
   const [error, setError] = useLoggedError()
   const [score, setScore] = useState<AccountScore | null>(null)
-  const [sessions, setSessions] = useState<{ id: string; client: string; label: string; createdAt: string; lastSeenAt: string }[]>([])
-  const [current, setCurrent] = useState<string | null>(null)
   const [observationDays, setObservationDays] = useState(90)
   const [open, setOpen] = useState(false)
-  const [profileOpen, setProfileOpen] = useState(false)
+  const [sync] = useOffsiteSync()
   const staff = account.staff === true && !isDemoMode()
 
   useEffect(() => {
@@ -34,7 +31,7 @@ export function AccountBar({
   }, [incoming])
 
   useEffect(() => {
-    if (isDemoMode()) return
+    if (isDemoMode() || !sync) return
     let stop = false
     void api.score().then((next) => {
       if (!stop) setScore(next)
@@ -44,40 +41,19 @@ export function AccountBar({
     return () => {
       stop = true
     }
-  }, [account.id])
+  }, [account.id, sync])
 
   useEffect(() => {
     let stop = false
-    void Promise.all([api.sessions(), api.retention()]).then(([listed, retention]) => {
-      if (stop) return
-      setSessions(listed.sessions)
-      setCurrent(listed.current)
-      setObservationDays(retention.observationDays)
+    void api.retention().then((retention) => {
+      if (!stop) setObservationDays(retention.observationDays)
     }).catch((reason: unknown) => {
-      if (!stop) logError(errorText(reason, 'Sessions could not be loaded'))
+      if (!stop) logError(errorText(reason, 'The observation window could not be loaded'))
     })
     return () => {
       stop = true
     }
   }, [account.id])
-
-  async function revoke(id: string) {
-    await api.revokeSession(id)
-    track('session_revoked')
-    if (id === current) {
-      await signOut()
-      return
-    }
-    const listed = await api.sessions()
-    setSessions(listed.sessions)
-    setCurrent(listed.current)
-  }
-
-  async function revokeAll() {
-    await api.revokeAllSessions()
-    track('signed_out_everywhere')
-    await signOut()
-  }
 
   async function saveWindow(days: number) {
     const saved = await api.setRetention(days)
@@ -112,23 +88,12 @@ export function AccountBar({
     }
   }
 
-  async function signOut() {
-    await Wardrive.stopDrive().catch(() => undefined)
-    await api.endSession().catch(() => undefined)
-    await Wardrive.setKeep({ keep: false, apiUrl: '', token: '' }).catch(() => undefined)
-    clearSession()
-    window.location.assign('/')
-  }
-
   return (
     <div className="account">
       <div className="account-bar">
-        <span>{account.email}</span>
         {score && !isDemoMode() && <span>{score.points} points · {score.title}</span>}
         {staff && <button type="button" onClick={() => void openAnalytics()}>Analytics</button>}
-        {!isDemoMode() && <button type="button" onClick={() => setProfileOpen((value) => !value)}>Profile</button>}
         <button type="button" aria-expanded={open} aria-controls="account-panel" onClick={() => setOpen((value) => !value)}>Account</button>
-        <button type="button" onClick={() => void signOut()}>Sign out</button>
       </div>
       {account.suspended && <p className="warn">This account is suspended.</p>}
       {open && (
@@ -149,86 +114,10 @@ export function AccountBar({
               <option value="imperial">Imperial</option>
             </select>
           </label>
-          {sessions.length > 0 && (
-            <ul className="diff-list">
-              {sessions.map((session) => (
-                <li key={session.id}>
-                  <span>
-                    {session.label} · {session.client} · last seen {new Date(session.lastSeenAt).toLocaleString()}
-                    {session.id === current ? ' · this session' : ''}
-                  </span>
-                  <button type="button" onClick={() => void revoke(session.id)}>Revoke</button>
-                </li>
-              ))}
-            </ul>
-          )}
-          <button type="button" onClick={() => void revokeAll()}>Sign out everywhere</button>
-          {!isDemoMode() && <BackupCodes />}
           {error && <p className="warn">{error}</p>}
         </div>
       )}
-      {profileOpen && (
-        <section className="account-profiles" aria-label="Your profile">
-          <div className="log-head">
-            <h2>Your profile</h2>
-            <button type="button" onClick={() => setProfileOpen(false)}>Close</button>
-          </div>
-          <AccountProfileForm
-            account={account}
-            initial={account.profile}
-            onSaved={(saved) => {
-              setAccount((current) => ({ ...current, profile: saved, profileCompleted: true }))
-              setProfileOpen(false)
-            }}
-          />
-        </section>
-      )}
     </div>
-  )
-}
-
-function BackupCodes() {
-  const [code, setCode] = useState('')
-  const [codes, setCodes] = useState<string[] | null>(null)
-  const [error, setError] = useLoggedError()
-  const [busy, setBusy] = useState(false)
-
-  async function submit(event: FormEvent) {
-    event.preventDefault()
-    setBusy(true)
-    setError('')
-    try {
-      setCodes(await api.replaceBackupCodes(code))
-      setCode('')
-    } catch (reason: unknown) {
-      const message = reason instanceof Error ? reason.message : ''
-      setError(message === 'unauthorized' ? 'That authenticator code was not accepted.' : (message || 'Backup codes could not be replaced.'))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <form className="signin" onSubmit={(event) => void submit(event)}>
-      <p className="note">Authenticator is on. Enter the current 6-digit code to replace the backup codes.</p>
-      <label>
-        Current authenticator code
-        <input
-          inputMode="numeric"
-          autoComplete="one-time-code"
-          required
-          value={code}
-          onChange={(event) => setCode(event.target.value)}
-        />
-      </label>
-      <button type="submit" disabled={busy}>{busy ? 'Replacing…' : 'Replace backup codes'}</button>
-      {codes && (
-        <ul className="backup-codes">
-          {codes.map((item) => <li key={item}><code>{item}</code></li>)}
-        </ul>
-      )}
-      {error && <p className="warn">{error}</p>}
-    </form>
   )
 }
 
@@ -237,10 +126,6 @@ function WorkspaceControls({ account }: { account: Account }) {
   const selected = typeof localStorage !== 'undefined' ? localStorage.getItem('observer.org') : null
   const current = workspaces.find((workspace) => workspace.id === selected) ?? workspaces.find((workspace) => workspace.id === account.id) ?? workspaces[0]
   const owner = current?.role === 'owner'
-  const [members, setMembers] = useState<{ userId: string; email: string; role: 'owner' | 'operator' | 'viewer' }[]>([])
-  const [invites, setInvites] = useState<{ id: string; email: string; role: 'operator' | 'viewer' }[]>([])
-  const [email, setEmail] = useState('')
-  const [role, setRole] = useState<'operator' | 'viewer'>('viewer')
   const [clientName, setClientName] = useState('')
   const [kind, setKind] = useState('slack')
   const [target, setTarget] = useState('')
@@ -250,9 +135,10 @@ function WorkspaceControls({ account }: { account: Account }) {
   const [error, setError] = useLoggedError()
   const [destinations, setDestinations] = useState<{ id: string; kind: string; lastError: string | null }[]>([])
   const [tokens, setTokens] = useState<{ label: string; createdAt: string }[]>([])
+  const [sync] = useOffsiteSync()
 
   useEffect(() => {
-    if (!current || current.role === 'viewer') return
+    if (!sync || !current || current.role === 'viewer') return
     let stop = false
     void api.destinations().then((rows) => {
       if (!stop) setDestinations(rows)
@@ -265,18 +151,11 @@ function WorkspaceControls({ account }: { account: Account }) {
       }).catch((reason: unknown) => {
         if (!stop) logError(errorText(reason, 'Read tokens could not be loaded'))
       })
-      void api.roster().then((roster) => {
-        if (stop) return
-        setMembers(roster.members)
-        setInvites(roster.invites)
-      }).catch((reason: unknown) => {
-        if (!stop) logError(errorText(reason, 'The roster could not be loaded'))
-      })
     }
     return () => {
       stop = true
     }
-  }, [account, current, owner])
+  }, [account, current, owner, sync])
 
   async function choose(id: string) {
     await Wardrive.disarmSite().catch(() => undefined)
@@ -284,26 +163,6 @@ function WorkspaceControls({ account }: { account: Account }) {
     if (id === account.id) localStorage.removeItem('observer.org')
     else localStorage.setItem('observer.org', id)
     window.location.reload()
-  }
-
-  async function invite() {
-    setError('')
-    try {
-      await api.inviteMember(email, role)
-      track('invite_sent', { role })
-      setEmail('')
-      const roster = await api.roster()
-      setMembers(roster.members)
-      setInvites(roster.invites)
-    } catch (reason: unknown) {
-      setError(reason instanceof Error ? reason.message : 'The invite could not be sent')
-    }
-  }
-
-  async function refreshRoster() {
-    const roster = await api.roster()
-    setMembers(roster.members)
-    setInvites(roster.invites)
   }
 
   async function addClient() {
@@ -344,6 +203,9 @@ function WorkspaceControls({ account }: { account: Account }) {
     }
   }
 
+  if (!sync) {
+    return <p className="note">Destinations and read tokens are used when offsite sync is on.</p>
+  }
   if (workspaces.length === 0) return null
   return (
     <div className="workspace-controls">
@@ -359,40 +221,6 @@ function WorkspaceControls({ account }: { account: Account }) {
       )}
       {owner && (
         <>
-          <div className="account-row">
-            <label>
-              Invite
-              <input aria-label="Invite email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="email" />
-            </label>
-            <label>
-              Role
-              <select aria-label="Invite role" value={role} onChange={(event) => setRole(event.target.value === 'operator' ? 'operator' : 'viewer')}>
-                <option value="viewer">Viewer</option>
-                <option value="operator">Operator</option>
-              </select>
-            </label>
-            <button type="button" onClick={() => void invite()}>Send invite</button>
-          </div>
-          {(members.some((member) => member.role !== 'owner') || invites.length > 0) && (
-            <ul className="diff-list">
-              {members.filter((member) => member.role !== 'owner').map((member) => (
-                <li key={member.userId}>
-                  {member.email} · {member.role}
-                  <button type="button" onClick={() => void api.removeMember(member.userId).then(refreshRoster).catch((reason: unknown) => {
-                    setError(reason instanceof Error ? reason.message : 'The member could not be removed')
-                  })}>Remove</button>
-                </li>
-              ))}
-              {invites.map((invite) => (
-                <li key={invite.id}>
-                  {invite.email} · {invite.role} invite
-                  <button type="button" onClick={() => void api.cancelInvite(invite.id).then(refreshRoster).catch((reason: unknown) => {
-                    setError(reason instanceof Error ? reason.message : 'The invite could not be canceled')
-                  })}>Cancel</button>
-                </li>
-              ))}
-            </ul>
-          )}
           <div className="account-row">
             <label>
               Client workspace
@@ -464,18 +292,21 @@ function WorkspaceControls({ account }: { account: Account }) {
 }
 
 export function useAccount(): Account | null {
+  const [sync] = useOffsiteSync()
   const [account, setAccount] = useState<Account | null>(null)
   useEffect(() => {
-    if (!sessionToken()) return
+    if (isDemoMode()) return
     let stop = false
     void api.me().then((next) => {
       if (!stop) setAccount(next)
     }).catch((reason: unknown) => {
-      if (!stop) logError(errorText(reason, 'The account could not be loaded.'))
+      if (stop) return
+      setAccount(machineAccount())
+      logError(errorText(reason, 'The server could not be reached. This machine keeps its own journal.'))
     })
     return () => {
       stop = true
     }
-  }, [])
+  }, [sync])
   return account
 }

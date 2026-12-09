@@ -2,13 +2,13 @@
 
 Observer.to is open source under the Apache License 2.0. This repository is [https://github.com/LunaNineAI/observer.to-sigint](https://github.com/LunaNineAI/observer.to-sigint). It contains the Mac app, the Linux app, the optional Android app, the signed-in observer, the API, and the public site.
 
-Observer.to records the wireless presence around a place you are responsible for. The public site is the Next.js app in `site/`. The signed-in observer is the Vite app in `src/`, served at `/app` and `/auth/verify`. The API stores each account's records in Postgres and keeps a short-lived snapshot in Redis. Search and questions stay inside that account.
+Observer.to records the wireless presence around a place you are responsible for. The public site is the Next.js app in `site/`. The observer is the Vite app in `src/`. It opens on this machine with no sign-in. The API stores that machine's records in Postgres and keeps a short-lived snapshot in Redis. Search and questions stay inside those records. The API listens only on localhost.
 
 The Mac app and the Linux app are the scanners. The Mac app records Wi-Fi, public Bluetooth advertisements, and its own GPS, altitude, and speed. The Linux app records public Wi-Fi beacons, public Bluetooth advertisements, and a gpsd fix. The browser shows what the app has already uploaded. An optional Android app can scan as well. The Mac security checklist stays on the Mac.
 
-A signed-in account includes drives, range, a map, open networks, CSV and Markdown export, the PCI PDF, the findings archive, weekly and critical email, Slack, Teams, PagerDuty, a signed webhook, a read API, invites, roles, and client workspaces. There is no subscription. The log and enrichment run only when `DEEPSEEK_API_KEY` is set. Questions use that same key. The owned-network check lists addresses and announced names on a network you own. It does not open video, try passwords, or record traffic. The checklist report stays on the Mac and is not uploaded.
+The local observer includes drives, range, a map, open networks, CSV and Markdown export, the PCI PDF, the findings archive, weekly and critical email, Slack, Teams, PagerDuty, a signed webhook, a read API, and client workspaces. There is no subscription and no sign-in. The log and enrichment run only when `DEEPSEEK_API_KEY` is set. Questions use that same key. The owned-network check lists addresses and announced names on a network you own. It does not open video, try passwords, or record traffic. The checklist report stays on the Mac and is not uploaded.
 
-Sign-in is a magic link followed by an authenticator code. That sign-in returns a JWT, and the session stays active only while the app or a browser tab is open. The homepage, terms, and privacy policy are public. The observer and catalog API routes require that JWT, acceptance of the current Terms and Privacy Policy, and an age of 18 or older. The public copies are `legal/terms.md` and `legal/privacy.md`, shown at `/terms` and `/privacy`. The account holder can download a zip of the finding log and every retained sweep from the header. Observer.to does not send that file to an agency. The weekly review is stored on the account. An evil twin, and a new Bluetooth advertiser at the site, also notify the Mac or Android device that uploaded the scan.
+The homepage, terms, and privacy policy are public. The public copies are `legal/terms.md` and `legal/privacy.md`, shown at `/terms` and `/privacy`. You can download a zip of the finding log and every retained sweep from the header. Observer.to does not send that file to an agency. The weekly review is stored with the local records. An evil twin, and a new Bluetooth advertiser at the site, also notify the Mac or Android device that uploaded the scan.
 
 ## Prerequisites
 
@@ -78,7 +78,7 @@ Generate a local certificate authority, a server certificate, and a `.env` file:
 npm run setup
 ```
 
-That script writes `certs/` and, if `.env` is missing, a `.env` with random `DATA_KEY`, `HMAC_KEY`, and `JWT_SECRET`. If `.env` already exists, it appends any of those keys that are missing, plus empty billing and email settings. Both paths are gitignored. Leave the keys as generated. `DATA_KEY` and `HMAC_KEY` are base64 and must decode to 32 bytes.
+That script writes `certs/` and, if `.env` is missing, a `.env` with random `DATA_KEY` and `HMAC_KEY`. If `.env` already exists, it appends any of those keys that are missing, plus empty billing and email settings. Both paths are gitignored. Leave the keys as generated. `DATA_KEY` and `HMAC_KEY` are base64 and must decode to 32 bytes. The API does not need `JWT_SECRET`.
 
 The first API start after accounts were added drops observational tables that have no owner. Local scans collected before sign-in are cleared once. Enrichment research is kept.
 
@@ -94,10 +94,9 @@ Restart the API after you change server environment variables.
 | Variable | Purpose |
 | --- | --- |
 | `PORT` | Local API port. Use `9453` for local development. |
-| `BIND_HOST` | Address the API binds. Defaults to `0.0.0.0`. |
-| `JWT_SECRET` | HMAC secret for session JWTs. |
+| `BIND_HOST` | Address the API binds. Defaults to `127.0.0.1`. Any other address, and a Render deploy, is refused. |
 | `DATA_KEY` | AES-256-GCM key for stored records. |
-| `HMAC_KEY` | HMAC key used to index hardware addresses and sign-in tokens. |
+| `HMAC_KEY` | HMAC key used to index hardware addresses. |
 | `COMP_EMAILS` | Server-only comma-separated operator addresses. Those accounts keep staff tools. Set the same value on the API and on the review job. Leave blank for none. Never use a `VITE_` or `NEXT_PUBLIC_` prefix. |
 | `DATABASE_URL` | Postgres URL. Local host port `5434`. Default user, password, and database are `wifi`. |
 | `REDIS_URL` | Redis URL. Local development uses TLS (`rediss://localhost:6380`). |
@@ -105,8 +104,8 @@ Restart the API after you change server environment variables.
 | `REDIS_CA` | CA file for Redis (`certs/ca.crt`). Set this together with `PGSSLROOTCERT`. |
 | `TLS_CERT` | API certificate (`certs/server.crt`). Optional, and only together with `TLS_KEY`. Local setup sets both. |
 | `TLS_KEY` | API private key (`certs/server.key`). Optional, and only together with `TLS_CERT`. |
-| `APP_ORIGIN` | Public origin for magic links. Local default is `http://localhost:5173`. |
-| `RESEND_API_KEY` | Server-only key for sign-in and alert email. Leave blank to print messages in the API log. |
+| `APP_ORIGIN` | Observer origin. Local default is `http://localhost:5173`. |
+| `RESEND_API_KEY` | Server-only key for alert email. Leave blank to print messages in the API log. |
 | `EMAIL_FROM` | From address Resend is allowed to send. Required when `RESEND_API_KEY` is set. |
 | `STRIPE_SECRET_KEY` | Unused. Leave blank. Features are not gated on a subscription. |
 | `STRIPE_WEBHOOK_SECRET` | Unused. Leave blank. |
@@ -139,13 +138,13 @@ Start Postgres 17 and Redis 7. Both containers use the certificates in `certs/`:
 docker compose up -d
 ```
 
-In one terminal, start the API. It listens on `BIND_HOST` (default `0.0.0.0`) and the port in `.env`:
+In one terminal, start the API. It listens on `127.0.0.1` and the port in `.env`:
 
 ```bash
 npm run server
 ```
 
-A healthy API responds to `GET /health` with `{"ok":true}`. These routes do not require a session: `GET /health`, `POST /api/auth/request`, `POST /api/auth/verify`, `POST /api/auth/totp/setup`, `POST /api/auth/totp/confirm`, `POST /api/auth/totp`, `GET /api/legal`, and `POST /api/billing/webhook`. The webhook uses the Stripe signature. Every other `/api/*` route requires `Authorization: Bearer` with a session JWT. Catalog routes also require accepted consent. `GET /api/me`, `GET /api/billing`, `POST /api/legal/accept`, `POST /api/sessions/ping`, `POST /api/sessions/pause`, and `POST /api/sessions/end` require the JWT before consent.
+A healthy API responds to `GET /health` with `{"ok":true}`. App routes run as the local operator. They do not read an `Authorization` bearer. `GET /api/v1/` still requires an `obs_` read token created in the account panel. The billing webhook uses the Stripe signature. The API refuses to listen on a public address.
 
 In a second terminal, start the observer:
 
@@ -153,7 +152,7 @@ In a second terminal, start the observer:
 npm run dev
 ```
 
-Open `http://localhost:5173`. This is the local observer. It proxies `/api` to `https://127.0.0.1:9453`. Magic links use `APP_ORIGIN`, which setup sets to this origin. Enter an email and, if `RESEND_API_KEY` is empty, copy the sign-in link from the API log. Read and accept the current Terms and Privacy Policy. You must be 18 or older.
+Open `http://localhost:5173`. This is the local observer. It opens without a sign-in. Offsite sync is off until you turn it on, so the journal stays on this machine. Turning Sync offsite on sends sweeps to the API. The Vite app proxies `/api` to `https://127.0.0.1:9453`.
 
 The public homepage is a separate Next app. Preview it with:
 
@@ -161,9 +160,9 @@ The public homepage is a separate Next app. Preview it with:
 npm run dev --prefix site
 ```
 
-That server previews the homepage. Use the Vite observer on port 5173 to sign in and call the API.
+That server previews the homepage. Use the Vite observer on port 5173 to call the API.
 
-Stripe is not required. Reports, alerts, invites, and the read API work for a signed-in account. Leave the Stripe variables unset.
+Stripe is not required. Reports, alerts, and the read API work on the local install. Leave the Stripe variables unset.
 
 Place lookup calls the US Census Bureau, USGS, and the federal USA Structures service, so the machine running the API needs outbound HTTPS.
 
@@ -221,7 +220,7 @@ npm run mac:release
 
 `mac:release` requires `APPLE_TEAM_ID` and either an App Store Connect API key (`APPLE_API_KEY` as the path to the `.p8` file, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`) or `APPLE_ID` plus `APPLE_APP_SPECIFIC_PASSWORD`. The certificate comes from the login keychain, or from `CSC_LINK` and `CSC_KEY_PASSWORD`. The script signs the app with hardened runtime, using [electron/entitlements.mac.plist](electron/entitlements.mac.plist), then signs the disk image, submits it to Apple, and staples the ticket. The stapled image opens without the Control-click bypass.
 
-Open `release/Observer.to.dmg`, drag **Observer.to** to Applications, and open it. Sign in, then on the first **Start drive**, allow Location and Bluetooth. The app uses the same screens as Android and scans on the same timing: Wi-Fi networks, public Bluetooth advertisements, and this Mac's GPS, altitude, and speed. A drive keeps running if you close the window. Click the Dock icon to bring it back, and quit from the app menu to stop it. macOS does not reveal a Bluetooth advertiser's hardware address, so each advertisement is keyed by the identifier CoreBluetooth gives this app. macOS also does not provide tower identity, so cell sites are collected on the phone and show up here after those scans sync. The built-in radio records public beacons. It does not capture packets, and it does not see deauthentication frames.
+Open `release/Observer.to.dmg`, drag **Observer.to** to Applications, and open it. On the first **Start drive**, allow Location and Bluetooth. The app uses the same screens as Android and scans on the same timing: Wi-Fi networks, public Bluetooth advertisements, and this Mac's GPS, altitude, and speed. A drive keeps running if you close the window. Click the Dock icon to bring it back, and quit from the app menu to stop it. macOS does not reveal a Bluetooth advertiser's hardware address, so each advertisement is keyed by the identifier CoreBluetooth gives this app. macOS also does not provide tower identity, so cell sites are collected on the phone and show up here after those scans sync. The built-in radio records public beacons. It does not capture packets, and it does not see deauthentication frames.
 
 ## Linux
 
@@ -235,7 +234,7 @@ That command sets `VITE_DEVICE_API_URL=https://observer.to`. It writes `release/
 
 The Linux app reads public Wi-Fi beacons with a passive `iw` scan when that command is permitted, and otherwise uses NetworkManager's cached list. It reads Bluetooth advertisements through BlueZ and does not connect to devices. A position is taken from gpsd on `127.0.0.1` port 2947. A fix older than five seconds, or less accurate than 50 meters, is left off the sweep. The app does not use monitor mode, capture packets, or apply the Mac security checklist.
 
-Open the app, sign in, and allow the magic link to open Observer.to. On the first **Start drive**, the sweep uses the radios and gpsd that are available. Cell identity stays on the phone.
+Open the app. On the first **Start drive**, the sweep uses the radios and gpsd that are available. Cell identity stays on the phone.
 
 ## License
 

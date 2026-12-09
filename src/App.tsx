@@ -17,8 +17,8 @@ import { BrandMark } from './BrandMark'
 import { ThemeSelect } from './ThemeSelect'
 import { isDemoMode, isEmbedMode, leaveDemo } from './demo'
 import { demoSite } from './demoData'
-import { sessionToken } from './session'
 import { useSessionPresence } from './sessionPresence'
+import { offsiteSync, useOffsiteSync } from './offsitePref'
 import { flushLocalCatalog, loadView, type LocalView, type RefreshMode } from './localCatalog'
 import { groupSearchHits, searchNeedle, type SearchHit, type SearchTab } from '../shared/search'
 import { SearchBar } from './SearchBar'
@@ -186,7 +186,7 @@ export function App() {
     if (tab === 'log' && !logOn) setTab('range')
   }, [tab, logOn])
   useEffect(() => {
-    if (!account?.consent.accepted) return
+    if (!offsiteSync() || !account?.consent.accepted) return
     identifyAccount(account)
   }, [account])
   useEffect(() => {
@@ -251,12 +251,13 @@ export function App() {
     [catalogHits, remoteHits, searchQuery, macApp, logOn],
   )
   const focusId = searchFocus?.tab === tab ? searchFocus.id : null
+  const [offsite, setOffsite] = useOffsiteSync()
   const demo = isDemoMode()
   const viewerOnly = account ? isViewerOnly(account.workspaces) : false
   const gateOpen = onDevice() && !demo && !embed && Boolean(account) && !viewerOnly && sessionSite == null
   useEffect(() => {
     if (!onDevice() || demo || embed) return
-    if (sessionToken() && !account) return
+    if (!account) return
     if (account && !viewerOnly) return
     void Wardrive.armSite({ viewer: true }).catch((reason: unknown) => {
       logError(errorText(reason, 'The site could not be armed.'))
@@ -275,7 +276,7 @@ export function App() {
   }, [gateOpen])
   const anchorAsked = useRef(false)
   useEffect(() => {
-    if (demo || !sessionToken()) return
+    if (demo) return
     let stop = false
     const siteId = sessionSite?.id
     if (!siteId) {
@@ -387,7 +388,7 @@ export function App() {
   }, [account?.id, refreshRemote])
 
   useEffect(() => {
-    if (isDemoMode() || !sessionToken()) {
+    if (isDemoMode()) {
       setDispositions([])
       setSites([])
       setWalksBySite(new Map())
@@ -416,7 +417,7 @@ export function App() {
     return () => {
       stopped = true
     }
-  }, [account?.id])
+  }, [account?.id, offsite])
 
   const missingWalks = (() => {
     const lat = range?.phone.lat ?? null
@@ -567,7 +568,7 @@ export function App() {
               if (previous?.waiting !== view.waiting) setWaiting(view.waiting)
               if (view.syncedNow > 0) setSyncedCount(view.syncedNow)
             }
-            if (isDemoMode() || !sessionToken()) {
+            if (isDemoMode() || !offsiteSync()) {
               setEnrichmentStatus(null)
             } else if (chosen !== 'local') {
               void api.enrichmentStatus()
@@ -642,7 +643,7 @@ export function App() {
       if (stop) return
       setRunning(status.running)
       await refresh(status.running ? 'local' : 'sync')
-      if (!stop && sessionToken()) await refresh('pull')
+      if (!stop) await refresh('pull')
     })().catch((reason: unknown) => {
       if (!stop) logError(errorText(reason, 'The catalog is unavailable'))
     })
@@ -809,7 +810,7 @@ export function App() {
   }
 
   async function startDrive() {
-    if (onDevice() && sessionToken() && !account) {
+    if (onDevice() && !account) {
       logError('Choose a site before sensing.')
       return
     }
@@ -817,7 +818,6 @@ export function App() {
       logError('Choose a site before sensing.')
       return
     }
-    const token = sessionToken()
     const configured = import.meta.env.VITE_DEVICE_API_URL
     const deviceApi = configured?.startsWith('https://')
       ? configured
@@ -827,9 +827,9 @@ export function App() {
       ? (desktopApi.startsWith('https://') ? desktopApi : deviceApi)
       : window.location.origin
     try {
-      await Wardrive.startDrive({ apiUrl, token })
+      await Wardrive.startDrive({ apiUrl, token: '' })
       track('drive_started', { client: observerClient() })
-      if (desktopApp && keepSensing && token) await Wardrive.setKeep({ keep: true, apiUrl, token })
+      if (desktopApp && keepSensing) await Wardrive.setKeep({ keep: true, apiUrl, token: '' })
     } catch (reason: unknown) {
       logError(driveError(reason))
       return
@@ -926,16 +926,26 @@ export function App() {
         ) : (
           <div className="actions">
             {onDevice() && (
-              <button type="button" disabled={(gateOpen || (Boolean(sessionToken()) && !account)) && !running} onClick={() => void toggleDrive()}>{running ? 'Stop drive' : 'Start drive'}</button>
+              <button type="button" disabled={(gateOpen || !account) && !running} onClick={() => void toggleDrive()}>{running ? 'Stop drive' : 'Start drive'}</button>
             )}
+            <label>
+              <input
+                type="checkbox"
+                checked={offsite}
+                onChange={(event) => {
+                  const on = event.target.checked
+                  setOffsite(on)
+                  void refresh(on ? 'pull' : 'local')
+                }}
+              />
+              Sync offsite
+            </label>
             {sessionSite && (
               <button type="button" onClick={() => void changeSite()}>Change site · {sessionSite.name}</button>
             )}
-            {sessionToken() && (
-              <button type="button" onClick={() => void downloadArchive()} disabled={archiveBusy}>
-                {archiveBusy ? 'Downloading…' : 'Download findings archive'}
-              </button>
-            )}
+            <button type="button" onClick={() => void downloadArchive()} disabled={archiveBusy}>
+              {archiveBusy ? 'Downloading…' : 'Download findings archive'}
+            </button>
             {onDevice() && desktopApp && (
               <label>
                 <input
@@ -944,11 +954,10 @@ export function App() {
                   onChange={(event) => {
                     const keep = event.target.checked
                     setKeepSensing(keep)
-                    const token = sessionToken()
                     void Wardrive.apiOrigin().then((apiUrl) => Wardrive.setKeep({
                       keep,
                       apiUrl,
-                      token,
+                      token: '',
                     })).catch((reason: unknown) => {
                       logError(errorText(reason, 'Sensing preference could not be saved.'))
                     })

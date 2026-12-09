@@ -23,7 +23,6 @@ import { demoSite } from './demoData'
 import { isDemoMode } from './demo'
 import { onMacApp } from './native/drive'
 import { lastHostScan, lastSecurityReadings } from './searchMemory'
-import { sessionToken } from './session'
 import type {
   AccessPoint,
   AdvertiserGroup,
@@ -67,7 +66,6 @@ export function catalogSearchHits(input: CatalogSearchInput): SearchHit[] {
 export async function loadAccountHits(_siteId: string | null = null, system: UnitSystem = 'metric'): Promise<SearchHit[]> {
   try {
     if (isDemoMode()) return siteHits([demoSite()], system)
-    if (!sessionToken()) return []
     const sites = await api.sites().catch(() => [] as SiteRecord[])
     return siteHits(sites, system)
   } catch {

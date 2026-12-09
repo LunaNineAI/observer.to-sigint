@@ -20,6 +20,7 @@ class DriveCredentials(context: Context) {
         val siteId: String = "",
         val orgId: String = "",
         val viewer: Boolean = false,
+        val sync: Boolean = false,
     )
 
     fun read(): Saved {
@@ -37,6 +38,7 @@ class DriveCredentials(context: Context) {
                     siteId = json.optString("siteId"),
                     orgId = json.optString("orgId"),
                     viewer = json.optBoolean("viewer"),
+                    sync = json.optBoolean("sync"),
                 )
             } catch (_: Exception) {
                 Saved()
@@ -55,6 +57,7 @@ class DriveCredentials(context: Context) {
             json.put("siteId", saved.siteId)
             json.put("orgId", saved.orgId)
             json.put("viewer", saved.viewer)
+            json.put("sync", saved.sync)
             writeText(json.toString())
         }
     }

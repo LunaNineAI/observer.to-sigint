@@ -3,21 +3,19 @@
 Last updated: 8 December 2026
 Version: 2026-12-08.1
 
-These terms are a contract between you and Observer.to. They cover the Mac app, the Android app, the website, and the account API. If you do not agree, do not create an account, do not use the apps, and do not view stored data.
+These terms are a contract between you and Observer.to. They cover the Mac app, the Linux app, the Android app, the website, and the local API. If you do not agree, do not use the apps and do not view stored data.
 
 Observer.to is a purple-team observer for a place you are responsible for. It records public Wi-Fi beacons and public Bluetooth advertisements. When the gates in these terms are met, it also records silent video on that site. It does not join networks, record audio, try passwords, or intercept another person's communications.
 
 ## 1. Who may use Observer.to
 
-You must be at least 18 years old. Observer.to is not for children or teenagers. During acceptance you must enter your date of birth. If that date shows you are under 18, the account is deleted and no catalog is kept.
+You must be at least 18 years old. Observer.to is not for children or teenagers. The app does not ask for a date of birth. You must not let a person under 18 use this install.
 
-You must give a date of birth that is yours. You must not create an account for someone else, and you must not let a person under 18 use your account.
-
-You must read these Terms and the Privacy Policy through to the end and accept the current version of both before you use an app or view stored data. When either document changes, you must accept the new version before the apps or stored data open again. The marketing pages and these legal pages stay readable so you can do that.
+Read these Terms and the Privacy Policy. The marketing pages and these legal pages stay readable. The observer on this machine opens without a sign-in.
 
 ## 2. The account
 
-Sign-in uses a magic link sent to your email, then a code from an authenticator app. The link expires quickly and works once. The first sign-in asks you to add the authenticator and shows backup codes once. You are responsible for the email account, the authenticator, and the devices where a session is open. A session ends when that app quits, when the last tab for it closes, or when the device stops checking in. An owner or operator with an active subscription record can keep one open session. That session works only from the network address where it started. Without that record, a session is not limited to one network address. A new sign-in ends the previous session. A different network address ends the session. A viewer can stay signed in on more than one device. The account can list the sessions signed in on your devices and can revoke one session, or sign out everywhere.
+The observer runs on this machine without a sign-in, an email address, or an authenticator. The API listens only on localhost. Records stay in the local database for that install. There is no session list and no backup codes. You are responsible for the devices where the app is open.
 
 A signed-in account can run the Mac sensor or the Linux sensor, review range, the map, named sites, and the on-screen Changes log. The Linux sensor records public Wi-Fi beacons, public Bluetooth advertisements, and a gpsd fix. It does not apply Mac settings. It can also export a CSV of the beacon catalog. Custom names are stored on the account. A drive can be replayed for the retention window below. The same account includes the PCI DSS 11.2.1 PDF, the markdown site report, review file downloads, a zip archive of the finding log and every retained sweep hearing, one weekly email of the review, an immediate email when a site finding is critical, Slack, Microsoft Teams, PagerDuty, a signed webhook, a revocable read API, invites, roles, and client workspaces. There is no subscription. The Log tab, enrichment, and questions run only when the server has a DeepSeek key. A Mac setting change still asks for an administrator password. The owner can operate. The owner can invite a viewer or an operator, remove a member, or cancel an invite. An owner manages invites and deletion. An operator can walk, edit claims, and set dispositions. A viewer can read the workspace and download the PCI PDF. Members of a workspace can see the sites and scans in that workspace. A client workspace is visible to members of the firm that created it.
 

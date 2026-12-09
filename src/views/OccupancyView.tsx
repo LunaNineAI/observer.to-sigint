@@ -19,7 +19,7 @@ import { occupancyFixture } from '../../shared/occupancyFixture'
 import { pointInSite, type SiteRecord } from '../../shared/sites'
 import { useAccount } from '../AccountBar'
 import { api } from '../api'
-import { sessionToken } from '../session'
+import { offsiteSync } from '../offsitePref'
 
 export function OccupancyView({
   fixture,
@@ -86,7 +86,7 @@ function LiveBoard({ onNotice }: { onNotice: (lines: string[]) => void }) {
   const org = workspaceOf(account)
 
   useEffect(() => {
-    if (!sessionToken()) return
+    if (!offsiteSync()) return
     let stop = false
     void Promise.all([api.sites(), api.occupantRooms(), api.occupantSettings()]).then(([nextSites, nextRooms, nextSettings]) => {
       if (stop) return
@@ -215,11 +215,10 @@ function LiveBoard({ onNotice }: { onNotice: (lines: string[]) => void }) {
     if (fresh.length === 0) return
     for (const alert of fresh) posted.current.add(alert.eventId)
     onNotice(fresh.map((alert) => `${alert.siteName}: ${alert.detail}`))
-    if (sessionToken()) {
-      void api.saveOccupantAlerts(fresh).catch((reason: unknown) => {
-        setError(reason instanceof Error ? reason.message : 'The occupant alert could not be saved')
-      })
-    }
+    if (!offsiteSync()) return
+    void api.saveOccupantAlerts(fresh).catch((reason: unknown) => {
+      setError(reason instanceof Error ? reason.message : 'The occupant alert could not be saved')
+    })
   }, [bodies, drones, onNotice, org, places, rooms, settings])
 
   async function listen(next: boolean) {

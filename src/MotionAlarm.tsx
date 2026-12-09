@@ -16,7 +16,7 @@ import { pointInSite, type SiteRecord } from '../shared/sites'
 import { useAccount } from './AccountBar'
 import { api } from './api'
 import { isDemoMode } from './demo'
-import { sessionToken } from './session'
+import { offsiteSync } from './offsitePref'
 
 export function MotionAlarm() {
   const account = useAccount()
@@ -42,7 +42,7 @@ export function MotionAlarm() {
   })
 
   useEffect(() => {
-    if (!bridge || isDemoMode() || !sessionToken()) return
+    if (!bridge || isDemoMode() || !offsiteSync()) return
     let stop = false
     const refresh = () => {
       void Promise.all([api.sites(), api.occupantRooms(), api.occupantSettings(), bridge.status()]).then(([sites, rooms, settings, status]) => {
@@ -69,7 +69,7 @@ export function MotionAlarm() {
   }, [bridge])
 
   useEffect(() => {
-    if (!bridge || isDemoMode() || !sessionToken()) return
+    if (!bridge || isDemoMode() || !offsiteSync()) return
     let removeNode = () => undefined as void
     let removeSweep = () => undefined as void
     const evaluate = () => {

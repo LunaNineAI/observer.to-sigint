@@ -3,25 +3,21 @@
 Last updated: 8 December 2026
 Version: 2026-12-08.1
 
-This policy explains what Observer.to stores, who can see it, and how to delete it. It covers the Mac app, the Linux app, the Android app, the website, and the account API. Read it with the Terms of Service. You must accept the current version of both before an app opens your data or the website shows stored data.
+This policy explains what Observer.to stores, who can see it, and how to delete it. It covers the Mac app, the Linux app, the Android app, the website, and the local API. Read it with the Terms of Service. The observer opens on this machine without a sign-in. The API listens only on localhost.
 
 Observer.to does not sell or license personal information to data brokers or anyone else. It does not let one account search or ask questions about another account. It does not combine sites into one person file, and it does not train on records across customers.
 
 ## 1. Who this policy is for
 
-The service is for adults. You must be 18 or older. If a date of birth shows an age under 18, the new account is deleted, tokens are deleted, and the catalog is not kept. Observer.to does not knowingly keep information from anyone under 18.
+The service is for adults. You must be 18 or older. The app does not ask for a date of birth. Observer.to does not knowingly keep information from anyone under 18.
 
-The public marketing pages and the Terms and Privacy Policy can be read without an account. They do not show stored observations.
+The public marketing pages and the Terms and Privacy Policy can be read without opening the observer. They do not show stored observations.
 
 ## 2. Information you provide
 
-- Email address, used to send the magic link, the weekly review, and an immediate email when a site finding is critical. A workspace invite is also sent to the email address the owner enters. Sign-in then asks for a code from an authenticator app.
-- Date of birth, used only to confirm that you are 18 or older and to decide when you must accept the current terms again. It is not shown to other accounts.
-- The versions of the Terms and Privacy Policy you accepted, and the time you accepted them.
-- Billing identifiers from Stripe are not required. Observer.to does not store a card number. Older subscription rows, if any remain, stay in the account record.
-- Booking information you enter with TidyCal when you book a virtual home security assessment, such as your name, email address, appointment time, and any assessment details you choose to provide. TidyCal collects that form to schedule the assessment. Observer.to may receive the booking name, email address, appointment time, and details TidyCal sends so the assessment can be delivered. Those details are not added to your Observer account.
-- A session row for each sign-in: a client label such as Web, Mac, or Android, and the time it was created and last used. The row stays active only while that app is open or a browser tab is checking in. Quitting the app, closing the last tab, or a few minutes without a check-in revokes it. You can also revoke a session. Sign-out everywhere rejects tokens issued before that moment. For an owner or operator with an active subscription record, that row also keeps the network address of the session while it is open, so the account stays on one device and one network. The address is removed when the session ends. It is not stored for a viewer session or a session without that record, and it is not sent to analytics.
-- An account-owner profile, completed once for that login, including an account invited into a workspace. It asks for first name, last name, and title. It shows the email and date of birth already stored, and those two values are not written again. It asks for the company, an optional company website, the industry, and the company size. It asks how you plan to use Observer: the primary use, whose places, how many places in the next year, and an optional written plan of at most 500 characters. LinkedIn and X are optional. You can open the profile again from the account bar to correct the business or the plan.
+- The local install does not ask for an email address, a date of birth, or an authenticator code. A local operator record is stored on this machine so observations have an owner. Alert email is sent only when you configure a destination and the server has a mail key.
+- Billing identifiers from Stripe are not required. Observer.to does not store a card number. Older subscription rows, if any remain, stay in the local database.
+- Booking information you enter with TidyCal when you book a virtual home security assessment, such as your name, email address, appointment time, and any assessment details you choose to provide. TidyCal collects that form to schedule the assessment. Observer.to may receive the booking name, email address, appointment time, and details TidyCal sends so the assessment can be delivered. Those details are not added to the local observer records.
 - The Wi-Fi network you identify as the one this device is joined to: the network name, the BSSID, and the access-point coordinates you confirm on the map. When this device has a GPS fix at that moment, that fix is stored as this device's position and is used for the scan from that moment. When the map opens, Observer.to can calculate an estimate for another access point, or for a Bluetooth advertiser that keeps a stable name, using this device, that access point, and a phone scan from the same place. The estimate includes an uncertainty radius. It is calculated from scans already stored for the account. It is not an exact coordinate, and it is not kept as a separate trail.
 
 ## 3. Information collected from the device you use
@@ -64,7 +60,7 @@ Place text is about the location of a public beacon your account heard. It is no
 
 The database is Postgres. Each row is tied to your account. The database disks and their backups are encrypted at rest. Observer.to also encrypts account fields with a server key before writing them.
 
-The email address is stored as a keyed hash, so sign-in can find the account, and as ciphertext. Date of birth is ciphertext. The authenticator secret is ciphertext. Backup codes are stored as keyed hashes. The account-owner profile is one encrypted JSON value, with the same server key, plus a clear timestamp that the profile was completed. The pinned network and the pinned device location are one encrypted JSON value. Scan catalogs, archived scans, device details, local network inventories, Wi-Fi place fields, Bluetooth place fields, named sites, site walks, dispositions, labels, stored questions, stored reviews, room rosters, occupant settings, and occupant alerts are ciphertext. A keyed hash records that a critical site finding was emailed, so the same finding is not emailed twice. That hash is not the hardware address. The server decrypts a field only to answer the signed-in account, including a map filter or a paid question. Time stays indexed so your own rows can be ordered. Hardware-address lookups use a keyed hash, not the address in the clear.
+The local operator row is stored on this machine. The app does not ask for an email address, a date of birth, or an authenticator secret. The row keeps a fixed local label and a stored adult marker so the existing record format can open. Those values are not something you type. A profile, if one is stored, is one encrypted JSON value, with the same server key, plus a clear timestamp that the profile was completed. The pinned network and the pinned device location are one encrypted JSON value. Scan catalogs, archived scans, device details, local network inventories, Wi-Fi place fields, Bluetooth place fields, named sites, site walks, dispositions, labels, stored questions, stored reviews, room rosters, occupant settings, and occupant alerts are ciphertext. A keyed hash records that a critical site finding was emailed, so the same finding is not emailed twice. That hash is not the hardware address. The server decrypts a field only to answer the local operator, including a map filter or a question. Time stays indexed so your own rows can be ordered. Hardware-address lookups use a keyed hash, not the address in the clear.
 
 A short-lived Redis copy uses the same server key. The Mac and Android apps also keep a local catalog so a drive can continue while the server is unreachable. Protect those devices.
 
@@ -130,7 +126,7 @@ An under-18 attempt is deleted rather than stored.
 
 ## 10. Security
 
-The website and the API are served over HTTPS. Session tokens are signed. Magic links and sign-in challenges are stored as keyed hashes and expire. Account data is encrypted at rest on the database disks and again with the server key described above. Access checks reject a request that has not accepted the current Terms and Privacy Policy, and every read of stored rows is limited to the signed-in account.
+The website and the API are served over HTTPS. The API listens only on localhost, so a request from another machine cannot read the local database. Account data is encrypted at rest on the database disks and again with the server key described above. App routes read and write the local operator's rows. The optional read API uses a token you create on this machine.
 
 No method of storage is perfect. You should protect the devices where the local catalog and the session are saved.
 

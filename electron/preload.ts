@@ -39,6 +39,8 @@ contextBridge.exposeInMainWorld('wifiMapping', {
     stopDrive: () => ipcRenderer.invoke('wardrive:stop'),
     setKeep: (options: { keep: boolean; apiUrl: string; token: string }) => ipcRenderer.invoke('wardrive:keep-set', options),
     keepStatus: () => ipcRenderer.invoke('wardrive:keep-status'),
+    setOffsite: (options: { on: boolean }) => ipcRenderer.invoke('wardrive:sync-set', options),
+    offsiteStatus: () => ipcRenderer.invoke('wardrive:sync-status'),
     getStatus: () => ipcRenderer.invoke('wardrive:status'),
     getLocalCatalog: () => ipcRenderer.invoke('wardrive:catalog'),
     journalSince: (options: { epoch: number; cursor: number }) => ipcRenderer.invoke('wardrive:journal-since', options),

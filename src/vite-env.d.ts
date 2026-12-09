@@ -13,6 +13,8 @@ interface MacWardriveBridge {
   stopDrive(): Promise<void>
   setKeep(options: { keep: boolean; apiUrl: string; token: string }): Promise<{ keep: boolean }>
   keepStatus(): Promise<{ keep: boolean }>
+  setOffsite(options: { on: boolean }): Promise<{ on: boolean }>
+  offsiteStatus(): Promise<{ on: boolean }>
   getStatus(): Promise<{ running: boolean; message: string }>
   getLocalCatalog(): Promise<{ catalog: string; journal: string; epoch?: number; cursor?: number }>
   journalSince(options: { epoch: number; cursor: number }): Promise<{

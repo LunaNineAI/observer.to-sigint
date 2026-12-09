@@ -13,7 +13,7 @@ export const metadata: Metadata = {
 };
 
 const steps = [
-  "Download the Mac app or the Linux app and sign in with a magic link and an authenticator code. The app records public Wi-Fi beacons, public Bluetooth advertisements, and its own position.",
+  "Download the Mac app or the Linux app and open it on this machine. The app records public Wi-Fi beacons, public Bluetooth advertisements, and its own position.",
   "Name the place you are responsible for and list the access points you expect to find there.",
   "Walk the site. Observer.to diffs what it hears against that list.",
   "Review the map, then download the quarterly evidence pack or send a finding to the channel your team already watches.",
@@ -30,7 +30,7 @@ export default function CompliancePage() {
           <h1>Know if someone planted an access point in your office.</h1>
         </div>
         <div className="header-actions">
-          <a className="button" href="/app">Sign in</a>
+          <a className="button" href="/app">Open the observer</a>
           <a className="button" href="/app?demo=1">Try demo</a>
           <a className="button" href={macDownloadHref}>Download for Mac</a>
           <a className="button" href={linuxAmd64Href}>Download for Linux (amd64)</a>
@@ -114,8 +114,8 @@ export default function CompliancePage() {
           <li>It does not intercept protected Wi-Fi, active Bluetooth connections, or cellular calls and messages, and it does not capture subscriber identities such as IMSI or TMSI.</li>
           <li>It does not transmit, jam, or spoof.</li>
           <li>It does not track a person from a hardware address.</li>
-          <li>Search and questions stay inside the workspace you are signed into.</li>
-          <li>Sign in with your email. The first time, you accept the Terms of Service and the Privacy Policy and confirm you are 18 or older.</li>
+          <li>Search and questions stay inside this machine's records.</li>
+          <li>The observer opens on this machine. It does not ask for an email address or an authenticator code.</li>
           <li>Observer.to works with organizations and individuals who already take security seriously.</li>
           <li>There is no Windows app. We choose not to support Windows because of its inherent security flaws. The scanner is the Mac app and the Linux app. An Android phone can still scan.</li>
         </ul>

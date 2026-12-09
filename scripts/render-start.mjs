@@ -423,9 +423,14 @@ if (isDirectRun) {
   process.on('SIGTERM', () => shutdown(0))
   process.on('SIGINT', () => shutdown(0))
 
-  const apiEnv = { ...process.env, PORT: String(apiPort), BIND_HOST: '127.0.0.1' }
-  console.log('starting api on 127.0.0.1:10001')
-  start(process.execPath, [join(root, 'server/node_modules/tsx/dist/cli.mjs'), 'src/index.ts'], join(root, 'server'), apiEnv)
+  const localApi = process.env.RENDER !== 'true'
+  if (localApi) {
+    const apiEnv = { ...process.env, PORT: String(apiPort), BIND_HOST: '127.0.0.1' }
+    console.log('starting api on 127.0.0.1:10001')
+    start(process.execPath, [join(root, 'server/node_modules/tsx/dist/cli.mjs'), 'src/index.ts'], join(root, 'server'), apiEnv)
+  } else {
+    console.log('api stays off on Render because it has no sign-in and only listens on localhost')
+  }
   start(
     process.execPath,
     [join(root, 'site/node_modules/next/dist/bin/next'), 'start', '-H', '127.0.0.1', '-p', String(nextPort)],
@@ -434,7 +439,7 @@ if (isDirectRun) {
   )
 
   try {
-    await waitFor(apiPort, '/health')
+    if (localApi) await waitFor(apiPort, '/health')
     await waitFor(nextPort, '/')
   } catch (error) {
     console.error(error instanceof Error ? error.message : error)

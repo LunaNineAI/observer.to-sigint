@@ -5,13 +5,14 @@ import { Agent } from 'node:https'
 import { hostname } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { request as httpsRequest } from 'node:https'
-import { app, BrowserWindow, dialog, ipcMain, nativeImage, Notification, powerSaveBlocker, safeStorage, shell } from 'electron'
+import { app, BrowserWindow, ipcMain, nativeImage, Notification, powerSaveBlocker, safeStorage, shell } from 'electron'
 import { clipOwnerPath } from '../shared/cameras.js'
 import { trustedUploadOrigin } from '../shared/apiOrigin.js'
 import { heardRadios, sweepFromNative } from '../shared/channel.js'
 import { keepSweep, scanPeriodFor } from '../shared/dwell.js'
 import { locationIsFresh } from '../shared/siteScope.js'
-import { accountIdFromToken, afterUpload, groupScansByOrg, scansForToken } from '../shared/driveSync.js'
+import { afterUpload, groupScansByOrg, scansForToken } from '../shared/driveSync.js'
+import { LOCAL_OPERATOR_ID } from '../shared/localOperator.js'
 import { errorText } from '../shared/outputLog.js'
 import { SCAN_BATCH_COUNT, packScanBatches } from '../shared/scanBatch.js'
 import { partitionSweeps, type UploadPicture } from '../shared/sweepDiff.js'
@@ -89,8 +90,6 @@ interface ScanReply {
 }
 
 let window: BrowserWindow | null = null
-let uiPort = 0
-let pendingAuth: string | null = null
 let store: CatalogStore
 let scanner: ScannerModule | null = null
 let scannerAttached = false
@@ -103,7 +102,6 @@ let stopProbeWatch: (() => Promise<void>) | null = null
 let releaseHostBlock: (() => void) | null = null
 let message = 'Drive is stopped.'
 let apiUrl = ''
-let token = ''
 let lastSpeed: number | null = null
 let flushing = false
 let flushAgain = false
@@ -111,8 +109,6 @@ let discarding = false
 let pendingClipPath: string | null = null
 let chain = Promise.resolve()
 let serverClose: (() => Promise<void>) | null = null
-let apiAgent: Agent | null = null
-let rendererToken = ''
 let authParked = false
 let drainTimer: ReturnType<typeof setTimeout> | null = null
 let uploadedPicture: UploadPicture | null = null
@@ -171,13 +167,13 @@ function readSensor(): SensorPrefs {
     const apiUrl = uploadOriginAllowed(parsed.apiUrl) ?? ''
     if (parsed.legacyToken) {
       const token = openTokenBox(parsed.tokenBox) || (safeStorage.isEncryptionAvailable() ? parsed.legacyToken : '')
-      const prefs = { keep: parsed.keep, apiUrl, token }
+      const prefs = { keep: parsed.keep, apiUrl, token, sync: parsed.sync }
       writeSensor(prefs)
       return prefs
     }
-    return { keep: parsed.keep, apiUrl, token: openTokenBox(parsed.tokenBox) }
+    return { keep: parsed.keep, apiUrl, token: openTokenBox(parsed.tokenBox), sync: parsed.sync }
   } catch {
-    return { keep: false, apiUrl: '', token: '' }
+    return { keep: false, apiUrl: '', token: '', sync: false }
   }
 }
 
@@ -191,46 +187,15 @@ function writeSensor(prefs: SensorPrefs): void {
 function clearSavedDriveToken(): void {
   const prefs = readSensor()
   if (!prefs.token) return
-  writeSensor({ keep: prefs.keep, apiUrl: prefs.apiUrl, token: '' })
+  writeSensor({ keep: prefs.keep, apiUrl: prefs.apiUrl, token: '', sync: prefs.sync })
 }
 
-function revokeRemote(token: string): Promise<void> {
-  const origin = apiOrigin()
-  const url = new URL('/api/sessions/end', origin)
-  const body = '{}'
-  return new Promise((resolve, reject) => {
-    const req = httpsRequest({
-      protocol: url.protocol,
-      hostname: url.hostname,
-      port: url.port || undefined,
-      method: 'POST',
-      path: url.pathname,
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-        'Content-Length': Buffer.byteLength(body),
-      },
-      agent: apiAgent ?? undefined,
-      ...(localHost(url.hostname) ? { servername: 'localhost' } : {}),
-    }, (res) => {
-      res.resume()
-      res.on('end', () => resolve())
-    })
-    req.setTimeout(3000, () => {
-      req.destroy(new Error('session revoke timed out'))
-    })
-    req.on('error', reject)
-    req.end(body)
-  })
+function uploadReady(): boolean {
+  return !authParked && readSensor().sync
 }
 
-function signedInToken(): string {
-  return rendererToken.trim()
-}
-
-function uploadToken(): string {
-  if (authParked) return ''
-  return signedInToken() || token.trim()
+function activeAccount(): string {
+  return store.accountId() || LOCAL_OPERATOR_ID
 }
 
 function uploadOrigin(): string {
@@ -238,60 +203,24 @@ function uploadOrigin(): string {
 }
 
 /**
- * Uploads carry the signed-in bearer token and the whole survey. Only the
- * configured Observer.to origin may receive them: a renderer that has been
- * talked into another `https://` host must not redirect the drive.
+ * Uploads carry the local survey. Only the configured Observer.to origin may
+ * receive them: a renderer that has been talked into another `https://` host
+ * must not redirect the drive.
  */
 function uploadOriginAllowed(value: string): string | null {
   return trustedUploadOrigin(value, apiOrigin())
 }
 
 function ownedPending(): Promise<number> {
-  const auth = uploadToken()
-  return exclusive(() => scansForToken(store.unuploaded(), accountIdFromToken(auth), store.accountId()).length)
+  return exclusive(() => scansForToken(store.unuploaded(), activeAccount(), activeAccount()).length)
 }
 
-async function acceptRendererToken(next: string): Promise<void> {
-  rendererToken = next.trim()
-  if (!rendererToken) {
-    authParked = true
-    clearDrain()
-    const waiting = await exclusive(() => store.pendingCount()).catch(() => 0)
-    if (waiting > 0 && !permissionNotice(message)) {
-      message = pendingStatus(waiting)
-      sendToWindow('wardrive:queued', {})
-    }
-    return
-  }
-  const sub = accountIdFromToken(rendererToken)
-  if (!sub) {
-    authParked = true
-    clearDrain()
-    return
-  }
-  const decision = await exclusive(() => {
-    const owner = store.accountId()
-    return {
-      owner,
-      recorder: store.recorderAccount(),
-      mine: store.unuploaded().some((scan) => (scan.accountId || owner) === sub),
-    }
-  })
-  if (decision.owner && decision.owner !== sub && !decision.mine) {
-    authParked = true
-    clearDrain()
-    return
-  }
+async function acceptRendererToken(_next: string): Promise<void> {
   await exclusive(() => {
-    if (!store.accountId()) store.setAccountId(sub)
-    if (running && (!store.recorderAccount() || store.recorderAccount() === sub)) store.setRecorder(sub)
+    if (!store.accountId()) store.setAccountId(LOCAL_OPERATOR_ID)
+    if (running && !store.recorderAccount()) store.setRecorder(LOCAL_OPERATOR_ID)
   })
   await store.persist()
-  if (!token || accountIdFromToken(token) === sub) token = rendererToken
-  const prefs = readSensor()
-  if (prefs.keep && (!prefs.token || accountIdFromToken(prefs.token) === sub)) {
-    writeSensor({ keep: true, apiUrl: prefs.apiUrl || apiUrl, token: rendererToken })
-  }
   authParked = false
   uploadedPicture = null
   scheduleDrain(0, true)
@@ -304,7 +233,7 @@ function clearDrain(): void {
 }
 
 function scheduleDrain(delayMs = 0, replace = false): void {
-  if (authParked || !uploadToken()) {
+  if (!uploadReady()) {
     clearDrain()
     return
   }
@@ -314,13 +243,12 @@ function scheduleDrain(delayMs = 0, replace = false): void {
     drainTimer = null
     void flush().catch(() => {
       reportAppError('The drive could not upload.')
-      if (uploadToken()) scheduleDrain(DRAIN_RETRY_MS, true)
+      if (uploadReady()) scheduleDrain(DRAIN_RETRY_MS, true)
     })
   }, delayMs)
 }
 
 async function clearRendererSession(): Promise<void> {
-  rendererToken = ''
   clearDrain()
   const page = livePage(window)
   if (!page) return
@@ -332,14 +260,7 @@ async function clearRendererSession(): Promise<void> {
   }
 }
 
-async function finishQuit(tokens: string[]): Promise<void> {
-  token = ''
-  await Promise.race([
-    Promise.all(tokens.map((session) => revokeRemote(session).catch((error: unknown) => {
-      console.error(error instanceof Error ? error.message : 'session revoke failed')
-    }))),
-    new Promise((resolve) => setTimeout(resolve, 4000)),
-  ])
+async function finishQuit(): Promise<void> {
   clearSavedDriveToken()
   await clearRendererSession()
   holdAwake(false)
@@ -348,25 +269,25 @@ async function finishQuit(tokens: string[]): Promise<void> {
   app.quit()
 }
 
-function beginDrive(nextUrl: string, nextToken: string): void {
+function beginDrive(nextUrl: string, _nextToken: string): void {
   if (!armedSiteId && !viewerPass) throw new Error('Choose a site before sensing')
   const trusted = uploadOriginAllowed(nextUrl)
   if (!trusted) throw new Error('The upload address is not the Observer.to service.')
   if (!scanner) throw new Error('The Wi-Fi scanner is unavailable')
   apiUrl = trusted
-  token = nextToken
   authParked = false
   promptedLocationStatus = null
   running = true
-  const accountId = accountIdFromToken(nextToken)
-  if (accountId) store.setRecorder(accountId)
+  const accountId = store.accountId() || LOCAL_OPERATOR_ID
+  if (!store.accountId()) store.setAccountId(accountId)
+  if (!store.recorderAccount()) store.setRecorder(accountId)
   driveId = randomUUID()
   lastSpeed = null
   message = 'Scanning nearby networks.'
   holdAwake(true)
   attachScanner()
   const prefs = readSensor()
-  if (prefs.keep) writeSensor({ keep: true, apiUrl: trusted, token: nextToken })
+  if (prefs.keep) writeSensor({ keep: true, apiUrl: trusted, token: '', sync: prefs.sync })
 }
 
 function signalScanIdle(): void {
@@ -823,11 +744,6 @@ function postJson(path: string, body: unknown, timeoutMs: number, orgId = ''): P
       if (result.reply == null && result.status !== 'skipped') reportAppError(`Scan upload failed (${result.status}).`)
       resolve(result)
     }
-    const auth = uploadToken()
-    if (!auth) {
-      finish({ reply: null, status: 'skipped' })
-      return
-    }
     let target: URL
     try {
       target = new URL(path, uploadOrigin())
@@ -844,7 +760,6 @@ function postJson(path: string, body: unknown, timeoutMs: number, orgId = ''): P
       path: target.pathname,
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${auth}`,
         'Content-Type': 'application/json',
         'Content-Length': payload.length,
         ...(orgId ? { 'X-Observer-Org': orgId } : {}),
@@ -965,8 +880,8 @@ async function flush(): Promise<void> {
       flushAgain = false
       const pending = await exclusive(() => {
         const batch = store.uploadBodies(SCAN_BATCH_COUNT)
-        const auth = uploadToken()
-        const chosen = partitionSweeps(scansForToken(batch, accountIdFromToken(auth), store.accountId()), uploadedPicture)
+        const accountId = activeAccount()
+        const chosen = partitionSweeps(scansForToken(batch, accountId, accountId), uploadedPicture)
         const skipIds = chosen.skip.map((scan) => scan.scanId).filter(Boolean)
         if (skipIds.length > 0) store.markUploaded(skipIds)
         return {
@@ -1030,10 +945,10 @@ async function flush(): Promise<void> {
 }
 
 async function drainUntilEmpty(): Promise<void> {
-  while (!forceQuit && !discarding && uploadToken()) {
+  while (!forceQuit && !discarding && uploadReady()) {
     await flush()
     const pending = await ownedPending()
-    if (pending === 0 || forceQuit || !uploadToken()) return
+    if (pending === 0 || forceQuit || !uploadReady()) return
     await new Promise((resolve) => setTimeout(resolve, DRAIN_RETRY_MS))
   }
 }
@@ -1068,7 +983,6 @@ async function shutdown(): Promise<void> {
   scanner?.stopWatch?.()
   if (stopProbeWatch) await stopProbeWatch()
   releaseHostBlock?.()
-  const tokens = [...new Set([rendererToken, token, readSensor().token].filter((value) => value.length > 20))]
   holdAwake(true)
   try {
     await endDrive()
@@ -1085,7 +999,7 @@ async function shutdown(): Promise<void> {
     }
   }
   if (forceQuit) return
-  await finishQuit(tokens)
+  await finishQuit()
 }
 
 async function onNativeScan(payload: NativeScan): Promise<void> {
@@ -1128,60 +1042,6 @@ function registerObserverProtocol(): void {
     return
   }
   app.setAsDefaultProtocolClient('observer')
-}
-
-function authToken(raw: string): string | null {
-  let parsed: URL
-  try {
-    parsed = new URL(raw)
-  } catch {
-    return null
-  }
-  if (parsed.protocol !== 'observer:') return null
-  if (parsed.hostname !== 'auth' || parsed.pathname !== '/verify') return null
-  return parsed.searchParams.get('token') || null
-}
-
-async function deliverAuth(raw: string): Promise<void> {
-  const next = authToken(raw)
-  if (!next) return
-  const page = livePage(window)
-  if (!page || !uiPort) {
-    pendingAuth = raw
-    return
-  }
-  // A link that arrives while this app is signed in replaces that session, so
-  // the app states that before it signs anyone in.
-  if (uploadToken()) {
-    let open = false
-    try {
-      const answer = await dialog.showMessageBox(page, {
-        type: 'question',
-        buttons: ['Keep the current session', 'Open the link'],
-        defaultId: 0,
-        cancelId: 0,
-        message: 'A sign-in link opens a different account',
-        detail: 'This app is already signed in. Opening the link ends that session and signs this app into the account the link belongs to.',
-      })
-      open = answer.response === 1
-    } catch (error) {
-      if (!destroyedObject(error)) console.error(errorText(error, 'sign-in link could not be confirmed'))
-      open = false
-    }
-    if (!open) return
-  }
-  pendingAuth = null
-  useLive(page, (live) => live.show())
-  const url = `http://127.0.0.1:${uiPort}/auth/verify?token=${encodeURIComponent(next)}`
-  try {
-    void page.loadURL(url).catch((error: unknown) => {
-      if (destroyedObject(error)) return
-      console.error(errorText(error, 'auth page failed to load'))
-    })
-  } catch (error) {
-    if (destroyedObject(error)) return
-    console.error(errorText(error, 'auth page failed to load'))
-  }
 }
 
 function registerIpc(): void {
@@ -1294,20 +1154,33 @@ function registerIpc(): void {
   })
   ipcMain.handle('wardrive:keep-status', async () => ({ keep: readSensor().keep }))
   ipcMain.handle('wardrive:keep-set', async (_event, options: { keep?: boolean; apiUrl?: string; token?: string }) => {
+    const current = readSensor()
     if (options?.keep !== true) {
-      writeSensor({ keep: false, apiUrl: '', token: '' })
+      writeSensor({ keep: false, apiUrl: '', token: '', sync: current.sync })
       return { keep: false }
     }
-    const current = readSensor()
     const requested = typeof options.apiUrl === 'string' ? uploadOriginAllowed(options.apiUrl) : null
     if (options.apiUrl && !requested) throw new Error('The upload address is not the Observer.to service.')
-    const next = {
+    writeSensor({
       keep: true,
       apiUrl: requested ?? current.apiUrl,
-      token: options.token || current.token,
-    }
-    writeSensor(next)
+      token: '',
+      sync: current.sync,
+    })
     return { keep: true }
+  })
+  ipcMain.handle('wardrive:sync-status', () => ({ on: readSensor().sync }))
+  ipcMain.handle('wardrive:sync-set', async (_event, options: { on?: boolean }) => {
+    const current = readSensor()
+    const on = options?.on === true
+    writeSensor({ keep: current.keep, apiUrl: current.apiUrl, token: '', sync: on })
+    if (on) {
+      authParked = false
+      scheduleDrain(0, true)
+    } else {
+      clearDrain()
+    }
+    return { on }
   })
   ipcMain.handle('wardrive:stop', async () => {
     await endDrive()
@@ -1520,10 +1393,8 @@ async function openWindow(): Promise<void> {
     ...(localHost(hostname) ? { servername: 'localhost' } : {}),
     ...(devCa ? { ca: devCa } : {}),
   })
-  apiAgent = agent
   const ui = await listen(join(app.getAppPath(), 'dist'), origin, agent)
   serverClose = ui.close
-  uiPort = ui.port
   const icon = windowIcon()
   if (icon && process.platform === 'darwin') app.dock?.setIcon(icon)
   window = new BrowserWindow({
@@ -1561,19 +1432,13 @@ async function openWindow(): Promise<void> {
       useLive(page, (live) => live.hide())
     }
   })
-  const opening = pendingAuth
-  pendingAuth = null
-  const token = opening ? authToken(opening) : null
-  await page.loadURL(token
-    ? `http://127.0.0.1:${ui.port}/auth/verify?token=${encodeURIComponent(token)}`
-    : `http://127.0.0.1:${ui.port}/`)
+  await page.loadURL(`http://127.0.0.1:${ui.port}/`)
 }
 
 registerObserverProtocol()
 
-app.on('open-url', (event, url) => {
+app.on('open-url', (event) => {
   event.preventDefault()
-  void deliverAuth(url)
 })
 
 app.whenReady().then(() => {

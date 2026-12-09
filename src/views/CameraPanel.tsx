@@ -2,13 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import { useLoggedError } from '../OutputLog'
 import { Capacitor } from '@capacitor/core'
 import { assessClip, AUTO_CLIP_SECONDS, MOTION_COOLDOWN_MS, type RecordMode } from '../../shared/cameras'
-import { accountIdFromToken } from '../../shared/driveSync'
+import { LOCAL_OPERATOR_ID } from '../../shared/localOperator'
 import { normalizePlate } from '../../shared/plates'
 import { signalsAtRecording, type CompactScan, type HudSignal } from '../../shared/replay'
 import { pointInSite } from '../../shared/sites'
 import { api, type CameraDesk, type SiteCamera, type SiteClip, type SitePlate, type SiteVisit } from '../api'
 import { onLinuxApp, Wardrive, type SilentClip } from '../native/drive'
-import { sessionToken } from '../session'
 import { storedWorkspaceId } from '../workspace'
 import type { SiteRecord } from '../../shared/sites'
 
@@ -22,7 +21,7 @@ function thisDevice(): 'mac' | 'android' {
 }
 
 function clipWorkspace(): string {
-  return storedWorkspaceId() || accountIdFromToken(sessionToken())
+  return storedWorkspaceId() || LOCAL_OPERATOR_ID
 }
 
 function wait(ms: number, live: () => boolean): Promise<void> {
@@ -416,7 +415,7 @@ export function CameraPanel({
       <p className="actions">
         <a href={href} target="_blank" rel="noreferrer">Print a temporary recording notice</a>
       </p>
-      {readOnly && <p className="note">Sign in to confirm the notice and turn a camera on.</p>}
+      {readOnly && <p className="note">This sample does not turn a camera on.</p>}
       {!readOnly && desk && (
         <>
           <p>{desk.signConfirmedAt ? 'A recording notice is confirmed for this site.' : 'Cameras stay off until you confirm a posted recording notice.'}</p>

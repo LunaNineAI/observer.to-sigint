@@ -249,6 +249,21 @@ class WardrivePlugin : Plugin() {
     }
 
     @PluginMethod
+    fun setOffsite(call: PluginCall) {
+        val on = call.getBoolean("on") ?: false
+        DriveCredentials(context).update { it.copy(sync = on) }
+        if (WardriveService.running) {
+            val intent = Intent(context, WardriveService::class.java)
+            intent.action = WardriveService.ACTION_SET_SYNC
+            intent.putExtra(WardriveService.EXTRA_SYNC, on)
+            ContextCompat.startForegroundService(context, intent)
+        }
+        val data = JSObject()
+        data.put("on", on)
+        call.resolve(data)
+    }
+
+    @PluginMethod
     fun setSession(call: PluginCall) {
         val next = call.getString("token") ?: ""
         val saved = DriveCredentials(context).read()
@@ -260,10 +275,7 @@ class WardrivePlugin : Plugin() {
         } else {
             DriveCredentials(context).update { current ->
                 if (!current.running) return@update current
-                if (next.isBlank()) return@update current.copy(token = "")
-                val sub = DriveCredentials.accountIdFromToken(next)
-                val owner = current.recorderAccount.ifBlank { current.accountId }
-                if (sub.isBlank() || (owner.isNotBlank() && sub != owner)) return@update current
+                val sub = DriveCredentials.accountIdFromToken(next).ifBlank { WardriveService.LOCAL_OPERATOR_ID }
                 current.copy(
                     token = next,
                     accountId = current.accountId.ifBlank { sub },

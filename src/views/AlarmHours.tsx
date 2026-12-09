@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useLoggedError } from '../OutputLog'
 import { alarmArmed, validTimeZone, type OccupantSettings, type SiteAlarmHours } from '../../shared/occupancy'
 import { api } from '../api'
-import { sessionToken } from '../session'
+import { offsiteSync } from '../offsitePref'
 
 export function AlarmHours({ siteId }: { siteId: string }) {
   const [settings, setSettings] = useState<OccupantSettings | null>(null)
@@ -14,7 +14,7 @@ export function AlarmHours({ siteId }: { siteId: string }) {
   const saved = settings?.siteHours?.[siteId]
 
   useEffect(() => {
-    if (!sessionToken()) return
+    if (!offsiteSync()) return
     let stop = false
     void api.occupantSettings().then((next) => {
       if (stop) return

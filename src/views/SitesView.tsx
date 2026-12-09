@@ -43,7 +43,6 @@ import { track } from '../analytics'
 import { isDemoMode } from '../demo'
 import { demoSite } from '../demoData'
 import { DispositionControl } from '../DispositionControl'
-import { sessionToken } from '../session'
 import { Wardrive } from '../native/drive'
 import { useScrollToSearch } from '../searchFocus'
 import type { SecurityLabel } from '../../shared/types'
@@ -94,7 +93,7 @@ export function SitesView({
   const checkedPin = useRef<{ lat: number; lon: number } | null>(null)
   correctionRef.current = correction
   const [pinSession, setPinSession] = useState(0)
-  const signedIn = Boolean(sessionToken())
+  const signedIn = !demo
   const { pin, setPin, locating, error: locationError, retry } = useFreshSitePin(creating && !demo && signedIn, pinSession)
   const site = sites.find((item) => item.id === selected) ?? null
   const enteredAddress = siteAddressFromInput(address)
@@ -193,10 +192,6 @@ export function SitesView({
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : 'The drive could not be read')
     }
-  }
-
-  if (!signedIn && !demo) {
-    return <section className="card"><h2>Sites</h2><p>Sign in to keep a site on this account.</p></section>
   }
 
   return (

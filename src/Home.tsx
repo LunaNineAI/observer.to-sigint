@@ -8,7 +8,7 @@ export function Home() {
   return (
     <main className="home">
       <header>
-        <BrandMark eyebrow="Legal purple team" />
+        <BrandMark />
         {account && <AccountBar account={account} units={units} onUnits={setUnits} />}
       </header>
       <p className="lede">
@@ -30,14 +30,14 @@ export function Home() {
           <li>It does not capture subscriber identities such as IMSI or TMSI.</li>
           <li>It does not transmit, jam, or spoof.</li>
           <li>It does not track a person from a hardware address.</li>
-          <li>Search and questions stay inside the signed-in account. You cannot read another account's networks.</li>
-          <li>The observer opens only after you read and accept the current Terms and Privacy Policy, and only if you are 18 or older.</li>
+          <li>Search and questions stay inside this machine's records.</li>
+          <li>The observer opens on this machine. It does not ask for an email address or an authenticator code.</li>
         </ul>
       </section>
       <section className="price">
         <article>
           <h2>Included</h2>
-          <p>Sign in and use the observer: drives, range, map, open networks, exports, sites, weekly and critical email, and the findings archive. The log and enrichment run when this server has a DeepSeek key. Questions use that same key and this account's own records.</p>
+          <p>Use the observer on this machine: drives, range, map, open networks, exports, sites, weekly and critical email, and the findings archive. The log and enrichment run when this server has a DeepSeek key. Questions use that same key and this machine's records.</p>
         </article>
       </section>
       <section>

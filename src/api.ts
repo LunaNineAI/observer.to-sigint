@@ -1,8 +1,20 @@
 import { CLIP_MAX_BYTES } from '../shared/cameras'
 import { stateCode, zipCode } from '../shared/places'
-import { SESSION_ELSEWHERE } from '../shared/plans'
-import { clearSession, sessionToken } from './session'
 import { track } from './analytics'
+import { offsiteSync } from './offsitePref'
+import {
+  clearLocalDisposition,
+  localDispositions,
+  localRetention,
+  localSites,
+  localUnits,
+  removeLocalSite,
+  writeLocalDisposition,
+  writeLocalRetention,
+  writeLocalSite,
+  writeLocalUnits,
+} from './localRecords'
+import { LOCAL_OPERATOR_ID } from '../shared/localOperator'
 import type { Disposition, DispositionKind, DispositionStatus } from '../shared/disposition'
 import type { LanDeviceRow, OwnedConsent, SubnetCatalog } from '../shared/ownedNetwork'
 import type { WeeklyReview } from '../shared/review'
@@ -137,10 +149,16 @@ export function placeCorrection(reason: unknown): { postal?: string; region?: st
   return { postal: reason.postal, region: reason.region }
 }
 
+export class Offline extends Error {
+  constructor() {
+    super('Offsite sync is off')
+    this.name = 'Offline'
+  }
+}
+
 async function request(path: string, init?: RequestInit): Promise<Response> {
+  if (!offsiteSync()) throw new Offline()
   const headers = new Headers(init?.headers)
-  const token = sessionToken()
-  if (token) headers.set('Authorization', `Bearer ${token}`)
   const org = typeof localStorage !== 'undefined' ? localStorage.getItem('observer.org') : null
   if (org) headers.set('X-Observer-Org', org)
   if (init?.body) headers.set('Content-Type', 'application/json')
@@ -158,12 +176,6 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
     } catch {
       message = response.statusText
     }
-    if (response.status === 401 && token && !path.startsWith('/api/auth/')) {
-      if (message === SESSION_ELSEWHERE && typeof sessionStorage !== 'undefined') {
-        sessionStorage.setItem('observer.session.notice', message)
-      }
-      clearSession()
-    }
     throw new ApiFailure(message, postal, region)
   }
   return response
@@ -175,8 +187,31 @@ function routeGroup(path: string): string {
   return (name || 'request').slice(0, 40)
 }
 
+export function machineAccount(): Account {
+  return {
+    id: LOCAL_OPERATOR_ID,
+    email: '',
+    alerts: { status: 'none', currentPeriodEnd: null, portal: false },
+    workspaces: [{ id: LOCAL_OPERATOR_ID, name: 'This machine', kind: 'personal', role: 'owner' }],
+    consent: {
+      accepted: true,
+      bornOn: null,
+      tosVersion: null,
+      privacyVersion: null,
+      currentTosVersion: '',
+      currentPrivacyVersion: '',
+    },
+    profile: null,
+    profileCompleted: true,
+    units: localUnits(),
+  }
+}
+
 export const api = {
-  me: async (): Promise<Account> => request('/api/me').then((response) => response.json()),
+  me: async (): Promise<Account> => {
+    if (!offsiteSync()) return machineAccount()
+    return request('/api/me').then((response) => response.json())
+  },
   saveProfile: async (body: AccountProfile): Promise<Account['profile']> => {
     const saved = await request('/api/profile', { method: 'POST', body: JSON.stringify(body) }).then((response) => response.json() as Promise<{ profile: Account['profile'] }>)
     return saved.profile
@@ -184,40 +219,6 @@ export const api = {
   openAnalytics: async (): Promise<string> => {
     const body = await request('/api/analytics/open').then((response) => response.json() as Promise<{ url: string }>)
     return body.url
-  },
-  requestLink: (email: string, client?: 'mac' | 'linux' | 'android'): Promise<void> =>
-    request('/api/auth/request', {
-      method: 'POST',
-      body: JSON.stringify(client ? { email, client } : { email }),
-    }).then(() => undefined),
-  verify: async (token: string): Promise<{ challenge: string; email: string; step: 'enroll' | 'code' }> =>
-    request('/api/auth/verify', { method: 'POST', body: JSON.stringify({ token }) }).then((response) => response.json()),
-  setupTotp: async (challenge: string): Promise<{ secret: string; otpauth: string }> =>
-    request('/api/auth/totp/setup', { method: 'POST', body: JSON.stringify({ challenge }) }).then((response) => response.json()),
-  confirmTotp: async (challenge: string, code: string, client?: 'web' | 'mac' | 'android' | 'linux'): Promise<{ token: string; email: string; backupCodes: string[] }> =>
-    request('/api/auth/totp/confirm', { method: 'POST', body: JSON.stringify({ challenge, code, client }) }).then((response) => response.json()),
-  finishTotp: async (challenge: string, code: string, client?: 'web' | 'mac' | 'android' | 'linux'): Promise<{ token: string; email: string }> =>
-    request('/api/auth/totp', { method: 'POST', body: JSON.stringify({ challenge, code, client }) }).then((response) => response.json()),
-  pingSession: (beat: number): Promise<void> =>
-    request('/api/sessions/ping', { method: 'POST', body: JSON.stringify({ beat }) }).then(() => undefined),
-  pauseSession(beat: number): void {
-    const token = sessionToken()
-    if (!token || typeof fetch === 'undefined') return
-    void fetch('/api/sessions/pause', {
-      method: 'POST',
-      keepalive: true,
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ beat }),
-    }).catch(() => undefined)
-  },
-  endSession: (): Promise<void> =>
-    request('/api/sessions/end', { method: 'POST' }).then(() => undefined),
-  replaceBackupCodes: async (code: string): Promise<string[]> => {
-    const body = await request('/api/account/backup-codes', { method: 'POST', body: JSON.stringify({ code }) }).then((response) => response.json() as Promise<{ backupCodes: string[] }>)
-    return body.backupCodes
   },
   checkout: async (): Promise<string> =>
     request('/api/billing/checkout', { method: 'POST', body: JSON.stringify({}) }).then(async (response) => {
@@ -270,19 +271,31 @@ export const api = {
     return body.networks
   },
   sites: async (): Promise<SiteRecord[]> => {
-    const body = await request('/api/sites').then((response) => response.json() as Promise<{ sites: SiteRecord[] }>)
-    return body.sites
+    if (!offsiteSync()) return localSites()
+    try {
+      const body = await request('/api/sites').then((response) => response.json() as Promise<{ sites: SiteRecord[] }>)
+      return body.sites
+    } catch {
+      return localSites()
+    }
   },
   createSite: async (body: SiteDraft): Promise<SiteRecord> => {
+    if (!offsiteSync()) return writeLocalSite(body)
     const saved = await request('/api/sites', { method: 'POST', body: JSON.stringify(body) }).then((response) => response.json() as Promise<{ site: SiteRecord }>)
     return saved.site
   },
   updateSite: async (id: string, body: SiteDraft): Promise<SiteRecord> => {
+    if (!offsiteSync()) return writeLocalSite(body, id)
     const saved = await request('/api/sites/update', { method: 'POST', body: JSON.stringify({ ...body, id }) }).then((response) => response.json() as Promise<{ site: SiteRecord }>)
     return saved.site
   },
-  deleteSite: (id: string): Promise<void> =>
-    request('/api/sites/delete', { method: 'POST', body: JSON.stringify({ id }) }).then(() => undefined),
+  deleteSite: (id: string): Promise<void> => {
+    if (!offsiteSync()) {
+      removeLocalSite(id)
+      return Promise.resolve()
+    }
+    return request('/api/sites/delete', { method: 'POST', body: JSON.stringify({ id }) }).then(() => undefined)
+  },
   cameras: async (siteId: string): Promise<CameraDesk> =>
     request(`/api/cameras?siteId=${encodeURIComponent(siteId)}`).then((response) => response.json()),
   confirmRecordingSign: async (siteId: string, posted: boolean): Promise<SiteRecord> => {
@@ -396,15 +409,22 @@ export const api = {
   revokeApiToken: (label: string): Promise<void> =>
     request('/api/tokens/revoke', { method: 'POST', body: JSON.stringify({ label }) }).then(() => undefined),
   dispositions: async (): Promise<Disposition[]> => {
+    if (!offsiteSync()) return localDispositions()
     const body = await request('/api/dispositions').then((response) => response.json() as Promise<{ dispositions: Disposition[] }>)
     return body.dispositions
   },
   saveDisposition: async (body: { kind: DispositionKind; id: string; status: DispositionStatus; note: string; model?: string; firmware?: string; assignee?: string; dueAt?: string | null }): Promise<Disposition> => {
+    if (!offsiteSync()) return writeLocalDisposition(body)
     const saved = await request('/api/dispositions', { method: 'POST', body: JSON.stringify(body) }).then((response) => response.json() as Promise<{ disposition: Disposition }>)
     return saved.disposition
   },
-  clearDisposition: (body: { kind: DispositionKind; id: string }): Promise<void> =>
-    request('/api/dispositions/clear', { method: 'POST', body: JSON.stringify(body) }).then(() => undefined),
+  clearDisposition: (body: { kind: DispositionKind; id: string }): Promise<void> => {
+    if (!offsiteSync()) {
+      clearLocalDisposition(body.kind, body.id)
+      return Promise.resolve()
+    }
+    return request('/api/dispositions/clear', { method: 'POST', body: JSON.stringify(body) }).then(() => undefined)
+  },
   review: async (id?: string): Promise<{ id?: string; builtAt: string | null; digest: WeeklyReview | null }> =>
     request(id ? `/api/review?id=${encodeURIComponent(id)}` : '/api/review').then((response) => response.json()),
   reviews: async (): Promise<{ id: string; builtAt: string }[]> => {
@@ -440,12 +460,18 @@ export const api = {
     const body = await request(`/api/replay?${params}`).then((response) => response.json() as Promise<{ scans: import('../shared/replay').CompactScan[] }>)
     return body.scans
   },
-  retention: async (): Promise<{ observationDays: number; reviewDays: number }> =>
-    request('/api/retention').then((response) => response.json()),
-  setRetention: async (observationDays: number): Promise<{ observationDays: number; reviewDays: number }> =>
-    request('/api/retention', { method: 'POST', body: JSON.stringify({ observationDays }) }).then((response) => response.json()),
-  setUnits: async (system: UnitSystem): Promise<{ units: UnitSystem }> =>
-    request('/api/units', { method: 'POST', body: JSON.stringify({ system }) }).then((response) => response.json()),
+  retention: async (): Promise<{ observationDays: number; reviewDays: number }> => {
+    if (!offsiteSync()) return { observationDays: localRetention(), reviewDays: 7 }
+    return request('/api/retention').then((response) => response.json())
+  },
+  setRetention: async (observationDays: number): Promise<{ observationDays: number; reviewDays: number }> => {
+    if (!offsiteSync()) return { observationDays: writeLocalRetention(observationDays), reviewDays: 7 }
+    return request('/api/retention', { method: 'POST', body: JSON.stringify({ observationDays }) }).then((response) => response.json())
+  },
+  setUnits: async (system: UnitSystem): Promise<{ units: UnitSystem }> => {
+    if (!offsiteSync()) return { units: writeLocalUnits(system) }
+    return request('/api/units', { method: 'POST', body: JSON.stringify({ system }) }).then((response) => response.json())
+  },
   deleteDrive: (driveId: string): Promise<void> =>
     request('/api/drives/delete', { method: 'POST', body: JSON.stringify({ driveId }) }).then(() => undefined),
   deleteRadio: (bssid: string): Promise<void> =>
@@ -464,12 +490,6 @@ export const api = {
     const body = await request('/api/questions').then((response) => response.json() as Promise<{ questions: { id: string; askedAt: string; question: string; answer: string; excerpt: string }[] }>)
     return body.questions
   },
-  sessions: async (): Promise<{ sessions: { id: string; client: string; label: string; createdAt: string; lastSeenAt: string }[]; current: string | null }> =>
-    request('/api/sessions').then((response) => response.json()),
-  revokeSession: (id: string): Promise<void> =>
-    request('/api/sessions/revoke', { method: 'POST', body: JSON.stringify({ id }) }).then(() => undefined),
-  revokeAllSessions: (): Promise<void> =>
-    request('/api/sessions/revoke-all', { method: 'POST' }).then(() => undefined),
   walks: async (id: string) => {
     const body = await request(`/api/sites/walks?id=${encodeURIComponent(id)}`).then((response) => response.json() as Promise<{ walks: import('../shared/sites').SiteWalk[] }>)
     return body.walks

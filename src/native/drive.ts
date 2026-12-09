@@ -39,6 +39,8 @@ interface WardrivePlugin {
   setSession(options: { token: string }): Promise<void>
   setKeep(options: { keep: boolean; apiUrl: string; token: string }): Promise<{ keep: boolean }>
   keepStatus(): Promise<{ keep: boolean }>
+  setOffsite(options: { on: boolean }): Promise<{ on: boolean }>
+  offsiteStatus(): Promise<{ on: boolean }>
   getStatus(): Promise<DriveStatus>
   getLocalCatalog(): Promise<LocalCatalogFile>
   journalSince(options: { epoch: number; cursor: number }): Promise<JournalSinceResult>
@@ -129,6 +131,14 @@ class WardriveWeb extends WebPlugin implements WardrivePlugin {
 
   async keepStatus(): Promise<{ keep: boolean }> {
     return { keep: false }
+  }
+
+  async setOffsite(options: { on: boolean }): Promise<{ on: boolean }> {
+    return { on: options.on }
+  }
+
+  async offsiteStatus(): Promise<{ on: boolean }> {
+    return { on: false }
   }
 
   async getStatus(): Promise<DriveStatus> {
@@ -252,6 +262,8 @@ interface MacBridge {
   stopDrive(): Promise<void>
   setKeep(options: { keep: boolean; apiUrl: string; token: string }): Promise<{ keep: boolean }>
   keepStatus(): Promise<{ keep: boolean }>
+  setOffsite(options: { on: boolean }): Promise<{ on: boolean }>
+  offsiteStatus(): Promise<{ on: boolean }>
   getStatus(): Promise<DriveStatus>
   getLocalCatalog(): Promise<LocalCatalogFile>
   journalSince(options: { epoch: number; cursor: number }): Promise<JournalSinceResult>
@@ -298,6 +310,14 @@ class WardriveMac extends WebPlugin {
 
   keepStatus(): Promise<{ keep: boolean }> {
     return this.bridge.keepStatus()
+  }
+
+  setOffsite(options: { on: boolean }): Promise<{ on: boolean }> {
+    return this.bridge.setOffsite(options)
+  }
+
+  offsiteStatus(): Promise<{ on: boolean }> {
+    return this.bridge.offsiteStatus()
   }
 
   getStatus(): Promise<DriveStatus> {

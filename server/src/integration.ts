@@ -4,7 +4,6 @@ import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
 import pg from 'pg'
 import { Redis } from 'ioredis'
-import { signSession } from './auth.js'
 import { Store } from './store.js'
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
@@ -26,22 +25,20 @@ const base = `https://127.0.0.1:${port}`
 const ca = readFileSync(process.env.TLS_CERT!.replace('server.crt', 'ca.crt'))
 const store = await Store.connect()
 await store.migrate()
-const user = await store.upsertUser(`integration-${crypto.randomUUID()}@example.com`)
-const token = await signSession(user)
+const user = await store.ensureLocalOperator()
 
-async function api(path: string, init: RequestInit = {}, auth = true): Promise<{ status: number; headers: Headers; body: string }> {
+async function api(path: string, init: RequestInit = {}): Promise<{ status: number; headers: Headers; body: string }> {
   const headers = new Headers(init.headers)
-  if (auth) headers.set('Authorization', `Bearer ${token}`)
   if (init.body) headers.set('Content-Type', 'application/json')
   const response = await fetch(`${base}${path}`, { ...init, headers })
   return { status: response.status, headers: response.headers, body: await response.text() }
 }
 
-const health = await api('/health', {}, false)
+const health = await api('/health')
 assert.equal(health.status, 200)
 assert.match(health.headers.get('strict-transport-security') ?? '', /max-age=/)
-const denied = await api('/api/summary', {}, false)
-assert.equal(denied.status, 401)
+const openSummary = await api('/api/summary')
+assert.equal(openSummary.status, 200)
 
 const scanId = crypto.randomUUID()
 const scan = {
@@ -101,7 +98,6 @@ const rows = await pool.query('SELECT encode(payload, \'escape\') AS payload FRO
 for (const row of rows.rows as { payload: string }[]) {
   assert.equal(row.payload.includes('Cafe'), false)
 }
-await pool.query('DELETE FROM users WHERE id = $1', [user.id])
 await pool.end()
 await store.close()
 console.log('integration checks passed')

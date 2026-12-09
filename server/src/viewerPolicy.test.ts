@@ -2,23 +2,14 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { VIEWER_POSTS, viewerMayWrite } from './viewerPolicy.js'
 
-// Sign-in, the caller's own account, and pages handled before the viewer gate.
+// The caller's own account, handled before the viewer gate.
 const OWN_ACCOUNT_POSTS = [
-  '/api/analytics/redeem',
-  '/api/auth/request',
-  '/api/auth/totp',
-  '/api/auth/totp/confirm',
-  '/api/auth/totp/setup',
-  '/api/auth/verify',
   '/api/billing/addons',
   '/api/billing/checkout',
   '/api/billing/portal',
   '/api/billing/webhook',
   '/api/legal/accept',
   '/api/profile',
-  '/api/sessions/end',
-  '/api/sessions/pause',
-  '/api/sessions/ping',
 ]
 
 // Workspace writes a viewer must never reach. The API refuses these by

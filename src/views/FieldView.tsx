@@ -39,7 +39,7 @@ import type { DeviceRecord, Mobility, MotionKind, NetworkRecord, ScenePing, Secu
 import { api } from '../api'
 import { RadioDetail } from '../RadioDetail'
 import { isDemoMode } from '../demo'
-import { sessionToken } from '../session'
+import { offsiteSync } from '../offsitePref'
 import { useScrollToSearch } from '../searchFocus'
 import { type MapState } from '../types'
 import { SITE_FILTER_COLOR, ViewFilterBar } from '../ViewFilterBar'
@@ -1528,7 +1528,7 @@ export const FieldView = memo(function FieldView({
   const pickedMobility = pickedEntry?.mobility
 
   useEffect(() => {
-    if (demo || !sessionToken()) {
+    if (demo || !offsiteSync()) {
       setTrack([])
       setScore(null)
       setScoreNote('')

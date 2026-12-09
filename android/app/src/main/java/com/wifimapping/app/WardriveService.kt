@@ -55,6 +55,7 @@ class WardriveService : Service() {
     private var accountId = ""
     private var recorderAccount = ""
     private var authParked = false
+    private var offsite = false
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var speedMps: Double? = null
     private var periodMs = 3_000L
@@ -87,7 +88,7 @@ class WardriveService : Service() {
     private val scanTask = Runnable { requestScan() }
     private val uploadTask = Runnable {
         uploadArmed = false
-        if (!authParked && token.isNotBlank() && ::outbox.isInitialized && outbox.countUnuploaded() > 0) {
+        if (!authParked && offsite && ::outbox.isInitialized && outbox.countUnuploaded() > 0) {
             Thread { flush() }.start()
         }
     }
@@ -107,6 +108,11 @@ class WardriveService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val saved = DriveCredentials(this).read()
+        if (intent?.action == ACTION_SET_SYNC) {
+            offsite = intent.getBooleanExtra(EXTRA_SYNC, false)
+            if (offsite && !authParked) scheduleUpload(0L, replace = true)
+            return START_STICKY
+        }
         if (intent?.action == ACTION_SET_SESSION) {
             if ((!resumeOnRestart && !saved.running) || (saved.siteId.isBlank() && !saved.viewer)) {
                 startForeground(NOTIFICATION_ID, notification(), foregroundTypes())
@@ -125,6 +131,7 @@ class WardriveService : Service() {
         recorderAccount = saved.recorderAccount
         siteId = saved.siteId
         orgId = saved.orgId
+        offsite = saved.sync
         if (intent == null && !saved.running) {
             stopSelf()
             return START_NOT_STICKY
@@ -140,9 +147,9 @@ class WardriveService : Service() {
             return START_NOT_STICKY
         }
         val sub = DriveCredentials.accountIdFromToken(token)
-        if (accountId.isBlank() && sub.isNotBlank()) accountId = sub
-        if (sub.isNotBlank()) recorderAccount = sub
-        authParked = token.isBlank()
+        if (accountId.isBlank()) accountId = sub.ifBlank { LOCAL_OPERATOR_ID }
+        if (recorderAccount.isBlank()) recorderAccount = sub.ifBlank { accountId }
+        authParked = false
         resumeOnRestart = true
         persistDrive()
         ensureStarted()
@@ -204,20 +211,10 @@ class WardriveService : Service() {
 
     private fun applySession(next: String) {
         if (!running && apiUrl.isBlank()) return
-        if (next.isBlank()) {
-            authParked = true
-            token = ""
-            persistDrive()
-            updateStatus(waitingStatus())
-            return
-        }
-        val sub = DriveCredentials.accountIdFromToken(next)
-        if (sub.isBlank()) return
-        val owner = recorderAccount.ifBlank { accountId }
-        if (owner.isNotBlank() && sub != owner) return
         token = next
-        if (accountId.isBlank()) accountId = sub
-        if (recorderAccount.isBlank()) recorderAccount = sub
+        val sub = DriveCredentials.accountIdFromToken(next)
+        if (accountId.isBlank()) accountId = sub.ifBlank { LOCAL_OPERATOR_ID }
+        if (recorderAccount.isBlank()) recorderAccount = sub.ifBlank { accountId }
         authParked = false
         resumeOnRestart = true
         persistDrive()
@@ -235,7 +232,7 @@ class WardriveService : Service() {
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 handler.post {
-                    if (authParked || token.isBlank()) return@post
+                    if (authParked || !offsite) return@post
                     clearUploadSchedule()
                     Thread { flush() }.start()
                 }
@@ -252,7 +249,7 @@ class WardriveService : Service() {
 
     private fun scheduleUpload(delayMs: Long, replace: Boolean = false) {
         handler.post {
-            if (authParked || token.isBlank()) {
+            if (authParked || !offsite) {
                 clearUploadSchedule()
                 return@post
             }
@@ -430,7 +427,7 @@ class WardriveService : Service() {
             outbox.append(body)
         }
         WardrivePlugin.emitScanQueued()
-        if (authParked || token.isBlank()) updateStatus(waitingStatus())
+        if (authParked || !offsite) updateStatus(waitingStatus())
         else scheduleUpload(30_000L)
     }
 
@@ -447,7 +444,7 @@ class WardriveService : Service() {
         var failed = false
         try {
             var again = true
-            while (again && !authParked) {
+            while (again && !authParked && offsite) {
                 synchronized(this) { flushAgain = false }
                 val generation = Outbox.generation
                 val pending = outbox.durableUnuploaded()
@@ -526,14 +523,14 @@ class WardriveService : Service() {
         } else if (outbox.countUnuploaded() > 0) {
             updateStatus(waitingStatus())
         }
-        if (authParked || token.isBlank()) return
+        if (authParked || !offsite) return
         if (failed) scheduleUpload(15_000L, replace = true)
         else if (outbox.durableUnuploaded().any { canUpload(it) }) scheduleUpload(30_000L)
     }
 
     private fun canUpload(body: JSONObject): Boolean {
         val sub = DriveCredentials.accountIdFromToken(token)
-        if (sub.isBlank()) return false
+        if (token.isBlank() || sub.isBlank() || sub == LOCAL_OPERATOR_ID) return true
         val owner = body.optString("accountId").ifBlank { accountId }
         return owner.isNotBlank() && owner == sub
     }
@@ -550,18 +547,18 @@ class WardriveService : Service() {
         if (count == 0) return if (running) "Drive is running" else message
         val noun = if (count == 1) "scan" else "scans"
         val pronoun = if (count == 1) "It" else "They"
-        val whenText = if (authParked || token.isBlank()) "this account is signed in" else "the device is online"
+        val whenText = if (!offsite) "offsite sync is on" else if (authParked) "the upload is accepted" else "the device is online"
         return "$count $noun on this device. $pronoun will sync when $whenText."
     }
 
     private class UploadResult(val body: JSONObject?, val status: Int)
 
     private fun postScan(body: JSONObject): UploadResult {
-        if (token.isBlank() || authParked) return UploadResult(null, 0)
+        if (authParked || !offsite) return UploadResult(null, 0)
         val connection = (URL("${apiUrl.trimEnd('/')}/api/scans").openConnection() as HttpsURLConnection)
         return try {
             connection.requestMethod = "POST"
-            connection.setRequestProperty("Authorization", "Bearer $token")
+            if (token.isNotBlank()) connection.setRequestProperty("Authorization", "Bearer $token")
             connection.setRequestProperty("Content-Type", "application/json")
             val workspace = body.optString("orgId")
             if (workspace.isNotBlank()) connection.setRequestProperty("X-Observer-Org", workspace)
@@ -713,7 +710,10 @@ class WardriveService : Service() {
     companion object {
         const val EXTRA_API_URL = "apiUrl"
         const val EXTRA_TOKEN = "token"
+        const val LOCAL_OPERATOR_ID = "00000000-0000-4000-8000-000000000001"
         const val ACTION_SET_SESSION = "observer.setSession"
+        const val ACTION_SET_SYNC = "observer.setSync"
+        const val EXTRA_SYNC = "sync"
 
         @Volatile var resumeOnRestart = false
         private const val CHANNEL_ID = "wardrive"
