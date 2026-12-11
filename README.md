@@ -18,7 +18,25 @@ The homepage, terms, and privacy policy are public. The public copies are `legal
 
 Android builds also need Android Studio with SDK 35. The app targets devices on API 29 or newer.
 
+## Install
+
+From the repo root, install the observer and the API:
+
+```bash
+npm install
+npm install --prefix server
+```
+
+To work on the public homepage, install the site as well:
+
+```bash
+npm install --prefix site
+```
+
 ## Install on macOS
+
+<details>
+<summary>Homebrew, Docker, OpenSSL, and first-run setup</summary>
 
 Install [Homebrew](https://brew.sh) if it is not already installed, then install Node.js 20 or newer:
 
@@ -51,24 +69,11 @@ npm install --prefix server
 npm run setup
 ```
 
-Continue with Configure and Run below. The first time the API starts, macOS may ask to allow incoming connections for Node. Allow them so an Android emulator on this Mac can reach the API.
+Continue with [Configure](#configure) and [Run](#run). The first time the API starts, macOS may ask to allow incoming connections for Node. Allow them so an Android emulator on this Mac can reach the API.
 
 For a device build, install Android Studio for Mac and add Android SDK 35 from its SDK Manager.
 
-## Install
-
-From the repo root, install the observer and the API:
-
-```bash
-npm install
-npm install --prefix server
-```
-
-To work on the public homepage, install the site as well:
-
-```bash
-npm install --prefix site
-```
+</details>
 
 ## Configure
 
@@ -91,6 +96,17 @@ PORT=9453
 
 Restart the API after you change server environment variables.
 
+For the Android emulator, add:
+
+```bash
+VITE_DEVICE_API_URL=https://10.0.2.2:9453
+```
+
+`10.0.2.2` is the emulator's address for the host machine, and it is already on the dev certificate. The API listens on all interfaces, so the emulator can reach it.
+
+<details>
+<summary>Environment variables</summary>
+
 | Variable | Purpose |
 | --- | --- |
 | `PORT` | Local API port. Use `9453` for local development. |
@@ -107,14 +123,6 @@ Restart the API after you change server environment variables.
 | `APP_ORIGIN` | Observer origin. Local default is `http://localhost:5173`. |
 | `RESEND_API_KEY` | Server-only key for alert email. Leave blank to print messages in the API log. |
 | `EMAIL_FROM` | From address Resend is allowed to send. Required when `RESEND_API_KEY` is set. |
-| `STRIPE_SECRET_KEY` | Unused. Leave blank. Features are not gated on a subscription. |
-| `STRIPE_WEBHOOK_SECRET` | Unused. Leave blank. |
-| `STRIPE_PRICE_ID` | Unused. Leave blank. |
-| `STRIPE_PRO_PRICE_ID` | Unused. Leave blank. |
-| `STRIPE_PRO_LEGACY_PRICE_ID` | Unused. Leave blank. |
-| `STRIPE_OPERATOR_PRICE_ID` | Unused. Leave blank. |
-| `STRIPE_VIEWER_PRICE_ID` | Unused. Leave blank. |
-| `STRIPE_TEAM_PRICE_ID` | Unused. Leave blank. |
 | `TRUST_PROXY` | Set to `1` when a reverse proxy appends the client address to `X-Forwarded-For`. The last hop is the address that is stored. Leave unset in local development. |
 | `DEEPSEEK_API_KEY` | Server-only key for enrichment, the Log tab, and questions. Leave blank to disable all three. Never use a `VITE_` prefix. |
 | `DEEPSEEK_MODEL` | Optional model for enrichment and questions. When unset, enrichment uses `deepseek-flash` and questions use `deepseek-chat`. |
@@ -122,13 +130,9 @@ Restart the API after you change server environment variables.
 | `VITE_DEVICE_API_URL` | API base URL baked into a device build. Optional. |
 | `OBSERVER_API_ORIGIN` | Optional HTTPS origin for the Mac app. A packaged app uses `https://observer.to`. An unpackaged app uses `https://127.0.0.1:9453`. |
 
-For the Android emulator, add:
+Stripe is not required. Reports, alerts, and the read API work on the local install. The Stripe variables (`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_ID`, `STRIPE_PRO_PRICE_ID`, `STRIPE_PRO_LEGACY_PRICE_ID`, `STRIPE_OPERATOR_PRICE_ID`, `STRIPE_VIEWER_PRICE_ID`, `STRIPE_TEAM_PRICE_ID`) are unused. Leave them blank; features are not gated on a subscription.
 
-```bash
-VITE_DEVICE_API_URL=https://10.0.2.2:9453
-```
-
-`10.0.2.2` is the emulator's address for the host machine, and it is already on the dev certificate. The API listens on all interfaces, so the emulator can reach it.
+</details>
 
 ## Run
 
@@ -162,11 +166,12 @@ npm run dev --prefix site
 
 That server previews the homepage. Use the Vite observer on port 5173 to call the API.
 
-Stripe is not required. Reports, alerts, and the read API work on the local install. Leave the Stripe variables unset.
-
 Place lookup calls the US Census Bureau, USGS, and the federal USA Structures service, so the machine running the API needs outbound HTTPS.
 
 ## Device enrichment
+
+<details>
+<summary>What the enrichment worker queues, calls, stores, and returns</summary>
 
 Set `DEEPSEEK_API_KEY` in `.env` and restart the API to enable enrichment, the Log tab, and questions. Leave it blank to keep those off. The rest of the observer still runs. The key is used only by the server and must never use a `VITE_` prefix. Questions use only that account's records. When `DEEPSEEK_MODEL` is unset, enrichment uses `deepseek-flash` and questions use `deepseek-chat`.
 
@@ -180,6 +185,8 @@ Passive scans do not reveal the installed firmware or driver. The catalog theref
 
 Each enriched catalog entry includes a copyable remediation prompt. It asks for vendor-supported verification, backup, update, mitigation, validation, monitoring, and rollback steps. It explicitly rejects exploit development, unsupported firmware changes, and invented commands.
 
+</details>
+
 ## Test and build
 
 ```bash
@@ -190,6 +197,9 @@ npm run build
 `npm test` runs the Mac window check and the server checks. `npm run build` typechecks the observer and writes `dist/`.
 
 ## Android
+
+<details>
+<summary>Sync the web app and run it on a device</summary>
 
 The optional `android/` project is already in the repo. Run setup again so the dev CA is copied to `android/app/src/main/res/raw/dev_ca.crt`. Debug builds trust that certificate.
 
@@ -202,7 +212,12 @@ npm run cap:sync
 
 On first **Start drive**, the app asks for location, nearby Wi-Fi devices, and notifications. Those permissions keep the scan running in the foreground. Sign in inside the app. Point `VITE_DEVICE_API_URL` at the API before `npm run cap:sync`, then rebuild so the packaged app has that URL.
 
+</details>
+
 ## macOS
+
+<details>
+<summary>Build a disk image, sign it, and run the app</summary>
 
 To build an ad-hoc signed disk image from this checkout:
 
@@ -222,7 +237,12 @@ npm run mac:release
 
 Open `release/Observer.to.dmg`, drag **Observer.to** to Applications, and open it. On the first **Start drive**, allow Location and Bluetooth. The app uses the same screens as Android and scans on the same timing: Wi-Fi networks, public Bluetooth advertisements, and this Mac's GPS, altitude, and speed. A drive keeps running if you close the window. Click the Dock icon to bring it back, and quit from the app menu to stop it. macOS does not reveal a Bluetooth advertiser's hardware address, so each advertisement is keyed by the identifier CoreBluetooth gives this app. macOS also does not provide tower identity, so cell sites are collected on the phone and show up here after those scans sync. The built-in radio records public beacons. It does not capture packets, and it does not see deauthentication frames.
 
+</details>
+
 ## Linux
+
+<details>
+<summary>Build Debian packages and scan with iw, BlueZ, and gpsd</summary>
 
 To build Debian packages for amd64 and arm64 from this checkout:
 
@@ -235,6 +255,8 @@ That command sets `VITE_DEVICE_API_URL=https://observer.to`. It writes `release/
 The Linux app reads public Wi-Fi beacons with a passive `iw` scan when that command is permitted, and otherwise uses NetworkManager's cached list. It reads Bluetooth advertisements through BlueZ and does not connect to devices. A position is taken from gpsd on `127.0.0.1` port 2947. A fix older than five seconds, or less accurate than 50 meters, is left off the sweep. The app does not use monitor mode, capture packets, or apply the Mac security checklist.
 
 Open the app. On the first **Start drive**, the sweep uses the radios and gpsd that are available. Cell identity stays on the phone.
+
+</details>
 
 ## License
 
